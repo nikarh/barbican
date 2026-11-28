@@ -14,14 +14,14 @@ import { IconArrowLeft } from '@tabler/icons-react'
 import { useCallback, useMemo, useState } from 'react'
 
 import { useAction, useIp, useRules } from '../api/hooks'
-import type { Activity, Ban, IpDetail, Kind } from '../api/generated/model'
+import type { Activity, Ban, IpDetail } from '../api/generated/model'
 import type { ActivitySort } from '../api/generated/rpc'
 import { rpc } from '../api/rpc'
 import { InfiniteGrid, type Sort } from '../components/Grid'
 import { Kept } from '../components/Kept'
 import { BanDialog, Country } from '../components/ui'
 import { columnsFor, useTier, type Column } from '../lib/columns'
-import { ago, count, dateTime, hourRange, KIND_LABELS, remaining, WIDEST } from '../lib/format'
+import { ago, count, dateTime, hourRange, kindLabel, remaining, WIDEST } from '../lib/format'
 import { href, navigate } from '../lib/router'
 import { useNow } from '../lib/useNow'
 import classes from './Ip.module.css'
@@ -48,7 +48,7 @@ function ActivityGrid({ d }: { d: IpDetail }) {
         headerName: 'Kind',
         field: 'kind',
         fits: WIDEST.kind(),
-        valueFormatter: (p) => KIND_LABELS[p.value as Kind],
+        valueFormatter: (p) => kindLabel(p.value),
       },
       {
         headerName: 'What',
@@ -153,9 +153,9 @@ function BansGrid({ d }: { d: IpDetail }) {
         valueGetter: (p) =>
           p.data === undefined
             ? ''
-            : p.data.lifted !== null
-              ? `lifted ${ago(p.data.lifted)}${p.data.liftedBy === null ? '' : ` (${p.data.liftedBy})`}`
-              : remaining(p.data.until),
+            : p.data.lifted === null
+              ? remaining(p.data.until)
+              : `lifted ${ago(p.data.lifted)}${p.data.liftedBy === null ? '' : ` (${p.data.liftedBy})`}`,
         tooltip: (p) => (p.data?.until == null ? undefined : `until ${dateTime(p.data.until)}`),
       },
     ]

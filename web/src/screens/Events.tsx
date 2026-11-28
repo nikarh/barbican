@@ -8,7 +8,7 @@ import type { EventRow, Kind } from '../api/generated/model'
 import { rpc } from '../api/rpc'
 import { InfiniteGrid } from '../components/Grid'
 import { Country } from '../components/ui'
-import { count, hourRange, KIND_LABELS, WIDEST } from '../lib/format'
+import { count, hourRange, KIND_OPTIONS, kindLabel, WIDEST } from '../lib/format'
 import { columnsFor, useTier, type Column } from '../lib/columns'
 import { navigate } from '../lib/router'
 
@@ -57,7 +57,7 @@ export function EventsScreen() {
         headerName: 'Kind',
         field: 'kind',
         fits: WIDEST.kind(),
-        valueFormatter: (p) => KIND_LABELS[p.value as Kind],
+        valueFormatter: (p) => kindLabel(p.value),
       },
       {
         headerName: 'What',
@@ -115,10 +115,10 @@ export function EventsScreen() {
         />
         <Select
           placeholder={phone ? 'Kind' : 'Any kind'}
-          data={Object.entries(KIND_LABELS).map(([value, label]) => ({ value, label }))}
+          data={KIND_OPTIONS}
           value={kind}
           onChange={(v) => {
-            setKind(v as Kind | null)
+            setKind(v)
           }}
           clearable
           {...(phone ? filter : { w: 150 })}

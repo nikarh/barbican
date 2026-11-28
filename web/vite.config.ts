@@ -7,7 +7,7 @@ import react from '@vitejs/plugin-react'
 /** Writes a brotli (`.br`) and a gzip (`.gz`) copy next to each text file of the build, for the agent and the UI
  * proxy to send instead of the file to browsers that accept them. Only where it saves something worth a request. */
 function precompress(): Plugin {
-  const text = /\.(html|js|mjs|css|svg|json|webmanifest|txt)$/
+  const text = /\.(html|js|mjs|css|svg|json|webmanifest|txt)$/u
   let outDir = ''
   return {
     name: 'barbican-precompress',

@@ -18,7 +18,7 @@ import { OverviewScreen } from './screens/Overview'
 
 /** A screen in a script of its own: loaded on first use or ahead (`load`). Once loaded it renders at once, where
  * `lazy` alone would suspend for a frame the first time it renders, showing nothing, even when loaded ahead. */
-function screen<P extends object>(
+function lazyScreen<P extends object>(
   importer: () => Promise<ComponentType<P>>,
 ): { load: () => Promise<unknown>; Component: ComponentType<P> } {
   let loaded: ComponentType<P> | null = null
@@ -40,11 +40,11 @@ function screen<P extends object>(
 
 // The overview is in the first script; every other screen (the grids among them) loads after it, so that the
 // first page has less to download and run.
-const addresses = screen(() => import('./screens/Addresses').then((m) => m.AddressesScreen))
-const bans = screen(() => import('./screens/Bans').then((m) => m.BansScreen))
-const events = screen(() => import('./screens/Events').then((m) => m.EventsScreen))
-const rules = screen(() => import('./screens/Rules').then((m) => m.RulesScreen))
-const settings = screen(() => import('./screens/Settings').then((m) => m.SettingsScreen))
+const addresses = lazyScreen(() => import('./screens/Addresses').then((m) => m.AddressesScreen))
+const bans = lazyScreen(() => import('./screens/Bans').then((m) => m.BansScreen))
+const events = lazyScreen(() => import('./screens/Events').then((m) => m.EventsScreen))
+const rules = lazyScreen(() => import('./screens/Rules').then((m) => m.RulesScreen))
+const settings = lazyScreen(() => import('./screens/Settings').then((m) => m.SettingsScreen))
 const AddressesScreen = addresses.Component
 const BansScreen = bans.Component
 const EventsScreen = events.Component
@@ -92,15 +92,15 @@ export function App() {
           void rules.load()
           void settings.load()
         }
-        if (typeof window.requestIdleCallback !== 'function') {
-          const id = window.setTimeout(all, 200)
-          cancel = () => {
-            window.clearTimeout(id)
-          }
-        } else {
+        if (typeof window.requestIdleCallback === 'function') {
           const id = window.requestIdleCallback(all, { timeout: 1000 })
           cancel = () => {
             window.cancelIdleCallback(id)
+          }
+        } else {
+          const id = window.setTimeout(all, 200)
+          cancel = () => {
+            window.clearTimeout(id)
           }
         }
       })
@@ -116,12 +116,9 @@ export function App() {
       </Kept>
     )
 
+  // Another page: back to its top, and the browser's tab says where it is (an address, or the screen).
   useEffect(() => {
     window.scrollTo({ top: 0 })
-  }, [route.screen, ip])
-
-  // The browser's tab says where it is: an address, or the screen.
-  useEffect(() => {
     const where = route.screen === 'addresses' && ip !== null ? ip : TITLES[route.screen]
     document.title = `${where} · Barbican`
   }, [route.screen, ip])

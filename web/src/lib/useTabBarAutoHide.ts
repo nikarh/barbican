@@ -6,7 +6,7 @@ import { useEffect, useState } from 'react'
  * the toolbar. There, the tab bar leaves with the toolbar instead: hidden while scrolling down, back when scrolling up
  * or at the top. Other browsers keep it in place.
  */
-const AFFECTED = /Android.*Firefox\//.test(navigator.userAgent)
+const AFFECTED = /Android.*Firefox\//u.test(navigator.userAgent)
 
 /** Scrolling less than this (px) in one direction doesn't count, so small movements don't toggle the bar. */
 const THRESHOLD = 12

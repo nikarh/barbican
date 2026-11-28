@@ -10,12 +10,12 @@ export const COUNTRY_SELECT = {
   filter: ({ options, search }: { options: ComboboxParsedItem[]; search: string }) => {
     const q = search.trim().toLowerCase()
     if (q === '') return options
-    const code = (o: ComboboxItem) => o.value.replace(/^continent:/, '').toLowerCase()
+    const code = (o: ComboboxItem) => o.value.replace(/^continent:/u, '').toLowerCase()
     // An exact code first ("de"), then names that have what was typed.
     const filter = (items: ComboboxItem[]) =>
       items
         .filter((o) => code(o) === q || o.label.toLowerCase().includes(q))
-        .sort((a, b) => Number(code(b) === q) - Number(code(a) === q))
+        .toSorted((a, b) => Number(code(b) === q) - Number(code(a) === q))
     return options.flatMap((o): ComboboxParsedItem[] => {
       if (!('group' in o)) return filter([o])
       const items = filter(o.items)

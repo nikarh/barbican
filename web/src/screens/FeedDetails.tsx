@@ -18,6 +18,7 @@ import { useAction, useFeedNetworks, useFeedOverlap } from '../api/hooks'
 import type { Feed, FeedOverlap, NetworkUse, Use } from '../api/generated/model'
 import { feedUse, networksSummary, USE_LABELS, withUse } from '../lib/feeds'
 import { compact, count, share } from '../lib/format'
+import { oneOf } from '../lib/oneOf'
 import classes from './Feeds.module.css'
 
 /** A list's size in words: IPv4 addresses, else IPv6 /48s. */
@@ -112,7 +113,7 @@ export function NetworksDialog({ feed, onClose }: { feed: Feed; onClose: () => v
   const [onlySet, setOnlySet] = useState(false)
   const [limit, setLimit] = useState(PAGE)
 
-  const query = search.trim().toLowerCase().replace(/^as/, '')
+  const query = search.trim().toLowerCase().replace(/^as/u, '')
   const rows = (networks.data ?? []).filter(
     (n) =>
       (!onlySet || uses.has(n.asn)) &&
@@ -128,16 +129,15 @@ export function NetworksDialog({ feed, onClose }: { feed: Feed; onClose: () => v
       return next
     })
   }
+  const others = (['block', 'allow', 'data', 'off'] as const).filter((u) => u !== whole)
   const options = [
     { value: 'list', label: `As the list (${USE_LABELS[whole].toLowerCase()})` },
-    ...(['block', 'allow', 'data', 'off'] as const)
-      .filter((u) => u !== whole)
-      .map((u) => ({ value: u, label: u === 'off' ? 'Left out' : USE_LABELS[u] })),
+    ...others.map((u) => ({ value: u, label: u === 'off' ? 'Left out' : USE_LABELS[u] })),
   ]
   const chosen: NetworkUse[] = [...uses.entries()]
     .filter(([, u]) => u !== whole)
     .map(([asn, u]) => ({ asn, use: u }))
-    .sort((a, b) => a.asn - b.asn)
+    .toSorted((a, b) => a.asn - b.asn)
 
   return (
     <Stack gap="sm">
@@ -213,7 +213,8 @@ export function NetworksDialog({ feed, onClose }: { feed: Feed; onClose: () => v
                 aria-label={`What AS${String(n.asn)} does`}
                 value={u ?? 'list'}
                 onChange={(e) => {
-                  setUse(n.asn, e.currentTarget.value as Use | 'list')
+                  const value = e.currentTarget.value
+                  setUse(n.asn, oneOf(others, value) ? value : 'list')
                 }}
                 data={options}
                 styles={{ input: { fontWeight: u === undefined ? 400 : 650 } }}

@@ -253,12 +253,14 @@ function FeedState({ feed: f, now }: { feed: Feed; now: number }) {
     <Stack gap={0} fz={12} mt={2}>
       <Text fz={12} c="var(--ink-dim)">
         {f.changed === null ? (
-          !f.def.enabled ? (
-            'Off: not fetched'
-          ) : f.error === null ? (
-            'Not fetched yet'
+          f.def.enabled ? (
+            f.error === null ? (
+              'Not fetched yet'
+            ) : (
+              'No list yet'
+            )
           ) : (
-            'No list yet'
+            'Off: not fetched'
           )
         ) : (
           <>
@@ -621,7 +623,7 @@ function SourceDialog({
               { value: '', label: 'Not used' },
               ...source.items.map((i) => ({
                 value: i.key,
-                label: `${i.label}${i.suggested !== 'off' ? ' (suggested)' : ''}`,
+                label: `${i.label}${i.suggested === 'off' ? '' : ' (suggested)'}`,
               })),
             ]}
             value={chosen?.key ?? ''}
