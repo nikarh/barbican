@@ -36,10 +36,13 @@ const upstream: RuleMap = {
 // oxlint counterpart are skipped explicitly. If a preset upgrade adds another one, oxlint
 // fails and names it. Legacy octal literals are a syntax error under ES modules, enums are
 // rejected by `erasableSyntaxOnly` in tsconfig, and oxlint's no-unused-vars understands JSX
-// usage natively. The rest are only ever switched off by the presets.
+// usage natively. no-unsafe-class-instance-assignment is newer than oxlint's typescript rule list
+// (tsgolint implements it, oxlint doesn't route it yet). The rest are only ever switched off by
+// the presets.
 const UNSUPPORTED = new Set([
   'no-octal',
   '@typescript-eslint/no-unsafe-enum-assignment',
+  '@typescript-eslint/no-unsafe-class-instance-assignment',
   'react/jsx-uses-vars',
   'react/jsx-uses-react',
   'no-dupe-args',
