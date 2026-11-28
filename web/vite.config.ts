@@ -51,6 +51,9 @@ export default defineConfig({
   base: './',
   plugins: [react(), precompress()],
   build: {
+    // The oldest browsers supported: those with ES2023 (toSorted and the like, lib in tsconfig). Only syntax is
+    // compiled down to them; built-in APIs aren't polyfilled.
+    target: ['chrome110', 'edge110', 'firefox115', 'safari16'],
     outDir: 'dist',
     emptyOutDir: true,
     // Built into the binary: no source maps, and a warning only for really large chunks.
