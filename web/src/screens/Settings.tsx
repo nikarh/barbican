@@ -503,8 +503,8 @@ function BlockedPanel({
               {...COUNTRY_SELECT}
               onAdd={(v) => {
                 if (v.startsWith('continent:'))
-                  set({ blockedContinents: [...p.blockedContinents, v.slice(10)].sort() })
-                else set({ blockedCountries: [...p.blockedCountries, v].sort() })
+                  set({ blockedContinents: [...p.blockedContinents, v.slice(10)].toSorted() })
+                else set({ blockedCountries: [...p.blockedCountries, v].toSorted() })
               }}
             />
           }

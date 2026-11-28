@@ -16,10 +16,12 @@ export function ActionCard({
   count: number
   children: ReactNode
 }) {
+  // The stylesheet sizes the space from the number of actions.
+  const space: CSSProperties & Record<'--actions', number> = { '--actions': count }
   return (
     <div className={['panel', classes.card].join(' ')}>
       <div className={classes.body}>
-        <div className={classes.space} style={{ '--actions': count } as CSSProperties} />
+        <div className={classes.space} style={space} />
         {children}
       </div>
       <div className={classes.actions}>{actions}</div>

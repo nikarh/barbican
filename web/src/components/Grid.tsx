@@ -256,7 +256,7 @@ function Placeholder<T>({ node, column, colDef }: ICellRendererParams<T>) {
   const row = node.rowIndex ?? 0
   const id = column?.getColId() ?? ''
   let col = 7
-  for (let i = 0; i < id.length; i++) col = (col * 31 + id.charCodeAt(i)) % 997
+  for (const c of id) col = (col * 31 + (c.codePointAt(0) ?? 0)) % 997
   return (
     <div className={classes.placeholder} data-end={colDef?.type === 'rightAligned' || undefined}>
       <Skeleton height={9} radius="xl" width={`${String(40 + ((row * 7 + col * 13) % 45))}%`} />
