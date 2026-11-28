@@ -21,10 +21,10 @@ import { IconArrowDown, IconArrowUp, IconPencil, IconPlus, IconTrash } from '@ta
 import { useState } from 'react'
 
 import { useAction, useFeeds, useMeta, useRules, useRulesDefaults } from '../api/hooks'
-import type { Action, BanLength, Kind, Rule } from '../api/generated/model'
+import type { Action, BanLength, Rule } from '../api/generated/model'
 import { ActionCard } from '../components/ActionCard'
 import { LengthInput } from '../components/ui'
-import { formatLength, KIND_LABELS } from '../lib/format'
+import { formatLength, KIND_LABELS, KIND_OPTIONS } from '../lib/format'
 
 const NEW_RULE: Rule = {
   id: 0,
@@ -109,7 +109,7 @@ function Editor({ rule, onClose }: { rule: Rule; onClose: () => void }) {
     <form
       onSubmit={(e) => {
         e.preventDefault()
-        const rule: Rule = http
+        const saved: Rule = http
           ? r
           : {
               ...r,
@@ -124,7 +124,7 @@ function Editor({ rule, onClose }: { rule: Rule; onClose: () => void }) {
                 agents: [],
               },
             }
-        save.mutate(rule, { onSuccess: onClose })
+        save.mutate(saved, { onSuccess: onClose })
       }}
     >
       <Stack gap="sm">
@@ -139,11 +139,11 @@ function Editor({ rule, onClose }: { rule: Rule; onClose: () => void }) {
           />
           <Select
             label="Looks at"
-            data={Object.entries(KIND_LABELS).map(([value, label]) => ({ value, label }))}
+            data={KIND_OPTIONS}
             value={r.kind}
             onChange={(v) => {
               if (v === null) return
-              const kind = v as Kind
+              const kind = v
               // Only rules of successful logins and HTTP requests trust.
               set(
                 kind !== 'auth_success' && kind !== 'http' && r.action === 'trust'
@@ -206,7 +206,7 @@ function Editor({ rule, onClose }: { rule: Rule; onClose: () => void }) {
                   setStatusText(e.currentTarget.value)
                   cond({
                     status: e.currentTarget.value
-                      .split(/[\s,]+/)
+                      .split(/[\s,]+/u)
                       .map(Number)
                       .filter((n) => Number.isInteger(n) && n > 0),
                   })
@@ -292,19 +292,21 @@ function Editor({ rule, onClose }: { rule: Rule; onClose: () => void }) {
         <Text fz={13} fw={650} mt={4}>
           Then
         </Text>
-        <SegmentedControl
+        <SegmentedControl<Action>
           data={[
             { value: 'ban', label: 'Ban' },
             { value: 'record', label: 'Record' },
             { value: 'allow', label: 'Allow' },
-            ...(r.kind === 'auth_success' || http ? [{ value: 'trust', label: 'Trust' }] : []),
+            ...(r.kind === 'auth_success' || http
+              ? [{ value: 'trust' as const, label: 'Trust' }]
+              : []),
           ]}
           value={r.action}
           fullWidth
           w={{ base: '100%', sm: 'auto' }}
           style={{ alignSelf: 'flex-start' }}
           onChange={(v) => {
-            set({ action: v as Action })
+            set({ action: v })
           }}
         />
         {r.action === 'allow' && (

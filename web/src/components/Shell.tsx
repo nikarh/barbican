@@ -49,13 +49,13 @@ export function Shell({ screen, children }: { screen: Screen; children: ReactNod
   // Not connected for a while: say so, and that what's shown isn't live. Until then it's only connecting (again).
   const offline = connection.state !== 'open' && connection.down
   let dot: 'open' | 'connecting' | 'closed' = 'open'
-  let label = 'Live'
+  let status = 'Live'
   if (offline) {
     dot = 'closed'
-    label = 'Offline'
+    status = 'Offline'
   } else if (connection.state !== 'open') {
     dot = 'connecting'
-    label = 'Connecting…'
+    status = 'Connecting…'
   }
   return (
     <>
@@ -91,7 +91,7 @@ export function Shell({ screen, children }: { screen: Screen; children: ReactNod
           )}
           <div className={classes.connection} role="status">
             <span className={classes.dot} data-state={dot} />
-            {label}
+            {status}
           </div>
         </div>
       </header>

@@ -19,7 +19,7 @@ const queryClient = new QueryClient({
   },
 })
 
-const root = document.getElementById('root')
+const root = document.querySelector('#root')
 if (root === null) throw new Error('#root is missing')
 
 createRoot(root).render(

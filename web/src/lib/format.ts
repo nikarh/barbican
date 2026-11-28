@@ -1,3 +1,6 @@
+import type { Kind } from '../api/generated/model'
+import { oneOf } from './oneOf'
+
 const regionNames = new Intl.DisplayNames(['en'], { type: 'region' })
 
 /** The country's name, from its ISO code. */
@@ -13,9 +16,11 @@ export function countryName(code: string | null): string {
 /** The flag emoji of an ISO country code. */
 export function flag(code: string | null): string {
   if (code?.length !== 2) return '·'
-  const base = 0x1f1e6 - 'A'.charCodeAt(0)
-  const upper = code.toUpperCase()
-  return String.fromCodePoint(base + upper.charCodeAt(0), base + upper.charCodeAt(1))
+  // A to Z map to the regional indicator symbols, a pair of which is shown as the flag.
+  const A = 0x41
+  return String.fromCodePoint(
+    ...Array.from(code.toUpperCase(), (c) => 0x1f1e6 + (c.codePointAt(0) ?? A) - A),
+  )
 }
 
 /** Continents, and regions the agent knows the countries of (the databases place them on North America). */
@@ -44,7 +49,7 @@ export const COUNTRIES: { code: string; name: string }[] = (() => {
   const out: { code: string; name: string }[] = []
   for (let a = 65; a <= 90; a += 1) {
     for (let b = 65; b <= 90; b += 1) {
-      const code = String.fromCharCode(a, b)
+      const code = String.fromCodePoint(a, b)
       if (NOT_COUNTRIES.has(code)) continue
       try {
         const name = regionNames.of(code)
@@ -55,7 +60,7 @@ export const COUNTRIES: { code: string; name: string }[] = (() => {
       }
     }
   }
-  return out.sort((x, y) => x.name.localeCompare(y.name))
+  return out.toSorted((x, y) => x.name.localeCompare(y.name))
 })()
 
 const DURATION_UNITS: [string, number][] = [
@@ -111,14 +116,14 @@ export function lengthInWords(seconds: number): string {
 
 // Longer spellings first: "mo" before "m", "min" before "m".
 const UNIT_PATTERN =
-  /(\d+(?:\.\d+)?)\s*(years?|yrs?|y|months?|mo|weeks?|wk?|days?|d|hours?|hrs?|h|minutes?|mins?|m|seconds?|secs?|s)/g
+  /(\d+(?:\.\d+)?)\s*(years?|yrs?|y|months?|mo|weeks?|wk?|days?|d|hours?|hrs?|h|minutes?|mins?|m|seconds?|secs?|s)/gu
 
 /** Reads what formatLength and lengthInWords write ("90d", "1h 30m", "2 weeks", "1 year 2 months"), or a number
  * of seconds. */
 export function parseLength(text: string): number | null {
   const trimmed = text.trim().toLowerCase()
   if (trimmed === '') return null
-  if (/^\d+$/.test(trimmed)) return Number(trimmed)
+  if (/^\d+$/u.test(trimmed)) return Number(trimmed)
   let total = 0
   let matched = ''
   for (const m of trimmed.matchAll(UNIT_PATTERN)) {
@@ -131,7 +136,7 @@ export function parseLength(text: string): number | null {
     total += Number(m[1]) * unit[1]
     matched += m[0]
   }
-  if (matched.replace(/\s/g, '') !== trimmed.replace(/[\s,]|and/g, '')) return null
+  if (matched.replaceAll(/\s/gu, '') !== trimmed.replaceAll(/[\s,]|and/gu, '')) return null
   return total > 0 ? Math.round(total) : null
 }
 
@@ -228,24 +233,36 @@ export function share(part: number, whole: number): string {
   return `${pct.toFixed(0)}%`
 }
 
-export const KIND_LABELS = {
+export const KIND_LABELS: Record<Kind, string> = {
   http: 'HTTP',
   auth_failure: 'Failed login',
   auth_success: 'Login',
   invalid_user: 'Unknown user',
   probe: 'Probe',
-} as const
+}
+
+/** The kinds in the order they're offered. */
+export const KINDS: readonly Kind[] = [
+  'http',
+  'auth_failure',
+  'auth_success',
+  'invalid_user',
+  'probe',
+]
+
+export const KIND_OPTIONS = KINDS.map((value) => ({ value, label: KIND_LABELS[value] }))
+
+/** The label of a kind a grid cell holds. */
+export function kindLabel(value: unknown): string {
+  return oneOf(KINDS, value) ? KIND_LABELS[value] : ''
+}
 
 /** The widest texts of `dateTime`, `ago` and `remaining`, for sizing the columns that show them. */
 export const WIDEST = {
   hourRange: (): string[] =>
-    Array.from({ length: 12 }, (_, month) =>
-      hourRange(new Date(2026, month, 28, 22, 0).getTime() / 1000),
-    ),
+    Array.from({ length: 12 }, (_, m) => hourRange(new Date(2026, m, 28, 22, 0).getTime() / 1000)),
   dateTime: (): string[] =>
-    Array.from({ length: 12 }, (_, month) =>
-      dateTime(new Date(2026, month, 28, 23, 58).getTime() / 1000),
-    ),
+    Array.from({ length: 12 }, (_, m) => dateTime(new Date(2026, m, 28, 23, 58).getTime() / 1000)),
   ago: ['just now', '59min ago', '23h ago', '11mo ago', '10y ago'],
   remaining: ['until lifted', '59min left', '23h left', '11mo left', '10y left'],
   lifted: ['lifted 59min ago', 'lifted 11mo ago'],

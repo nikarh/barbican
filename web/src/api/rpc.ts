@@ -139,7 +139,7 @@ declare global {
  * inflate them. index.html opens its early socket with the same. */
 export const PROTOCOLS = typeof DecompressionStream === 'function' ? ['barbican.deflate'] : []
 
-async function inflate(data: Blob): Promise<string> {
+function inflate(data: Blob): Promise<string> {
   return new Response(data.stream().pipeThrough(new DecompressionStream('deflate'))).text()
 }
 
@@ -182,9 +182,9 @@ export class RpcClient {
   private readonly url: string
   private readonly diagnose: () => Promise<Problem>
 
-  constructor(url: string, diagnose: () => Promise<Problem>) {
+  constructor(url: string, findProblem: () => Promise<Problem>) {
     this.url = url
-    this.diagnose = diagnose
+    this.diagnose = findProblem
     this.connect(takeEarlySocket(url))
     // Back online, or back in front of the user: no need to wait out the backoff, and it's a fresh start.
     window.addEventListener('online', () => {
@@ -238,7 +238,9 @@ export class RpcClient {
   // Connection state, for useSyncExternalStore.
   readonly subscribeState = (listener: () => void): (() => void) => {
     this.listeners.add(listener)
-    return () => this.listeners.delete(listener)
+    return () => {
+      this.listeners.delete(listener)
+    }
   }
 
   readonly getConnection = (): Connection => this.connection
@@ -315,12 +317,12 @@ export class RpcClient {
       this.update({ state: 'open', failures: 0, lostAt: null, problem: null, down: false })
       // Resubscribe under the same ids, ahead of anything queued while offline.
       const queued = new Set(this.queue.map((r) => r.id))
-      const resubscribe = [...this.subscriptions]
-        .filter(([id]) => !queued.has(id))
-        .map(([id, s]) => {
-          this.pending.set(id, { resolve: s.onResult, reject: s.onError })
-          return { id, ...s.call }
-        })
+      const resubscribe: Record<string, unknown>[] = []
+      for (const [id, s] of this.subscriptions) {
+        if (queued.has(id)) continue
+        this.pending.set(id, { resolve: s.onResult, reject: s.onError })
+        resubscribe.push({ id, ...s.call })
+      }
       this.queue = [...resubscribe, ...this.queue]
       this.flush()
       this.checkSettled()
@@ -339,10 +341,7 @@ export class RpcClient {
       if (typeof data !== 'string' && !(data instanceof Blob)) return
       this.inflating += 1
       this.inbox = this.inbox
-        .then(async () => {
-          const text = typeof data === 'string' ? data : await inflate(data)
-          this.receive(JSON.parse(text) as ServerMessage)
-        })
+        .then(() => this.read(data))
         .catch((error: unknown) => {
           console.error('A message from the agent could not be read', error)
         })
@@ -418,6 +417,12 @@ export class RpcClient {
         this.subscriptions.get(message.id)?.onEvent(message.event)
         break
     }
+  }
+
+  /** A message after a compressed one, or a compressed one, in order. */
+  private async read(data: string | Blob): Promise<void> {
+    const text = typeof data === 'string' ? data : await inflate(data)
+    this.receive(JSON.parse(text) as ServerMessage)
   }
 
   private send(request: Record<string, unknown>): void {

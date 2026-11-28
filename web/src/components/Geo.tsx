@@ -10,9 +10,9 @@ import classes from './Status.module.css'
 /** A database's name from its type: "DBIP-ASN-Lite (compat=GeoLite2-ASN)" is "DB-IP ASN Lite". */
 function databaseName(kind: string): string {
   return kind
-    .replace(/\s*\(.*\)\s*$/, '')
-    .replace(/-/g, ' ')
-    .replace(/^DBIP /, 'DB-IP ')
+    .replace(/\s*\(.*\)\s*$/u, '')
+    .replaceAll('-', ' ')
+    .replace(/^DBIP /u, 'DB-IP ')
 }
 
 /** In use, missing, failing or not configured. */
@@ -163,11 +163,11 @@ export function GeoSummary({ geo, now }: { geo: GeoStatus; now: number }) {
               {db.built !== null && <span className={classes.faint}> · {month(db.built)}</span>}
             </span>
             <span className={classes.when} data-bad={db.error !== null}>
-              {db.error !== null
-                ? 'failing'
-                : db.written === null
+              {db.error === null
+                ? db.written === null
                   ? ''
-                  : `downloaded ${ago(db.written, now)}`}
+                  : `downloaded ${ago(db.written, now)}`
+                : 'failing'}
             </span>
           </div>
         )

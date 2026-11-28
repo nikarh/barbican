@@ -1,5 +1,7 @@
 import { useSyncExternalStore } from 'react'
 
+import { oneOf } from './oneOf'
+
 // A minimal hash router: the agent serves one page, and the hash survives reverse proxies and path prefixes.
 
 export type Screen = 'overview' | 'addresses' | 'events' | 'bans' | 'rules' | 'settings'
@@ -9,11 +11,11 @@ export interface Route {
   params: URLSearchParams
 }
 
-const SCREENS = new Set<string>(['overview', 'addresses', 'events', 'bans', 'rules', 'settings'])
+const SCREENS: readonly Screen[] = ['overview', 'addresses', 'events', 'bans', 'rules', 'settings']
 
 function parse(hash: string): Route {
-  const [path = '', query = ''] = hash.replace(/^#\/?/, '').split('?', 2)
-  const screen = SCREENS.has(path) ? (path as Screen) : 'overview'
+  const [path = '', query = ''] = hash.replace(/^#\/?/u, '').split('?', 2)
+  const screen = oneOf(SCREENS, path) ? path : 'overview'
   return { screen, params: new URLSearchParams(query) }
 }
 

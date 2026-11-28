@@ -56,9 +56,9 @@ export function BansScreen() {
         valueGetter: (p) =>
           p.data === undefined
             ? ''
-            : p.data.lifted !== null
-              ? `lifted ${ago(p.data.lifted)}`
-              : remaining(p.data.until),
+            : p.data.lifted === null
+              ? remaining(p.data.until)
+              : `lifted ${ago(p.data.lifted)}`,
       },
     ]
     return columnsFor(all, tier)

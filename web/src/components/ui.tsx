@@ -123,6 +123,9 @@ const PRESETS = [3_600, 6 * 3_600, 86_400, 7 * 86_400, 30 * 86_400, 90 * 86_400,
   lengthInWords,
 )
 
+// Full width on a phone, like every input there.
+const PHONE_WIDE = { base: '100%', sm: 160 }
+
 /** A length, typed ("90d", "12h", "2 weeks") or picked from a few, and shown in words ("3 months") once typed. A
  * length it can't read is refused (and marked). */
 export function LengthInput({
@@ -131,7 +134,7 @@ export function LengthInput({
   value,
   onChange,
   // Full width on a phone, like every input there.
-  w = { base: '100%', sm: 160 },
+  w = PHONE_WIDE,
   'aria-label': ariaLabel,
 }: {
   label?: string

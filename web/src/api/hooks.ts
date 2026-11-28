@@ -196,7 +196,7 @@ export function useLive(max: number): Live[] {
         },
         () => undefined,
         (recent) => {
-          setEvents(recent.slice(-maxRef.current).reverse())
+          setEvents(recent.slice(-maxRef.current).toReversed())
         },
       ),
     [],
