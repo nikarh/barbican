@@ -238,25 +238,63 @@ pub async fn event_add(
     Ok(())
 }
 
-/// Deletes events from before `hour`, and what nothing refers to any more.
-pub async fn prune(pool: &SqlitePool, hour: i64) -> Result<u64, Error> {
+/// Deletes events from before `hour`, and the addresses and texts nothing refers to any more.
+///
+/// With `everything`, it looks for those among all of them; otherwise only among the ones the deleted events had:
+/// going through every address and text holds the write lock for seconds once the database is out of the page cache.
+/// Something else can leave an address unreferenced too (trust that ends after its events are gone), so the agent
+/// looks through everything once when it starts.
+pub async fn prune(pool: &SqlitePool, hour: i64, everything: bool) -> Result<u64, Error> {
+    use futures_util::TryStreamExt as _;
     let mut tx = pool.begin().await?;
-    let events = sqlx::query!("DELETE FROM event WHERE hour < ?", hour)
+    let mut events = 0;
+    let mut ips = std::collections::BTreeSet::new();
+    let mut whats = std::collections::BTreeSet::new();
+    {
+        let mut deleted = sqlx::query!("DELETE FROM event WHERE hour < ? RETURNING ip, what", hour)
+            .fetch(&mut *tx);
+        while let Some(row) = deleted.try_next().await? {
+            events += 1;
+            ips.insert(row.ip);
+            whats.insert(row.what);
+        }
+    }
+    if events == 0 && !everything {
+        return Ok(0);
+    }
+    if everything {
+        sqlx::query!(
+            "DELETE FROM ip WHERE NOT EXISTS (SELECT 1 FROM event WHERE event.ip = ip.id)
+               AND NOT EXISTS (SELECT 1 FROM ban WHERE ban.ip = ip.id)
+               AND NOT EXISTS (SELECT 1 FROM trust WHERE trust.ip = ip.id)"
+        )
         .execute(&mut *tx)
-        .await?
-        .rows_affected();
-    sqlx::query!(
-        "DELETE FROM ip WHERE NOT EXISTS (SELECT 1 FROM event WHERE event.ip = ip.id)
-           AND NOT EXISTS (SELECT 1 FROM ban WHERE ban.ip = ip.id)
-           AND NOT EXISTS (SELECT 1 FROM trust WHERE trust.ip = ip.id)"
-    )
-    .execute(&mut *tx)
-    .await?;
-    sqlx::query!(
-        "DELETE FROM what WHERE NOT EXISTS (SELECT 1 FROM event WHERE event.what = what.id)"
-    )
-    .execute(&mut *tx)
-    .await?;
+        .await?;
+        sqlx::query!(
+            "DELETE FROM what WHERE NOT EXISTS (SELECT 1 FROM event WHERE event.what = what.id)"
+        )
+        .execute(&mut *tx)
+        .await?;
+    } else {
+        let ips = serde_json::to_string(&ips).map_err(|e| Error::Decode(e.into()))?;
+        let whats = serde_json::to_string(&whats).map_err(|e| Error::Decode(e.into()))?;
+        sqlx::query!(
+            "DELETE FROM ip WHERE id IN (SELECT value FROM json_each(?))
+               AND NOT EXISTS (SELECT 1 FROM event WHERE event.ip = ip.id)
+               AND NOT EXISTS (SELECT 1 FROM ban WHERE ban.ip = ip.id)
+               AND NOT EXISTS (SELECT 1 FROM trust WHERE trust.ip = ip.id)",
+            ips
+        )
+        .execute(&mut *tx)
+        .await?;
+        sqlx::query!(
+            "DELETE FROM what WHERE id IN (SELECT value FROM json_each(?))
+               AND NOT EXISTS (SELECT 1 FROM event WHERE event.what = what.id)",
+            whats
+        )
+        .execute(&mut *tx)
+        .await?;
+    }
     tx.commit().await?;
     Ok(events)
 }
@@ -764,7 +802,7 @@ mod tests {
             hours().await,
             vec![(10, 0, 4), (10, 1, 6), (11, 2, 5), (12, 1, 6)]
         );
-        assert_eq!(prune(&db.pool, 11).await.unwrap(), 3);
+        assert_eq!(prune(&db.pool, 11, false).await.unwrap(), 3);
         assert_eq!(hours().await, vec![(11, 2, 5), (12, 1, 6)]);
     }
 
@@ -846,14 +884,14 @@ mod tests {
         );
         drop(conn);
 
-        assert_eq!(prune(&db.pool, 5).await.unwrap(), 1);
+        assert_eq!(prune(&db.pool, 5, false).await.unwrap(), 1);
         // The address still has an event.
         let count = sqlx::query!("SELECT count(*) AS n FROM ip")
             .fetch_one(&db.pool)
             .await
             .unwrap();
         assert_eq!(count.n, 1);
-        assert_eq!(prune(&db.pool, 100).await.unwrap(), 1);
+        assert_eq!(prune(&db.pool, 100, false).await.unwrap(), 1);
         let count = sqlx::query!(
             "SELECT (SELECT count(*) FROM ip) AS ips, (SELECT count(*) FROM what) AS whats"
         )
@@ -861,6 +899,55 @@ mod tests {
         .await
         .unwrap();
         assert_eq!((count.ips, count.whats), (0, 0));
+    }
+
+    #[tokio::test]
+    async fn pruning_looks_at_what_the_deleted_events_had() {
+        let db = Db::memory().await;
+        let mut conn = db.pool.acquire().await.unwrap();
+        let s = source_id(&mut conn, "web").await.unwrap();
+        let mut ip = async |a: &str| {
+            ip_seen(&mut conn, &addr_bytes(a.parse().unwrap()), 1, None, None)
+                .await
+                .unwrap()
+        };
+        let (old, both, lone) = (
+            ip("192.0.2.1").await,
+            ip("192.0.2.2").await,
+            ip("192.0.2.3").await,
+        );
+        let x = what_id(&mut conn, 1, "/x").await.unwrap();
+        let y = what_id(&mut conn, 1, "/y").await.unwrap();
+        what_id(&mut conn, 1, "/unused").await.unwrap();
+        event_add(&mut conn, old, 1, 0, s, x, 1).await.unwrap();
+        event_add(&mut conn, both, 1, 0, s, x, 1).await.unwrap();
+        event_add(&mut conn, both, 9, 0, s, y, 1).await.unwrap();
+        event_add(&mut conn, old, 1, 0, s, y, 1).await.unwrap();
+        drop(conn);
+        let left = async || {
+            sqlx::query_as::<_, (i64, i64)>(
+                "SELECT (SELECT count(*) FROM ip), (SELECT count(*) FROM what)",
+            )
+            .fetch_one(&db.pool)
+            .await
+            .unwrap()
+        };
+
+        // Nothing to delete: nothing else is looked at.
+        assert_eq!(prune(&db.pool, 1, false).await.unwrap(), 0);
+        assert_eq!(left().await, (3, 3));
+        // The address and text only the deleted events had go; the ones newer events have stay, and so do the
+        // ones none of the deleted events had.
+        assert_eq!(prune(&db.pool, 5, false).await.unwrap(), 3);
+        assert_eq!(left().await, (2, 2));
+        let ids: Vec<i64> = sqlx::query_scalar("SELECT id FROM ip ORDER BY id")
+            .fetch_all(&db.pool)
+            .await
+            .unwrap();
+        assert_eq!(ids, vec![both, lone]);
+        // Looking at everything finds the rest.
+        assert_eq!(prune(&db.pool, 5, true).await.unwrap(), 0);
+        assert_eq!(left().await, (1, 1));
     }
 
     #[tokio::test]
