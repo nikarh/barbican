@@ -39,7 +39,7 @@ skip = [
   { crate = "getrandom@0.2.17", reason = "ring still uses getrandom 0.2" },
   { crate = "digest@0.10.7", reason = "sha1 0.10 (axum, tungstenite) is behind sha2 0.11 (sqlx-core)" },
   { crate = "block-buffer@0.10.4", reason = "sha1 0.10 (axum, tungstenite) is behind sha2 0.11 (sqlx-core)" },
-  { crate = "crypto-common@0.1.7", reason = "sha1 0.10 (axum, tungstenite) is behind sha2 0.11 (sqlx-core)" },
+  { crate = "crypto-common@0.1.6", reason = "sha1 0.10 (axum, tungstenite) is behind sha2 0.11 (sqlx-core)" },
   { crate = "cpufeatures@0.2.17", reason = "sha1 0.10 (axum, tungstenite) is behind sha2 0.11 (sqlx-core)" },
 ]
 # Lint level for when a crate version requirement is `*`
