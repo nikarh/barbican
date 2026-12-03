@@ -473,12 +473,15 @@ async fn feed_updates(app: Arc<App>) {
     }
 }
 
-/// Deletes old events once an hour.
+/// Deletes old events once an hour; the first time, also whatever else nothing refers to.
 async fn prune(app: Arc<App>) {
+    let mut everything = true;
     loop {
         let days = app.state.read().map_or(365, |s| s.policy.retention_days);
         let hour = (now() - i64::from(days) * 86_400).div_euclid(3_600);
-        match db::prune(&app.db.pool, hour).await {
+        let pruned = db::prune(&app.db.pool, hour, everything).await;
+        everything = pruned.is_err();
+        match pruned {
             Ok(0) => {}
             Ok(n) => tracing::info!(events = n, "Old events deleted"),
             Err(e) => tracing::warn!(error = %e, "Deleting old events failed"),

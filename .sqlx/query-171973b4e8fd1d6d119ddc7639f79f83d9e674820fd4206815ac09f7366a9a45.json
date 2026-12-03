@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "DELETE FROM ip WHERE NOT EXISTS (SELECT 1 FROM event WHERE event.ip = ip.id)\n               AND NOT EXISTS (SELECT 1 FROM ban WHERE ban.ip = ip.id)\n               AND NOT EXISTS (SELECT 1 FROM trust WHERE trust.ip = ip.id)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 0
+    },
+    "nullable": []
+  },
+  "hash": "171973b4e8fd1d6d119ddc7639f79f83d9e674820fd4206815ac09f7366a9a45"
+}
