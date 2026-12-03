@@ -77,10 +77,10 @@ pub struct GeoUpdates {
     pub asn_error: Option<String>,
 }
 
-/// The HTTP client for downloads (geolocation databases, blocklists), with rustls on ring.
+/// The HTTP client for downloads (geolocation databases, blocklists), with rustls on aws-lc-rs.
 #[must_use]
 pub fn http_client() -> reqwest::Client {
-    let _ = rustls::crypto::ring::default_provider().install_default();
+    let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
     reqwest::Client::builder()
         .user_agent(concat!("barbican/", env!("CARGO_PKG_VERSION")))
         .connect_timeout(std::time::Duration::from_secs(20))

@@ -13,7 +13,7 @@ Edges connect out to the agent's edge API. Nothing ever connects to an edge, so 
 
 ## Why the connection is safe
 
-- **TLS with a pinned certificate.** The agent makes a self-signed certificate on its first start (or uses one you give it). Each edge is configured with that certificate's SHA-256 fingerprint and accepts that certificate and no other. No certificate authority is involved, so it works with bare LAN addresses, and nobody between the edge and the agent can impersonate the agent, read the traffic or inject bans or allows.
+- **TLS with a pinned certificate.** The agent makes a self-signed certificate on its first start (or uses one you give it). Each edge is configured with that certificate's SHA-256 fingerprint and accepts that certificate and no other. No certificate authority is involved, so it works with bare LAN addresses, and nobody between the edge and the agent can impersonate the agent, read the traffic or inject bans or allows. Both ends use rustls with aws-lc-rs and agree on TLS 1.3 with a hybrid post-quantum key exchange (X25519MLKEM768), so traffic recorded today can't be decrypted later with a quantum computer.
 - **A token per edge.** Each edge has its own client entry on the agent with a token of at least 16 characters. A wrong token is refused before anything else is sent. Removing an edge's client entry (and restarting the agent) cuts that edge off without touching the others.
 - **Narrow content.** The agent sends an edge only what it blocks and allows: addresses, prefixes, end times and a list version. No logs, events, rules, user names or configuration ever cross the link. An edge reports counters and its own state, which only appear in the agent's UI.
 

@@ -31,7 +31,7 @@ pub struct Identity {
 /// The SHA-256 of a certificate (DER): hex pairs joined by colons, as edges are configured with it.
 #[must_use]
 pub fn fingerprint(der: &[u8]) -> String {
-    let digest = ring::digest::digest(&ring::digest::SHA256, der);
+    let digest = aws_lc_rs::digest::digest(&aws_lc_rs::digest::SHA256, der);
     digest
         .as_ref()
         .iter()
@@ -492,7 +492,7 @@ pub async fn serve(app: Arc<App>, config: &crate::config::Edge) -> Result<(), St
     tracing::info!(fingerprint = %identity.fingerprint, "Edge API certificate");
     let _ = app.edge_fingerprint.set(identity.fingerprint.clone());
     let tls = rustls::ServerConfig::builder_with_provider(Arc::new(
-        rustls::crypto::ring::default_provider(),
+        rustls::crypto::aws_lc_rs::default_provider(),
     ))
     .with_safe_default_protocol_versions()
     .map_err(|e| e.to_string())?

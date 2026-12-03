@@ -23,7 +23,7 @@ use rustls::{ClientConfig, ClientConnection, DigitallySignedStruct, SignatureSch
 /// The SHA-256 of a certificate (DER), as `barbican edge-fingerprint` writes it: hex pairs joined by colons.
 #[must_use]
 pub fn fingerprint(der: &[u8]) -> String {
-    let digest = ring::digest::digest(&ring::digest::SHA256, der);
+    let digest = aws_lc_rs::digest::digest(&aws_lc_rs::digest::SHA256, der);
     digest
         .as_ref()
         .iter()
@@ -68,7 +68,7 @@ impl ServerCertVerifier for Pinned {
         _ocsp: &[u8],
         _now: UnixTime,
     ) -> Result<ServerCertVerified, rustls::Error> {
-        let digest = ring::digest::digest(&ring::digest::SHA256, end_entity.as_ref());
+        let digest = aws_lc_rs::digest::digest(&aws_lc_rs::digest::SHA256, end_entity.as_ref());
         // Public data: no need for a constant-time comparison.
         if digest.as_ref() == self.fingerprint {
             Ok(ServerCertVerified::assertion())
@@ -152,7 +152,7 @@ impl Client {
         if host.is_empty() {
             return Err(format!("{url}: no host"));
         }
-        let provider = Arc::new(rustls::crypto::ring::default_provider());
+        let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
         let verifier = Pinned {
             fingerprint: parse_fingerprint(fingerprint)?,
             provider: Arc::clone(&provider),

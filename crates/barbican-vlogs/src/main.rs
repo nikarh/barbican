@@ -204,7 +204,7 @@ fn main() -> ExitCode {
 }
 
 async fn run(o: &Options) -> Result<(), String> {
-    let _ = rustls::crypto::ring::default_provider().install_default();
+    let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
     let client = reqwest::Client::builder()
         .user_agent(concat!("barbican-vlogs/", env!("CARGO_PKG_VERSION")))
         .connect_timeout(std::time::Duration::from_secs(20))
