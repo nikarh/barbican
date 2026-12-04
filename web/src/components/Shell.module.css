@@ -87,9 +87,8 @@
 .connection {
   display: flex;
   align-items: center;
-  gap: 8px;
-  font-size: 12px;
-  color: var(--ink-dim);
+  /* Room for the ring the dot sends out. */
+  padding: 8px;
 }
 
 .dot {
@@ -107,6 +106,26 @@
 
 .dot[data-state='connecting'] {
   background: var(--status-warn);
+}
+
+/* An update came in: one ring spreads from the dot. */
+.dot[data-state='open'][data-pulse] {
+  animation: received 1.4s ease-out 1;
+}
+
+@keyframes received {
+  0% {
+    box-shadow: 0 0 0 0 color-mix(in srgb, var(--status-good) 75%, transparent);
+  }
+  100% {
+    box-shadow: 0 0 0 9px color-mix(in srgb, var(--status-good) 0%, transparent);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .dot[data-state='open'][data-pulse] {
+    animation: none;
+  }
 }
 
 @keyframes pulse {

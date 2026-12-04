@@ -109,6 +109,8 @@ export interface Connection {
    * shows that it's connecting, as a phone drops the connection of a page in the background and the page reconnects
    * as soon as it is back in front. */
   down: boolean
+  /** Updates the server pushed since the page loaded: the header's dot pulses on each. */
+  received: number
 }
 
 interface Pending {
@@ -162,6 +164,7 @@ export class RpcClient {
     lostAt: null,
     problem: null,
     down: false,
+    received: 0,
   }
   private retryTimer: number | null = null
   private graceTimer: number | null = null
@@ -415,6 +418,7 @@ export class RpcClient {
       }
       case 'event':
         this.subscriptions.get(message.id)?.onEvent(message.event)
+        this.update({ received: this.connection.received + 1 })
         break
     }
   }

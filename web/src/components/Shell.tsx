@@ -89,9 +89,15 @@ export function Shell({ screen, children }: { screen: Screen; children: ReactNod
               Dry run
             </span>
           )}
-          <div className={classes.connection} role="status">
-            <span className={classes.dot} data-state={dot} />
-            {status}
+          {/* A dot, its colour the connection's state; it pulses each time the agent pushes an update. The
+              remount (key) restarts the pulse. */}
+          <div className={classes.connection} role="status" title={status} aria-label={status}>
+            <span
+              key={connection.received}
+              className={classes.dot}
+              data-state={dot}
+              data-pulse={connection.received > 0 || undefined}
+            />
           </div>
         </div>
       </header>
