@@ -14,8 +14,8 @@ RUN npm run build
 
 # A static musl binary, built natively for each target platform.
 FROM rust:1.100.0-alpine AS build
-# A C compiler for the bundled SQLite and aws-lc (rustls' cryptography), which also needs the kernel's headers.
-RUN apk add --no-cache musl-dev gcc linux-headers
+# A C compiler for the bundled SQLite and aws-lc (rustls' cryptography).
+RUN apk add --no-cache musl-dev gcc
 WORKDIR /src
 COPY Cargo.toml Cargo.lock rust-toolchain.toml ./
 COPY .cargo .cargo
