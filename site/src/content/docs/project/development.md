@@ -19,14 +19,12 @@ sidebar:
 | `mise run db:prepare` | Refresh `.sqlx/` after changing a query or a migration |
 | `mise run docs`, `docs:build`, `docs:screenshots` | The documentation: see [Writing the docs](/project/docs/) |
 
-`mise run dev` needs `dev/config.toml` first: a configuration with `database.path = "dev/barbican.db"`, `ui.socket = "dev/ui.sock"` (a socket path must be short: under about 100 characters), and file sources pointing at logs you can read. It never changes the firewall. The agent serves the UI only on that socket, as in production; the Vite dev server (http://localhost:5173) proxies `/api` straight to it (`$BARBICAN_UI_SOCKET` for another path), so development needs no TCP listener in the agent.
-
-To try `barbican ui-proxy` itself outside a container, a debug build (`cargo run -- ui-proxy ...`) accepts `--insecure-no-trusted-proxy`, which answers every request. Release builds don't have it: they always require `--trusted-proxy`.
+`mise run dev` needs `dev/config.toml` first: a configuration with `database.path = "dev/barbican.db"`, a `[ui]` with `listen = "127.0.0.1:8080"` and `trusted_proxies = ["127.0.0.1"]`, and file sources pointing at logs you can read. It never changes the firewall. The Vite dev server (http://localhost:5173) proxies `/api` to the hub's UI (`$BARBICAN_UI` for another address), connecting from 127.0.0.1, the trusted proxy.
 
 ## Layout
 
 - `crates/barbican-common`: what both agents share: addresses (`net`), the edge protocol (`edge`) and nftables (`nft`: the table, its sets, reconciling them). No async, few dependencies: it is built for routers too.
-- `crates/barbican`: the agent: log sources (`source/`), parsers (`parse/`), the rule engine (`engine`), storage (`db`), geolocation (`geo`), blocklists (`feeds`), the firewall (`firewall`), the edge API (`edge_api`), the WebSocket RPC for the UI (`api.rs` holds every type of it, `rpc.rs` runs it), the embedded UI (`web.rs`) and the UI proxy of the image (`proxy`).
+- `crates/barbican`: the agent: log sources (`source/`), parsers (`parse/`), the rule engine (`engine`), storage (`db`), geolocation (`geo`), blocklists (`feeds`), the firewall (`firewall`), the edge API (`edge_api`), the WebSocket RPC for the UI (`api.rs` holds every type of it, `rpc.rs` runs it), the embedded UI (`web.rs`) and the gate in front of it (`gate`).
 - `crates/barbican-edge`: the router agents: plain threads, blocking I/O over its own small TLS client, configured from a UCI file.
 - `crates/barbican-vlogs`: VictoriaLogs history for `barbican import`.
 - `web/`: the React UI (Mantine, ag-grid). `web/src/api/generated/` is generated from `api.rs`; never edit it by hand.

@@ -7,11 +7,11 @@ sidebar:
 
 import Screenshot from '../../../components/Screenshot.astro';
 
-The UI is one page and one WebSocket (`/api/ws`), served by the agent on its unix socket only, and to browsers by [`barbican ui-proxy` in a container](/guides/reverse-proxy/#the-ui-container) behind your reverse proxy's authentication. Everything it shows is live: new events, bans and edge reports arrive as they happen. The open screen's data comes first; every other screen's is loaded right after, so switching shows a screen at once, and it asks for its current data as it opens. A form you have changed keeps your changes when newer data arrives. It has no login of its own and is full control over the agent: see [Behind a reverse proxy](/guides/reverse-proxy/) for who can reach it.
+The UI is one page and one WebSocket (`/api/ws`), served by the hub to your reverse proxy only, which authenticates users. Everything it shows is live: new events, bans and edge reports arrive as they happen. The open screen's data comes first; every other screen's is loaded right after, so switching shows a screen at once, and it asks for its current data as it opens. A form you have changed keeps your changes when newer data arrives. It has no login of its own and is full control over the agent: see [Behind a reverse proxy](/guides/reverse-proxy/) for who can reach it.
 
 The screens are **Overview**, **Addresses**, **Bans**, **Events**, **Rules** and **Settings**. On a phone they are a tab bar at the bottom (without Events), which hides while you scroll. A dot in the header shows the connection: green while connected, with a ring that spreads from it each time the agent pushes an update. When the connection drops, the UI reconnects on its own and the dot turns amber and blinks; only when the agent still can't be reached a few seconds later does a banner say so and why. A phone drops the connection of a page in the background: coming back to it reconnects at once.
 
-Beside the dot is the version: a release's number, or the commit of a build of `main`. It opens the full versions of the agent and of the `barbican ui-proxy` the UI came through, which serves the UI's own files. When the two differ, the UI may not understand the agent: the version turns amber with a warning sign, and says which of the two is older and to update.
+Beside the dot is the version: a release's number, or the commit of a build of `main`. It opens the full version.
 
 It needs a browser from 2023 or later: Chrome or Edge 110, Firefox 115, Safari 16.
 

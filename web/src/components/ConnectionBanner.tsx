@@ -2,19 +2,10 @@ import { Button } from '@mantine/core'
 import { IconPlugConnectedX } from '@tabler/icons-react'
 import type { ReactNode } from 'react'
 
-import type { ProxyProblemKind } from '../api/generated/model'
 import { rpc, type Connection } from '../api/rpc'
 import { ago } from '../lib/format'
 import { useNow } from '../lib/useNow'
 import classes from './ConnectionBanner.module.css'
-
-const PROXY_TITLES: Record<ProxyProblemKind, string> = {
-  notFound: "The agent's socket isn't there",
-  permissionDenied: "The UI isn't allowed to use the agent's socket",
-  refused: "The agent isn't accepting connections",
-  noAnswer: "The agent doesn't answer",
-  other: "The agent's socket can't be used",
-}
 
 interface Description {
   title: string
@@ -30,32 +21,37 @@ function describe({ problem, failures, lostAt }: Connection): Description {
   switch (problem?.kind) {
     case undefined:
       return {
-        title: lost ? 'The connection to the agent was lost' : "Can't connect to the agent",
+        title: lost ? 'The connection to Barbican was lost' : "Can't connect to Barbican",
         hint: 'Finding out why…',
       }
-    case 'proxy':
-      return {
-        title: PROXY_TITLES[problem.problem.kind],
-        hint: problem.problem.hint,
-        detail: `${problem.socket}: ${problem.problem.error}`,
-      }
     case 'answers':
-      // Right after a restart the agent answers before the next attempt, which then connects.
-      if (failures < 2) return { title: 'Reconnecting to the agent' }
+      // Right after a restart the hub answers before the next attempt, which then connects.
+      if (failures < 2) return { title: 'Reconnecting to Barbican' }
       return {
-        title: 'The agent answers, but refuses the live connection',
+        title: 'Barbican answers, but refuses the live connection',
         hint: (
           <>
-            Plain requests reach it, the WebSocket fails. The agent&apos;s log says why: it accepts
-            the UI only from pages of the host it&apos;s asked for (the request&apos;s{' '}
-            <code>Origin</code> has to match its <code>Host</code>).
+            Plain requests reach it, the WebSocket fails. Its log says why: it accepts the UI only
+            from pages of the host it&apos;s asked for (the request&apos;s <code>Origin</code> has
+            to match its <code>Host</code>).
+          </>
+        ),
+      }
+    case 'refused':
+      return {
+        title: 'Barbican refused the request',
+        hint: (
+          <>
+            It answers only requests from the reverse proxy in its <code>ui.trusted_proxies</code>,
+            and with <code>ui.user_header</code> only those naming a signed-in user. Its log says
+            which address the request came from.
           </>
         ),
       }
     case 'gateway':
       return {
         title: `The server answered ${String(problem.status)}`,
-        hint: "What's in front of Barbican (a reverse proxy) can't reach it. Is the UI's container, or the agent, running?",
+        hint: "What's in front of Barbican (a reverse proxy) can't reach it. Is Barbican running?",
       }
     case 'signin':
       return {
@@ -72,7 +68,7 @@ function describe({ problem, failures, lostAt }: Connection): Description {
     case 'server':
       return {
         title: "The server can't be reached",
-        hint: `Nothing answers at ${window.location.host}. Is Barbican running (the agent, or the UI's container)? Is the network up?`,
+        hint: `Nothing answers at ${window.location.host}. Is Barbican running? Is the network up?`,
         reload: true,
       }
   }
@@ -82,7 +78,7 @@ function clock(ms: number): string {
   return new Date(ms).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' })
 }
 
-/** While the UI isn't connected to the agent: why, as far as is known, and that it keeps trying. */
+/** While the UI isn't connected to the hub: why, as far as is known, and that it keeps trying. */
 export function ConnectionBanner({ connection }: { connection: Connection }) {
   const now = useNow(1_000)
   const { title, hint, detail, reload } = describe(connection)

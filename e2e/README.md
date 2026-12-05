@@ -52,9 +52,12 @@ container's log. It checks that:
 - the edge's systemd unit, as packaged, follows the agent through its socket and applies its blocks (in a table of its
   own), `status` reads it, stopping saves the state and leaves the blocks in place, starting with no agent to reach
   puts the saved blocks back first, and `remove` takes its table away;
-- with the UI on a unix socket, the image's UI proxy, run read-only, without capabilities, as nobody with the
-  `barbican-ui` group, serves the UI and reaches the agent (bans and lifts through it, also after the agent
-  restarts), the Origin check still holds, and a container without the group is refused.
+- the hub in a container from the image (read-only, without capabilities, as nobody) serves the UI, and barbican-edge
+  on the host, following it through the socket the container makes, applies what it decides: a probe in a log it
+  reads is blocked, a lift and a ban through its UI too; after the container restarts the UI and the edge are back and
+  the block held meanwhile; the hub refuses another site's WebSocket; its gate refuses a request without a user, and
+  one from an address that isn't the trusted proxy, but answers the healthcheck; a plain GET of the WebSocket's path
+  tells the gate's refusal from the hub past it; without a trusted proxy the hub refuses to start.
 
 ## The router suite (`router.sh`)
 

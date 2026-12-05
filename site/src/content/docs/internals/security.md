@@ -29,8 +29,8 @@ The systemd unit runs Barbican with as little as it needs:
 
 - `DynamicUser=yes`: a user of its own, made up by systemd; its state (`/var/lib/barbican`) is private (mode 0700), files it makes are its own only (`UMask=0077`).
 - One capability, `CAP_NET_ADMIN`, for nftables (`AmbientCapabilities` and `CapabilityBoundingSet`), and `NoNewPrivileges`.
-- Groups: `systemd-journal` for journald sources, `barbican-ui` for the UI's socket. Docker sources need the Docker API: give it a read-only socket proxy rather than the `docker` group, which is root on the host.
-- `ProtectSystem=strict` (the file system is read-only but for its state directory and `/run/barbican-ui`), `ProtectHome`, `PrivateTmp`, `PrivateDevices`, protected kernel tunables, modules, logs, control groups, clock and host name, `ProtectProc=invisible`, no namespaces, realtime or SUID, `MemoryDenyWriteExecute`, native system calls of `@system-service` only, and the address families `AF_UNIX`, `AF_NETLINK`, `AF_INET` and `AF_INET6`.
+- Groups: `systemd-journal` for journald sources. Docker sources need the Docker API: give it a read-only socket proxy rather than the `docker` group, which is root on the host.
+- `ProtectSystem=strict` (the file system is read-only but for its state directory and `/run/barbican`, where `edge.socket` goes), `ProtectHome`, `PrivateTmp`, `PrivateDevices`, protected kernel tunables, modules, logs, control groups, clock and host name, `ProtectProc=invisible`, no namespaces, realtime or SUID, `MemoryDenyWriteExecute`, native system calls of `@system-service` only, and the address families `AF_UNIX`, `AF_NETLINK`, `AF_INET` and `AF_INET6`.
 
 The edge agents run as root on their routers, as router services do.
 

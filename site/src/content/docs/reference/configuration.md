@@ -14,8 +14,9 @@ Every table is optional, and unknown settings are an error. A change takes effec
 path = "/var/lib/barbican/barbican.db"
 
 [ui]
-socket = "/run/barbican-ui/ui.sock"
-socket_group = "barbican-ui"
+listen = "0.0.0.0:8080"
+trusted_proxies = ["172.30.0.2"]
+user_header = "Remote-User"
 
 [edge]
 listen = "0.0.0.0:7380"
@@ -43,14 +44,15 @@ docker = { container = "traefik" }
 
 ## ui
 
-Without `[ui]` there is no UI. The UI is full control over the agent, so it is served only on a unix socket, which [`barbican ui-proxy` in a container](/guides/reverse-proxy/) serves to browsers behind your reverse proxy's authentication.
+Without `[ui]` there is no UI. The UI is full control over the hub and has no login of its own: it answers only your reverse proxy, which authenticates users. See [Behind a reverse proxy](/guides/reverse-proxy/).
 
 | Setting | Default | |
 | --- | --- | --- |
-| `socket` | | The unix socket the UI and its API are served on, such as `/run/barbican-ui/ui.sock`. Required |
-| `socket_group` | the agent's | The group that owns the socket (mode 0660): besides root and the agent's own user, only its members (as primary or supplementary group) may connect, which the agent checks on every connection. The packages make `barbican-ui` |
+| `listen` | `0.0.0.0:8080` | The address the UI and its API are served on. The image's healthcheck asks port 8080 |
+| `trusted_proxies` | | The reverse proxy's addresses or prefixes, such as `["172.30.0.2"]`: only requests from them are answered (`/healthz` answers anyone). Required |
+| `user_header` | | A header the reverse proxy names the authenticated user in, such as `Remote-User`: requests without it, or with it empty, are refused |
 
-`listen`, a TCP address for the UI, is no longer supported: any program on the host could have used it. A configuration that still has it is refused at start, with where to go instead.
+`socket` and `socket_group`, a unix socket for `barbican ui-proxy`, are gone with it: a configuration that still has them is refused at start, with where to go instead.
 
 ## edge
 

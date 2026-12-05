@@ -499,12 +499,7 @@ export type Meta = {
 /**
  * The agent's version: `0.2.0`, or `0.2.0-dev+<commit>` for a build of main.
  */
-version: string, 
-/**
- * The version of `barbican ui-proxy`, which serves the UI's files, when the UI comes through one that says it:
- * when it differs from the agent's, the UI and the agent may not understand each other.
- */
-proxyVersion: string | null, dryRun: boolean, sources: Array<string>, hasCountries: boolean, hasAsns: boolean, 
+version: string, dryRun: boolean, sources: Array<string>, hasCountries: boolean, hasAsns: boolean, 
 /**
  * The edge API is enabled.
  */
@@ -612,36 +607,6 @@ blockedContinents: Array<string>,
  * Events older than this are deleted; bans and their addresses stay.
  */
 retentionDays: number, };
-
-/**
- * Why the proxy can't reach the agent.
- */
-export type ProxyProblem = { kind: ProxyProblemKind, 
-/**
- * The error as the OS (or the HTTP client) put it.
- */
-error: string, 
-/**
- * What it means and what to check.
- */
-hint: string, };
-
-export type ProxyProblemKind = "notFound" | "permissionDenied" | "refused" | "noAnswer" | "other";
-
-/**
- * What `barbican ui-proxy` answers itself on `GET /api/proxy`, and in the body of its 502s: whether it reaches the
- * agent's socket, and if not, why. A browser can't read why a WebSocket handshake failed, so the UI asks this after
- * one does. Without the proxy (the UI reached on the agent's socket directly, as in development) the path is a 404.
- */
-export type ProxyStatus = { 
-/**
- * The agent's socket the proxy connects to.
- */
-socket: string, 
-/**
- * `null`: the agent answers on it.
- */
-problem: ProxyProblem | null, };
 
 export type Rule = { 
 /**

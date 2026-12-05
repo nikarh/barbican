@@ -34,27 +34,10 @@ pub async fn upgrade(
         tracing::warn!(origin = ?headers.get(header::ORIGIN), "Refused a WebSocket from another origin");
         return StatusCode::FORBIDDEN.into_response();
     }
-    let proxy = proxy_version(&headers);
     upgrade
         .max_message_size(1024 * 1024)
         .protocols([DEFLATE_PROTOCOL])
-        .on_upgrade(move |socket| serve(socket, app, proxy))
-}
-
-/// The version `barbican ui-proxy` says it is (it drops a copy the browser sent): only a version's characters, and
-/// not long, since it is only shown.
-fn proxy_version(headers: &HeaderMap) -> Option<String> {
-    let value = headers
-        .get(crate::proxy::VERSION_HEADER)?
-        .to_str()
-        .ok()?
-        .trim();
-    let valid = !value.is_empty()
-        && value.len() <= 64
-        && value
-            .chars()
-            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '+' | '-' | '_'));
-    valid.then(|| value.to_owned())
+        .on_upgrade(move |socket| serve(socket, app))
 }
 
 /// Browsers open WebSockets cross-site with the user's cookies, which a proxy in front may authenticate by: only
@@ -89,8 +72,7 @@ fn encode(message: &ServerMessage, deflate: bool) -> Result<Message, String> {
     Ok(Message::Binary(bytes.into()))
 }
 
-/// `proxy`: the version of the `barbican ui-proxy` the connection came through, if it said it.
-pub async fn serve(socket: WebSocket, app: Arc<App>, proxy: Option<String>) {
+pub async fn serve(socket: WebSocket, app: Arc<App>) {
     let deflate = socket
         .protocol()
         .is_some_and(|p| p.as_bytes() == DEFLATE_PROTOCOL.as_bytes());
@@ -146,9 +128,8 @@ pub async fn serve(socket: WebSocket, app: Arc<App>, proxy: Option<String>) {
             let app = Arc::clone(&app);
             let tx = tx.clone();
             let subscriptions = Arc::clone(&subscriptions);
-            let proxy = proxy.clone();
             calls.spawn(async move {
-                let message = match run(&app, &id, call, &tx, &subscriptions, proxy).await {
+                let message = match run(&app, &id, call, &tx, &subscriptions).await {
                     // Already answered.
                     Ok(None) => return,
                     Ok(Some(result)) => ServerMessage::Result { id, result },
@@ -216,19 +197,14 @@ async fn run(
     call: Call,
     tx: &mpsc::Sender<ServerMessage>,
     subscriptions: &Subscriptions,
-    proxy: Option<String>,
 ) -> Result<Option<Value>, RpcError> {
     match call {
-        Call::MetaGet => {
-            let meta = crate::api::Meta {
-                proxy_version: proxy,
-                ..crate::ui::meta(app)
-            };
-            serde_json::to_value(meta).map(Some).map_err(|e| RpcError {
+        Call::MetaGet => serde_json::to_value(crate::ui::meta(app))
+            .map(Some)
+            .map_err(|e| RpcError {
                 code: ErrorCode::Internal,
                 message: e.to_string(),
-            })
-        }
+            }),
         Call::LiveSubscribe => {
             subscribe_live(app, id, tx, subscriptions).await?;
             Ok(None)
@@ -366,23 +342,6 @@ mod tests {
                 )
             })
             .collect()
-    }
-
-    #[test]
-    fn proxy_versions() {
-        let version = |v: &'static str| proxy_version(&headers(&[("x-barbican-proxy-version", v)]));
-        assert_eq!(
-            version("0.2.0-dev+abc1234").as_deref(),
-            Some("0.2.0-dev+abc1234")
-        );
-        assert_eq!(version(" 0.2.0 ").as_deref(), Some("0.2.0"));
-        assert_eq!(version(""), None);
-        assert_eq!(version("0.2.0 <b>"), None);
-        assert_eq!(
-            version("1234567890123456789012345678901234567890123456789012345678901234567890"),
-            None
-        );
-        assert_eq!(proxy_version(&headers(&[])), None);
     }
 
     #[test]

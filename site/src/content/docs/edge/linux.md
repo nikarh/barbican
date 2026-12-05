@@ -27,14 +27,14 @@ config upstream 'local'
 	option token '...'
 ```
 
-`uid` is the user the agent runs as, which owns the socket: `stat -c %u /run/barbican/edge.sock` prints it. The edge runs as a user of its own (see [The service](#the-service)), so the directories on the way to the socket must let any user through (mode `0711` or `0755`), or the edge must get their group, with a drop-in (`sudo systemctl edit barbican-edge`):
+`uid` is the user the hub runs as, which owns the socket: `stat -c %u /run/barbican/edge.sock` prints it. The edge runs as a user of its own (see [The service](#the-service)), so the directories on the way to the socket must let any user through (mode `0755` or `0711`, as the hub's package and [In a container](/install/container/) make `/run/barbican`), or the edge must get their group, with a drop-in (`sudo systemctl edit barbican-edge`):
 
 ```ini
 [Service]
-SupplementaryGroups=barbican-ui
+SupplementaryGroups=<the directory's group>
 ```
 
-(`barbican-ui` is the group of `/run/barbican-ui`, where the agent's package lets it make sockets.) Put the tokens in this file rather than in a `token_file`: the service gets a copy of `edge.conf` from systemd (a credential), and runs as a user of its own that can't read root's other files. Then
+Put the tokens in this file rather than in a `token_file`: the service gets a copy of `edge.conf` from systemd (a credential), and runs as a user of its own that can't read root's other files. Then
 
 ```bash
 sudo systemctl enable --now barbican-edge

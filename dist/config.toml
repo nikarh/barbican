@@ -5,15 +5,14 @@
 [database]
 path = "/var/lib/barbican/barbican.db"
 
-# The web UI. It has no login of its own: listen on localhost (or a Docker bridge address) and put it behind
-# a reverse proxy with authentication.
-# The UI and its API: full control over the agent, so only on a unix socket. Every connection is checked against the
-# peer's credentials: root, the agent's own user, and members of socket_group (as primary or supplementary group).
-# `barbican ui-proxy` (the ghcr.io/nikarh/barbican image) serves it to browsers, behind an authenticating proxy:
-# https://barbican.arhipov.net/guides/ui/
-[ui]
-socket = "/run/barbican-ui/ui.sock"
-socket_group = "barbican-ui"
+# The web UI and its API: full control over the hub, with no login of its own. Put it behind a reverse proxy that
+# authenticates users (forward auth); only requests from that proxy's addresses are answered, and with user_header
+# only those naming the user it authenticated. Run the hub in a container, on a network only the proxy reaches:
+# https://barbican.arhipov.net/guides/reverse-proxy/
+# [ui]
+# listen = "0.0.0.0:8080"
+# trusted_proxies = ["172.16.0.0/12"]
+# user_header = "Remote-User"
 
 # The API edge agents (barbican-edge, on a router) follow, over TLS only. Each edge agent has its own token, and
 # pins this agent's certificate by its fingerprint (barbican edge-fingerprint prints it). Without cert and key, a

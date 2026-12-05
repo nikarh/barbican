@@ -2,7 +2,7 @@
 title: Debian and Ubuntu
 description: Installing the agent's .deb package on Debian, Ubuntu and their derivatives.
 sidebar:
-  order: 2
+  order: 3
 ---
 
 The agent's package is a static binary with its systemd unit; it depends on nothing but `nftables`.
@@ -27,7 +27,7 @@ curl -fLO "https://github.com/nikarh/barbican/releases/latest/download/barbican_
 sudo apt install "./barbican_${arch}.deb"
 ```
 
-It installs `/usr/bin/barbican`, `/usr/bin/barbican-vlogs`, `/usr/lib/systemd/system/barbican.service`, the `barbican-ui` group and the directory of the UI's socket, and `/etc/barbican/config.toml`, and starts nothing. First say where your logs are (the `[[source]]` tables, see [Sources and parsers](/guides/sources/)), then
+It installs `/usr/bin/barbican`, `/usr/bin/barbican-vlogs`, `/usr/lib/systemd/system/barbican.service` and `/etc/barbican/config.toml`, and starts nothing. First say where your logs are (the `[[source]]` tables, see [Sources and parsers](/guides/sources/)), then
 
 ```bash
 sudo systemctl enable --now barbican

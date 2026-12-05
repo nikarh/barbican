@@ -64,16 +64,31 @@ impl Default for Database {
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Ui {
-    /// Gone: the UI was once served on a TCP address too, which any program on the host could use. Only kept to
-    /// say so when a configuration still has it.
+    /// The TCP address the UI and its API are served on.
+    #[serde(default = "Ui::default_listen")]
+    pub listen: SocketAddr,
+    /// The addresses of the reverse proxy that authenticates users: only requests from them are answered.
     #[serde(default)]
-    listen: Option<toml::Value>,
-    /// The unix socket the UI and its API are served on, for `barbican ui-proxy` in a container (or another proxy
-    /// that authenticates its users). The only way to control the agent.
-    pub socket: Option<PathBuf>,
-    /// The group the socket belongs to (mode 0660): who may use the UI, besides root and the agent's own user. Every
-    /// connection is checked against the peer's credentials too. By default the agent's own group.
-    pub socket_group: Option<String>,
+    pub trusted_proxies: Vec<Net>,
+    /// The header the proxy names the authenticated user in (`Remote-User`): requests without it are refused.
+    pub user_header: Option<String>,
+    /// Gone: the UI was served on a unix socket for `barbican ui-proxy`. Only kept to say so when a configuration
+    /// still has them.
+    #[serde(default)]
+    socket: Option<toml::Value>,
+    #[serde(default)]
+    socket_group: Option<toml::Value>,
+}
+
+impl Ui {
+    fn default_listen() -> SocketAddr {
+        SocketAddr::from(([0, 0, 0, 0], 8080))
+    }
+
+    /// Which requests the UI answers.
+    pub fn gate(&self) -> Result<crate::gate::Gate, String> {
+        crate::gate::Gate::new(self.trusted_proxies.clone(), self.user_header.as_deref())
+    }
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -316,20 +331,15 @@ impl Config {
             }
         }
         if let Some(ui) = &self.ui {
-            if ui.listen.is_some() {
+            if ui.socket.is_some() || ui.socket_group.is_some() {
                 return Err(Error::Invalid(
-                    "ui.listen is no longer supported: on a TCP address any program on the host could control the \
-                     agent. Serve the UI on a unix socket (ui.socket, with ui.socket_group) and run `barbican \
-                     ui-proxy` in front of it, behind an authenticating proxy: \
-                     https://barbican.arhipov.net/guides/ui/"
+                    "ui.socket and ui.socket_group are gone, with `barbican ui-proxy`: the hub serves the UI itself \
+                     on ui.listen, to the reverse proxy in ui.trusted_proxies only: \
+                     https://barbican.arhipov.net/guides/reverse-proxy/"
                         .to_owned(),
                 ));
             }
-            if ui.socket.is_none() {
-                return Err(Error::Invalid(
-                    "ui: `socket` is required (the unix socket the UI is served on)".to_owned(),
-                ));
-            }
+            ui.gate().map_err(Error::Invalid)?;
         }
         if let Some(edge) = &self.edge {
             if edge.listen.is_none() && edge.socket.is_none() {
@@ -460,31 +470,49 @@ mod tests {
     }
 
     #[test]
-    fn ui_on_a_socket() {
-        let config =
-            parse("[ui]\nsocket = \"/run/barbican-ui/ui.sock\"\nsocket_group = \"barbican-ui\"\n")
+    fn the_ui_behind_a_trusted_proxy() {
+        let ui =
+            parse("[ui]\ntrusted_proxies = [\"172.16.0.0/12\"]\nuser_header = \"Remote-User\"\n")
+                .unwrap()
+                .ui
                 .unwrap();
-        let ui = config.ui.unwrap();
-        assert_eq!(ui.listen, None);
+        assert_eq!(ui.listen, "0.0.0.0:8080".parse().unwrap());
         assert_eq!(
-            ui.socket.unwrap(),
-            std::path::Path::new("/run/barbican-ui/ui.sock")
+            ui.trusted_proxies,
+            vec!["172.16.0.0/12".parse::<Net>().unwrap()]
         );
-        assert_eq!(ui.socket_group.as_deref(), Some("barbican-ui"));
-        assert!(parse("[ui]\n").is_err());
-        assert!(parse("[ui]\nlisten = \"127.0.0.1:1\"\nsocket = \"/x\"\n").is_err());
+        assert_eq!(ui.user_header.as_deref(), Some("Remote-User"));
+        let listen =
+            parse("[ui]\nlisten = \"127.0.0.1:7381\"\ntrusted_proxies = [\"127.0.0.1\"]\n")
+                .unwrap();
+        assert_eq!(listen.ui.unwrap().listen, "127.0.0.1:7381".parse().unwrap());
+        // Without a trusted proxy anyone reaching the port would control the hub.
+        let Err(Error::Invalid(message)) = parse("[ui]\n") else {
+            panic!("a UI without trusted proxies must be refused");
+        };
+        assert!(message.contains("trusted_proxies"), "{message}");
+        assert!(
+            parse("[ui]\ntrusted_proxies = [\"10.0.0.0/8\"]\nuser_header = \"two words\"\n")
+                .is_err()
+        );
     }
 
     #[test]
-    fn the_ui_on_a_tcp_address_is_refused_with_where_to_go() {
-        let Err(Error::Invalid(message)) = parse("[ui]\nlisten = \"127.0.0.1:7381\"\n") else {
-            panic!("ui.listen must be refused");
-        };
-        assert!(
-            message.contains("ui.socket") && message.contains("ui-proxy"),
-            "{message}"
-        );
-        assert!(parse("[ui]\nsocket_group = \"barbican-ui\"\n").is_err());
+    fn the_ui_socket_is_refused_with_where_to_go() {
+        for old in [
+            "socket = \"/run/barbican-ui/ui.sock\"",
+            "socket_group = \"barbican-ui\"",
+        ] {
+            let Err(Error::Invalid(message)) = parse(&format!(
+                "[ui]\ntrusted_proxies = [\"10.0.0.0/8\"]\n{old}\n"
+            )) else {
+                panic!("{old} must be refused");
+            };
+            assert!(
+                message.contains("ui.listen") && message.contains("trusted_proxies"),
+                "{message}"
+            );
+        }
     }
 
     #[test]
