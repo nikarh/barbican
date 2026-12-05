@@ -75,10 +75,37 @@ pub fn seconds(ns: i128) -> i64 {
     i64::try_from(ns.div_euclid(SECOND)).unwrap_or(0)
 }
 
-/// A response's body as text, or the error it says (the start of it), for a status that isn't success.
-pub async fn body(response: reqwest::Response) -> Result<hyper::body::Bytes, String> {
+/// The biggest answer read: a page of the longest lines, as JSON, fits.
+const MAX_BODY: usize = 128 << 20;
+
+/// Drops the lines too long to parse, and warns about them.
+pub fn too_long(lines: &mut Vec<Line>, store: &str) {
+    let before = lines.len();
+    lines.retain(|l| l.text.len() <= crate::lines::MAX);
+    let dropped = before - lines.len();
+    if dropped > 0 {
+        tracing::warn!(
+            dropped,
+            "Skipped lines of {store} longer than {} KiB",
+            crate::lines::MAX / 1024
+        );
+    }
+}
+
+/// A response's body (at most [`MAX_BODY`] of it), or the error it says (the start of it), for a status that isn't
+/// success.
+pub async fn body(mut response: reqwest::Response) -> Result<Vec<u8>, String> {
     let status = response.status();
-    let body = response.bytes().await.map_err(|e| e.to_string())?;
+    let mut body = Vec::new();
+    while let Some(chunk) = response.chunk().await.map_err(|e| e.to_string())? {
+        if body.len() + chunk.len() > MAX_BODY {
+            return Err(format!(
+                "an answer bigger than {} MiB",
+                MAX_BODY / (1 << 20)
+            ));
+        }
+        body.extend_from_slice(&chunk);
+    }
     if status.is_success() {
         return Ok(body);
     }

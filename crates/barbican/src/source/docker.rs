@@ -66,28 +66,32 @@ async fn inspect(socket: &Path, container: &str) -> Result<Inspect, Error> {
 /// Splits Docker's multiplexed stream (8-byte headers: stream, 3 zero bytes, big-endian length) into payloads.
 #[derive(Default)]
 struct Demux {
-    buffer: Vec<u8>,
+    /// The header being read (8 bytes: the stream, and the payload's length).
+    header: Vec<u8>,
+    /// What is left of the payload being read.
+    remaining: usize,
 }
 
 impl Demux {
-    /// Appends data, and gives the complete frames' payloads to `f`.
-    fn push(&mut self, data: &[u8], mut each: impl FnMut(&[u8])) {
-        self.buffer.extend_from_slice(data);
-        let mut start = 0;
-        while let Some(header) = self
-            .buffer
-            .get(start..start + 8)
-            .and_then(|h| <[u8; 8]>::try_from(h).ok())
-        {
-            let [_, _, _, _, size @ ..] = header;
-            let len = u32::from_be_bytes(size) as usize;
-            let Some(payload) = self.buffer.get(start + 8..start + 8 + len) else {
-                break;
-            };
+    /// Hands the payloads in `data` to `each` as they come, a frame's payload in as many pieces as it arrives in:
+    /// nothing is held but a header.
+    fn push<'a>(&mut self, mut data: &'a [u8], mut each: impl FnMut(&'a [u8])) {
+        while !data.is_empty() {
+            if self.remaining == 0 {
+                let (part, rest) = data.split_at((8 - self.header.len()).min(data.len()));
+                self.header.extend_from_slice(part);
+                data = rest;
+                if let Ok([_, _, _, _, size @ ..]) = <[u8; 8]>::try_from(self.header.as_slice()) {
+                    self.remaining = u32::from_be_bytes(size) as usize;
+                    self.header.clear();
+                }
+                continue;
+            }
+            let (payload, rest) = data.split_at(self.remaining.min(data.len()));
             each(payload);
-            start += 8 + len;
+            self.remaining -= payload.len();
+            data = rest;
         }
-        self.buffer.drain(..start);
     }
 }
 
@@ -152,8 +156,9 @@ async fn follow(
     feeder.connected();
     let mut body = response.into_body();
     let mut demux = Demux::default();
-    // Received bytes not yet handled: complete lines are read from it in place, then dropped.
-    let mut pending: Vec<u8> = Vec::new();
+    let mut split = crate::lines::Splitter::new(crate::lines::MAX);
+    // The lines of what was received, `None` for one too long: no more than one frame's worth.
+    let mut lines: Vec<Option<String>> = Vec::new();
     loop {
         let frame = match tokio::time::timeout(Duration::from_secs(3_600), body.frame()).await {
             // Nothing logged for an hour: reconnect, in case the container was replaced quietly.
@@ -168,16 +173,19 @@ async fn follow(
             continue;
         };
         backoff.reset();
-        if info.config.tty {
-            pending.extend_from_slice(data);
-        } else {
-            demux.push(data, |payload| pending.extend_from_slice(payload));
-        }
-        let Some(end) = pending.iter().rposition(|b| *b == b'\n') else {
-            continue;
+        let mut take = |mut piece: &[u8]| {
+            while let Some(ended) = split.next(&mut piece) {
+                lines.push((ended == crate::lines::Ended::Line).then(|| split.line().into_owned()));
+            }
         };
-        for raw in pending.get(..end).unwrap_or(&[]).split(|b| *b == b'\n') {
-            let Ok(line) = std::str::from_utf8(raw) else {
+        if info.config.tty {
+            take(data);
+        } else {
+            demux.push(data, take);
+        }
+        for line in lines.drain(..) {
+            let Some(line) = line else {
+                feeder.too_long();
                 continue;
             };
             let Some((time, message)) = line.split_once(' ') else {
@@ -200,7 +208,6 @@ async fn follow(
             *cursor = Some(new_cursor.clone());
             feeder.cursor(new_cursor).await;
         }
-        pending.drain(..=end);
     }
 }
 
@@ -226,7 +233,20 @@ mod tests {
             demux.push(piece, |p| out.extend_from_slice(p));
         }
         assert_eq!(out, b"first\nsecond\n");
-        assert_eq!(demux.buffer, Vec::<u8>::new());
+        assert_eq!((demux.header.len(), demux.remaining), (0, 0));
+    }
+
+    #[test]
+    fn a_huge_frame_is_passed_on_as_it_comes_not_held() {
+        // A header announcing 4 GiB - 1: its payload is handed on piece by piece.
+        let mut data = vec![1, 0, 0, 0, 0xff, 0xff, 0xff, 0xff];
+        data.extend_from_slice(b"abc");
+        let mut demux = Demux::default();
+        let mut pieces = Vec::new();
+        demux.push(&data, |p| pieces.push(p.to_vec()));
+        demux.push(b"def", |p| pieces.push(p.to_vec()));
+        assert_eq!(pieces, [b"abc".to_vec(), b"def".to_vec()]);
+        assert_eq!(demux.remaining, 0xffff_ffff - 6);
     }
 
     #[test]

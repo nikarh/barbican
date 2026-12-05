@@ -37,6 +37,8 @@ pub struct Feeder {
     /// Shared with the hub, which saves it as it stops.
     cursor: Arc<Mutex<Option<String>>>,
     cursor_at: Instant,
+    /// When a line too long to parse was last warned about.
+    too_long_at: Option<Instant>,
 }
 
 impl Feeder {
@@ -65,6 +67,7 @@ impl Feeder {
             counters,
             cursor,
             cursor_at: now,
+            too_long_at: None,
         }
     }
 
@@ -79,6 +82,22 @@ impl Feeder {
             }
         }
         true
+    }
+
+    /// Counts a line longer than [`crate::lines::MAX`], which isn't parsed; warns at most once a minute.
+    pub fn too_long(&mut self) {
+        self.counters.lines.fetch_add(1, Ordering::Relaxed);
+        if self
+            .too_long_at
+            .is_none_or(|at| at.elapsed() >= Duration::from_mins(1))
+        {
+            self.too_long_at = Some(Instant::now());
+            tracing::warn!(
+                source = %self.name,
+                "Skipped a line longer than {} KiB (and any more within a minute)",
+                crate::lines::MAX / 1024
+            );
+        }
     }
 
     /// The same, from a thread that isn't the runtime's.

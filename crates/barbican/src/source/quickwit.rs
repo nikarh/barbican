@@ -120,6 +120,7 @@ impl Store for Quickwit {
             let count = response.hits.hits.len();
             lines.extend(response.hits.hits.iter().filter_map(|h| self.line(h)));
             if count < PAGE {
+                super::pull::too_long(&mut lines, "Quickwit");
                 return Ok(lines);
             }
             from += count;

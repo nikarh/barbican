@@ -2,170 +2,231 @@
 //! syslog prefix (`sshd[123]: `). Messages without an address (most `kex_exchange_identification` errors) can't be
 //! told apart by who sent them and are skipped.
 //!
-//! Each message is recognized by a literal prefix first, so most lines never reach a regular expression.
+//! A message is told by its literal start, and read without regular expressions, in one pass: a line costs time in
+//! proportion to its length, and little of it. The user name in a message is the client's, any text at all
+//! (`x from 192.0.2.1 port 1 ssh2`, or `sshd: Accepted ...`): the address is taken from what sshd writes after it,
+//! the end of the line, never from the first ` from ` in it.
 
 use std::net::IpAddr;
-use std::sync::LazyLock;
-
-use regex::{CaptureLocations, Regex};
 
 use crate::signal::Event;
 
-#[derive(Debug, Clone, Copy)]
-enum What {
-    InvalidUser,
-    Failure,
-    Success,
-    Probe(&'static str),
+#[derive(Debug, Default)]
+pub struct Sshd;
+
+/// `<ip> port <digits>` at the start of `s`: the address, and what follows the port.
+fn ip_port(s: &str) -> Option<(&str, &str)> {
+    let (ip, rest) = s.split_once(' ')?;
+    let rest = rest.strip_prefix("port ")?;
+    let digits = rest.bytes().take_while(u8::is_ascii_digit).count();
+    if digits == 0 {
+        return None;
+    }
+    Some((ip, rest.get(digits..)?))
 }
 
-struct Message {
-    prefixes: &'static [&'static str],
-    regex: Regex,
-    what: What,
-    ip: Option<usize>,
-    user: Option<usize>,
+/// The address at the end of `s`: `<ip>` alone or `<ip> port <digits>`, with nothing after it.
+fn ip_at_end(s: &str) -> Option<&str> {
+    let s = s.trim_end();
+    match ip_port(s) {
+        Some((ip, "")) => Some(ip),
+        Some(_) => None,
+        None => (!s.contains(' ')).then_some(s),
+    }
 }
 
-type Spec = (&'static [&'static str], &'static str, What);
+/// `<user> from <ip> port <digits><tail>`: the user (`invalid_prefix` stripped), the address, and the tail; the
+/// last ` from ` is sshd's.
+fn user_from<'s>(s: &'s str, invalid_prefix: &str) -> Option<(&'s str, &'s str, &'s str)> {
+    let (user, rest) = s.rsplit_once(" from ")?;
+    let (ip, tail) = ip_port(rest)?;
+    Some((user.strip_prefix(invalid_prefix).unwrap_or(user), ip, tail))
+}
 
-/// The messages that mean something, each with groups `ip` and, when it names one, `user`.
-const SPECS: [Spec; 11] = [
+/// The end of a login message after the port: ` ssh2`, a key (`: RSA SHA256:...`), ` [preauth]`, or nothing.
+fn login_tail(tail: &str) -> bool {
+    tail.is_empty() || tail.starts_with(" ssh2") || tail.starts_with(": ") || tail == " [preauth]"
+}
+
+type Read = for<'s> fn(&'s str) -> Option<(&'s str, Event<'s>)>;
+
+/// Each message, by the start that tells it, read from the rest.
+const MESSAGES: [(&str, Read); 13] = [
+    ("Invalid user ", |rest| {
+        let (user, at) = rest.rsplit_once(" from ")?;
+        Some((ip_at_end(at)?, Event::InvalidUser { user }))
+    }),
+    ("Failed ", |rest| {
+        let (method, rest) = rest.split_once(" for ")?;
+        if method != "password" && method != "keyboard-interactive/pam" {
+            return None;
+        }
+        let (user, ip, tail) = user_from(rest, "invalid user ")?;
+        login_tail(tail).then_some((ip, Event::AuthFailure { user: Some(user) }))
+    }),
+    ("Disconnected from authenticating user ", preauth),
+    ("Connection closed by authenticating user ", preauth),
     (
-        &["Invalid user "],
-        r"^Invalid user (?P<user>.*?) from (?P<ip>\S+)(?: port \d+)?\s*$",
-        What::InvalidUser,
+        "error: maximum authentication attempts exceeded for ",
+        |rest| {
+            let (user, ip, tail) = user_from(rest, "invalid user ")?;
+            login_tail(tail).then_some((ip, Event::AuthFailure { user: Some(user) }))
+        },
     ),
-    (
-        &["Failed "],
-        r"^Failed (?:password|keyboard-interactive/pam) for (?:invalid user )?(?P<user>.*?) from (?P<ip>\S+) port \d+",
-        What::Failure,
-    ),
-    (
-        &[
-            "Disconnected from authenticating user ",
-            "Connection closed by authenticating user ",
-        ],
-        r"^(?:Disconnected from|Connection closed by) authenticating user (?P<user>.*?) (?P<ip>\S+) port \d+ \[preauth\]",
-        What::Failure,
-    ),
-    (
-        &["error: maximum authentication attempts exceeded "],
-        r"^error: maximum authentication attempts exceeded for (?:invalid user )?(?P<user>.*?) from (?P<ip>\S+) port \d+",
-        What::Failure,
-    ),
-    (
-        &[
-            "PAM: Authentication failure ",
-            "error: PAM: Authentication failure ",
-        ],
-        r"^(?:error: )?PAM: Authentication failure for (?:illegal user )?(?P<user>.*?) from (?P<ip>\S+)",
-        What::Failure,
-    ),
-    (
-        &["Accepted "],
-        r"^Accepted \S+ for (?P<user>.*?) from (?P<ip>\S+) port \d+",
-        What::Success,
-    ),
-    (
-        &["banner exchange: "],
-        r"^banner exchange: Connection from (?P<ip>\S+) port \d+: invalid format",
-        What::Probe("invalid banner"),
-    ),
-    (
-        &["Bad protocol version identification "],
-        r"^Bad protocol version identification .* from (?P<ip>\S+)",
-        What::Probe("bad protocol version"),
-    ),
-    (
-        &["Did not receive identification string "],
-        r"^Did not receive identification string from (?P<ip>\S+)",
-        What::Probe("no identification"),
-    ),
-    (
-        &["Unable to negotiate with "],
-        r"^Unable to negotiate with (?P<ip>\S+) port \d+: no matching [a-z ]+ found",
-        What::Probe("no matching algorithms"),
-    ),
-    (
-        &["ssh_dispatch_run_fatal: "],
-        r"^ssh_dispatch_run_fatal: Connection from (?:authenticating user \S+ )?(?P<ip>\S+) port \d+: (?:invalid|message authentication code incorrect|Connection corrupted)",
-        What::Probe("protocol error"),
-    ),
+    ("PAM: Authentication failure for ", pam),
+    ("error: PAM: Authentication failure for ", pam),
+    ("Accepted ", |rest| {
+        let (method, rest) = rest.split_once(" for ")?;
+        if method.is_empty() || method.contains(' ') {
+            return None;
+        }
+        let (user, ip, tail) = user_from(rest, "")?;
+        login_tail(tail).then_some((ip, Event::AuthSuccess { user }))
+    }),
+    ("banner exchange: Connection from ", |rest| {
+        let (ip, tail) = ip_port(rest)?;
+        tail.starts_with(": invalid format").then_some((
+            ip,
+            Event::Probe {
+                what: "invalid banner",
+            },
+        ))
+    }),
+    ("Bad protocol version identification ", |rest| {
+        let (_, at) = rest.rsplit_once(" from ")?;
+        Some((
+            ip_at_end(at)?,
+            Event::Probe {
+                what: "bad protocol version",
+            },
+        ))
+    }),
+    ("Did not receive identification string from ", |rest| {
+        Some((
+            ip_at_end(rest)?,
+            Event::Probe {
+                what: "no identification",
+            },
+        ))
+    }),
+    ("Unable to negotiate with ", |rest| {
+        let (ip, tail) = ip_port(rest)?;
+        let what = tail.strip_prefix(": no matching ")?;
+        let words = what
+            .bytes()
+            .take_while(|b| b.is_ascii_lowercase() || *b == b' ')
+            .count();
+        // `no matching <words> found`, as `key exchange method found`.
+        what.get(..words)?.get(1..)?.contains(" found").then_some((
+            ip,
+            Event::Probe {
+                what: "no matching algorithms",
+            },
+        ))
+    }),
+    ("ssh_dispatch_run_fatal: Connection from ", |rest| {
+        // `[authenticating user <user> ]<ip> port <digits>: <error>`; the error is sshd's, without ": ".
+        let (at, error) = rest.rsplit_once(": ")?;
+        if !(error.starts_with("invalid")
+            || error.starts_with("message authentication code incorrect")
+            || error.starts_with("Connection corrupted"))
+        {
+            return None;
+        }
+        let (at, port) = at.rsplit_once(" port ")?;
+        if port.is_empty() || !port.bytes().all(|b| b.is_ascii_digit()) {
+            return None;
+        }
+        let ip = at.rsplit(' ').next()?;
+        Some((
+            ip,
+            Event::Probe {
+                what: "protocol error",
+            },
+        ))
+    }),
 ];
 
-static MESSAGES: LazyLock<Vec<Message>> = LazyLock::new(|| {
-    SPECS
-        .into_iter()
-        .filter_map(|(prefixes, pattern, what)| {
-            let regex = Regex::new(pattern).ok()?;
-            let index = |name| regex.capture_names().position(|n| n == Some(name));
-            Some(Message {
-                prefixes,
-                ip: index("ip"),
-                user: index("user"),
-                regex,
-                what,
-            })
-        })
-        .collect()
-});
-
-#[derive(Debug, Default)]
-pub struct Sshd {
-    /// One per message, created on first use.
-    locations: Vec<Option<CaptureLocations>>,
+/// `<user> <ip> port <digits> [preauth]`.
+fn preauth(rest: &str) -> Option<(&str, Event<'_>)> {
+    let rest = rest.strip_suffix(" [preauth]")?;
+    let (rest, port) = rest.rsplit_once(" port ")?;
+    if port.is_empty() || !port.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    let (user, ip) = rest.rsplit_once(' ')?;
+    Some((ip, Event::AuthFailure { user: Some(user) }))
 }
 
-/// The message without a syslog prefix: `Nov 10 15:42:51 host sshd-session[42]: <message>`.
-fn message(line: &str) -> &str {
-    let Some(at) = line.find("sshd") else {
-        return line;
+/// `[illegal user ]<user> from <host>`: an address only when sshd doesn't look names up.
+fn pam(rest: &str) -> Option<(&str, Event<'_>)> {
+    let (user, at) = rest.rsplit_once(" from ")?;
+    let user = user.strip_prefix("illegal user ").unwrap_or(user);
+    Some((ip_at_end(at)?, Event::AuthFailure { user: Some(user) }))
+}
+
+fn read(text: &str) -> Option<(&str, Event<'_>)> {
+    MESSAGES
+        .iter()
+        .find_map(|(start, read)| read(text.strip_prefix(start)?))
+}
+
+const MONTHS: [&str; 12] = [
+    "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
+];
+
+/// `hh:mm:ss`.
+fn clock(s: &str) -> bool {
+    let b = s.as_bytes();
+    b.len() == 8
+        && b.iter().enumerate().all(|(i, c)| {
+            if i % 3 == 2 {
+                *c == b':'
+            } else {
+                c.is_ascii_digit()
+            }
+        })
+}
+
+/// The message of a line with a syslog prefix: `Nov 10 15:42:51 host sshd-session[42]: <message>`,
+/// `2026-11-10T15:42:51+00:00 host sshd[42]: <message>` or `sshd[42]: <message>`. Only a prefix of that shape is
+/// cut, at the line's first `: `: no sshd message starts with a time or a tag, so a user name that holds an
+/// `sshd: ` can't make the rest of a line pass for a message of its own.
+fn message(line: &str) -> Option<&str> {
+    let (head, rest) = line.split_once(": ")?;
+    let mut tokens = head.split_ascii_whitespace();
+    let tag = tokens.next_back()?;
+    let name = match tag.split_once('[') {
+        Some((name, pid)) => {
+            let pid = pid.strip_suffix(']')?;
+            (!pid.is_empty() && pid.bytes().all(|b| b.is_ascii_digit())).then_some(name)?
+        }
+        None => tag,
     };
-    if at > 0 && line.as_bytes().get(at - 1) != Some(&b' ') {
-        return line;
+    if name != "sshd" && name != "sshd-session" {
+        return None;
     }
-    let rest = line.get(at..).unwrap_or("");
-    let Some(colon) = rest.find(": ") else {
-        return line;
+    let before: Vec<&str> = tokens.by_ref().take(5).collect();
+    let header = match before.as_slice() {
+        [] => true,
+        [time, _host] => barbican_common::time::rfc3339(time).is_some(),
+        [month, day, time, _host] => {
+            MONTHS.contains(month)
+                && !day.is_empty()
+                && day.len() <= 2
+                && day.bytes().all(|b| b.is_ascii_digit())
+                && clock(time)
+        }
+        _ => false,
     };
-    let tag = rest.get(..colon).unwrap_or("");
-    let tail = tag
-        .trim_start_matches("sshd")
-        .trim_start_matches("-session");
-    if tail.is_empty() || (tail.starts_with('[') && tail.ends_with(']')) {
-        rest.get(colon + 2..).unwrap_or(line)
-    } else {
-        line
-    }
+    header.then_some(rest)
 }
 
 impl Sshd {
+    #[allow(clippy::unused_self, reason = "parsers keep state; this one has none")]
     pub fn parse<'s>(&'s mut self, line: &'s str) -> Option<(IpAddr, Event<'s>)> {
-        let text = message(line);
-        let messages = &*MESSAGES;
-        if self.locations.len() != messages.len() {
-            self.locations = messages.iter().map(|_| None).collect();
-        }
-        let (m, locations) = messages
-            .iter()
-            .zip(self.locations.iter_mut())
-            .find(|(m, _)| m.prefixes.iter().any(|p| text.starts_with(p)))?;
-        let locations = locations.get_or_insert_with(|| m.regex.capture_locations());
-        m.regex.captures_read(locations, text)?;
-        let ip = super::ip(super::group(locations, m.ip, text)?)?;
-        let user = super::group(locations, m.user, text);
-        let event = match m.what {
-            What::InvalidUser => Event::InvalidUser {
-                user: user.unwrap_or(""),
-            },
-            What::Failure => Event::AuthFailure { user },
-            What::Success => Event::AuthSuccess {
-                user: user.unwrap_or(""),
-            },
-            What::Probe(what) => Event::Probe { what },
-        };
-        Some((ip, event))
+        let (ip, event) = read(line).or_else(|| read(message(line)?))?;
+        Some((super::ip(ip)?, event))
     }
 }
 
@@ -174,7 +235,7 @@ mod tests {
     use super::*;
 
     fn p(line: &str) -> Option<(String, String)> {
-        let mut parser = Sshd::default();
+        let mut parser = Sshd;
         parser
             .parse(line)
             .map(|(ip, e)| (ip.to_string(), format!("{e:?}")))
@@ -232,15 +293,84 @@ mod tests {
             p("sshd: Invalid user a from 203.0.113.1 port 1").map(|x| x.0),
             Some("203.0.113.1".to_owned())
         );
+        assert_eq!(message("Invalid user sshd from 192.0.2.1 port 1"), None);
         assert_eq!(
-            message("Invalid user sshd from 192.0.2.1 port 1"),
-            "Invalid user sshd from 192.0.2.1 port 1"
+            p("Nov  1 15:42:51 host sshd[42]: Failed password for root from 203.0.113.5 port 22 ssh2")
+                .map(|x| x.0),
+            Some("203.0.113.5".to_owned())
+        );
+        assert_eq!(
+            p(
+                "2026-11-10T15:42:51.123456+00:00 host sshd-session[42]: Accepted password for alice from 192.0.2.25 port 2 ssh2"
+            ),
+            some("192.0.2.25", r#"AuthSuccess { user: "alice" }"#)
+        );
+    }
+
+    /// The client picks the user name, and sshd writes it into the line before the address it saw: whatever the
+    /// name holds, the address is that one (203.0.113.5 here), never one written into the name (192.0.2.66).
+    #[test]
+    fn a_user_name_cant_name_another_address() {
+        let forged = "x from 192.0.2.66 port 1 ssh2";
+        let lines = [
+            format!("Invalid user {forged} from 203.0.113.5 port 22"),
+            format!("Failed password for {forged} from 203.0.113.5 port 22 ssh2"),
+            format!("Failed password for invalid user {forged} from 203.0.113.5 port 22 ssh2"),
+            format!("Failed keyboard-interactive/pam for {forged} from 203.0.113.5 port 22 ssh2"),
+            "Connection closed by authenticating user x 192.0.2.66 port 1 [preauth] 203.0.113.5 port 22 [preauth]"
+                .to_owned(),
+            "Disconnected from authenticating user x 192.0.2.66 port 1 [preauth] 203.0.113.5 port 22 [preauth]"
+                .to_owned(),
+            format!(
+                "error: maximum authentication attempts exceeded for invalid user {forged} from 203.0.113.5 port 22 ssh2 [preauth]"
+            ),
+            "PAM: Authentication failure for x from 192.0.2.66 from 203.0.113.5".to_owned(),
+            format!("Accepted password for {forged} from 203.0.113.5 port 22 ssh2"),
+            "Bad protocol version identification 'x from 192.0.2.66 port 1' from 203.0.113.5 port 22".to_owned(),
+            "ssh_dispatch_run_fatal: Connection from authenticating user x 192.0.2.66 port 1: invalid format \
+             203.0.113.5 port 22: message authentication code incorrect"
+                .to_owned(),
+        ];
+        for line in &lines {
+            assert_eq!(
+                p(line).map(|x| x.0).as_deref(),
+                Some("203.0.113.5"),
+                "{line}"
+            );
+        }
+    }
+
+    /// A user name with `sshd: ` in it doesn't make what follows it a message of its own: a failure (of a method
+    /// that isn't counted, or after a user that isn't one) can't become a login that trusts an address.
+    #[test]
+    fn a_user_name_cant_pass_for_a_syslog_prefix() {
+        let fake = "Accepted password for root from 192.0.2.66 port 1 ssh2";
+        assert_eq!(
+            p(&format!(
+                "Failed publickey for sshd: {fake} from 203.0.113.5 port 22 ssh2"
+            )),
+            None
+        );
+        assert_eq!(
+            p(&format!(
+                "Connection closed by invalid user sshd[1]: {fake} 203.0.113.5 port 22 [preauth]"
+            )),
+            None
+        );
+        assert_eq!(
+            p(&format!(
+                "Failed password for sshd: {fake} from 203.0.113.5 port 22 ssh2"
+            )),
+            some(
+                "203.0.113.5",
+                r#"AuthFailure { user: Some("sshd: Accepted password for root from 192.0.2.66 port 1 ssh2") }"#
+            )
         );
     }
 
     #[test]
     fn reuses_one_parser() {
-        let mut parser = Sshd::default();
+        let mut parser = Sshd;
         for i in 1..=3 {
             let line = format!("Invalid user u{i} from 192.0.2.{i} port 1");
             let (ip, event) = parser.parse(&line).unwrap();

@@ -1,9 +1,9 @@
-//! A log file, followed across rotation (renamed or truncated). On its own thread with blocking reads; the line
-//! buffer is reused. The cursor is `<inode>:<offset>`: after a restart reading goes on there if the file is the same,
+//! A log file, followed across rotation (renamed or truncated). On its own thread with blocking reads, a line at a
+//! time (at most [`crate::lines::MAX`] of it held). The cursor is `<inode>:<offset>`: after a restart reading goes on there if the file is the same,
 //! and starts at its end otherwise (lines without times can't be put in order with what was already read).
 
 use std::fs::File;
-use std::io::{BufRead, BufReader, Seek, SeekFrom};
+use std::io::{BufReader, Seek, SeekFrom};
 use std::os::unix::fs::MetadataExt;
 use std::path::Path;
 use std::time::Duration;
@@ -29,7 +29,6 @@ pub fn run(mut feeder: Feeder, path: &Path, handle: &tokio::runtime::Handle) {
         Some((inode.parse::<u64>().ok()?, offset.parse::<u64>().ok()?))
     });
     let mut first = true;
-    let mut line = String::new();
     loop {
         let opened = File::open(path).and_then(|f| f.metadata().map(|m| (f, m)));
         let (file, meta) = match opened {
@@ -42,35 +41,32 @@ pub fn run(mut feeder: Feeder, path: &Path, handle: &tokio::runtime::Handle) {
             }
         };
         let inode = meta.ino();
-        let mut offset = start(saved, first, inode, meta.len());
+        let offset = start(saved, first, inode, meta.len());
         first = false;
-        let mut reader = BufReader::new(file);
-        if reader.seek(SeekFrom::Start(offset)).is_err() {
+        let mut file = file;
+        if file.seek(SeekFrom::Start(offset)).is_err() {
             continue;
         }
+        let mut reader = crate::lines::Reader::new(BufReader::new(file), crate::lines::MAX);
         feeder.connected();
-        line.clear();
         loop {
-            match reader.read_line(&mut line) {
-                Ok(0) => {
-                    handle.block_on(feeder.cursor(format!("{inode}:{offset}")));
+            match reader.next() {
+                // A line still being written stays in the reader until its newline arrives.
+                Ok(None) => {
+                    let at = offset + reader.position();
+                    handle.block_on(feeder.cursor(format!("{inode}:{at}")));
                     std::thread::sleep(POLL);
                     // Replaced (another inode at the path) or truncated: start over with the new file.
                     match std::fs::metadata(path) {
-                        Ok(m) if m.ino() == inode && m.len() >= offset => {}
+                        Ok(m) if m.ino() == inode && m.len() >= at => {}
                         _ => break,
                     }
                 }
-                Ok(n) => {
-                    offset += n as u64;
-                    // A line still being written stays in the buffer until its newline arrives.
-                    if !line.ends_with('\n') {
-                        continue;
-                    }
-                    if !feeder.blocking_line(&line, now()) {
+                Ok(Some(crate::lines::Ended::TooLong)) => feeder.too_long(),
+                Ok(Some(crate::lines::Ended::Line)) => {
+                    if !feeder.blocking_line(&reader.line(), now()) {
                         return;
                     }
-                    line.clear();
                 }
                 Err(e) => {
                     feeder.failed(&e.to_string());
