@@ -5,7 +5,7 @@ sidebar:
   order: 3
 ---
 
-The hub's package is a static binary with its systemd unit, and depends on nothing. The hub never changes the firewall: `barbican-edge`, from the same repository, applies its blocks ([On a Linux host](/edge/linux/)). Install both on a server that blocks for itself.
+The hub's package is a binary linked against glibc 2.31 or later (Debian 11, Ubuntu 20.04 and later), with its systemd unit, and depends on nothing else. The hub never changes the firewall: `barbican-edge`, from the same repository, applies its blocks ([On a Linux host](/edge/linux/)). Install both on a server that blocks for itself.
 
 From the signed apt repository, set up once: apt then installs and upgrades Barbican with the rest of the system.
 

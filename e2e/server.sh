@@ -589,10 +589,20 @@ systemctl stop barbican barbican-edge
 rm -rf /var/lib/barbican-edge /var/lib/private/barbican-edge
 image=/tmp/hub-image
 rm -rf "${image}"
-mkdir -p "${image}/ci-rootfs/amd64" "${image}/ci-rootfs/state/var/lib/barbican" "${image}/ci-rootfs/state/run/barbican"
-install -m 0755 "${DIR}/barbican" "${image}/ci-rootfs/amd64/barbican"
-install -D -m 0644 /etc/ssl/certs/ca-certificates.crt "${image}/ci-rootfs/amd64/etc/ssl/certs/ca-certificates.crt"
+# Both images: glibc (the hub here), and musl (the gate's hubs below).
+mkdir -p "${image}/ci-rootfs/state/var/lib/barbican" "${image}/ci-rootfs/state/run/barbican"
+for variant in gnu:barbican musl:barbican-musl; do
+  install -D -m 0755 "${DIR}/${variant#*:}" "${image}/ci-rootfs/amd64-${variant%:*}/barbican"
+  install -D -m 0644 /etc/ssl/certs/ca-certificates.crt "${image}/ci-rootfs/amd64-${variant%:*}/etc/ssl/certs/ca-certificates.crt"
+done
 docker build -q -f "${DIR}/Dockerfile.ci" -t barbican-e2e "${image}" >/dev/null
+docker build -q -f "${DIR}/Dockerfile.ci" --build-arg VARIANT=musl -t barbican-e2e-musl "${image}" >/dev/null
+if docker run --rm barbican-e2e --version >/dev/null && ! docker run --rm --entrypoint /lib64/ld-linux-x86-64.so.2 barbican-e2e-musl --version >/dev/null 2>&1 \
+  && docker run --rm --entrypoint /lib64/ld-linux-x86-64.so.2 barbican-e2e --list /barbican >/dev/null; then
+  pass "the glibc image has glibc's loader and what the hub needs of it, the musl image no libc at all"
+else
+  fail "images: $(docker run --rm --entrypoint /lib64/ld-linux-x86-64.so.2 barbican-e2e --list /barbican 2>&1)"
+fi
 hub=/srv/e2e-hub
 rm -rf "${hub}"
 mkdir -p "${hub}/data" "${hub}/run"
@@ -617,16 +627,17 @@ name = "web"
 parser = "traefik"
 file = { path = "/var/log/e2e/access.log" }
 EOF
-hub_container() { # <name> <port> <config> <data dir> [docker run options]
+hub_container() { # <name> <port> <config> <data dir> [docker run options]; HUB_IMAGE: the image
   local name=$1 port=$2 config=$3 data=$4
   shift 4
   docker rm -f "${name}" >/dev/null 2>&1 || true
   docker run -d --name "${name}" --read-only --cap-drop=ALL --security-opt no-new-privileges \
     -v "${config}:/etc/barbican/config.toml:ro" -v "${data}:/var/lib/barbican" \
     -v /var/log/e2e:/var/log/e2e:ro -v "${DIR}/dbip-country-lite.mmdb:/opt/barbican/dbip-country-lite.mmdb:ro" \
-    -p "127.0.0.1:${port}:8080" "$@" barbican-e2e >/dev/null
+    -p "127.0.0.1:${port}:8080" "$@" "${HUB_IMAGE:-barbican-e2e}" >/dev/null
 }
-hub_container e2e-hub 7382 "${hub}/config.toml" "${hub}/data" -v "${hub}/run:/run/barbican"
+hub_container e2e-hub 7382 "${hub}/config.toml" "${hub}/data" -v "${hub}/run:/run/barbican" \
+  --add-host feeds.example:host-gateway
 HUB="python3 ${DIR}/rpc.py --url ws://127.0.0.1:7382/api/ws"
 healthy() { docker exec e2e-hub /barbican healthcheck; }
 if wait_until 15 healthy; then pass "the container is healthy (read-only, no capabilities, nobody)"; else fail "unhealthy: $(docker logs e2e-hub 2>&1 | tail -5)"; fi
@@ -648,6 +659,18 @@ ${HUB} ban.lift "{\"id\": $(hub_ban_id)}" >/dev/null
 if wait_until 5 att; then pass "a lift through the hub's UI reaches the host's firewall"; else fail "still blocked after the lift"; fi
 ${HUB} ban.create '{"net": "203.0.113.10", "secs": 3600, "reason": "e2e hub container"}' >/dev/null
 if wait_until 5 att_blocked; then pass "and so does a ban"; else fail "a ban through the hub's UI doesn't block"; fi
+# A name only the container's /etc/hosts knows (extra_hosts) resolves: glibc asks the file before DNS.
+mkdir -p /tmp/hosts-feed && printf '198.51.100.0/24\n' >/tmp/hosts-feed/list.txt
+setsid -f sh -c 'cd /tmp/hosts-feed && exec python3 -m http.server 8097' </dev/null >/dev/null 2>&1
+hosts_served() { curl -sf -o /dev/null http://127.0.0.1:8097/list.txt; }
+wait_until 10 hosts_served || true
+${HUB} feed.save '{"id": 0, "name": "hosts", "url": "http://feeds.example:8097/list.txt", "enabled": true, "block": false, "refreshSecs": 3600, "username": null, "password": null}' >/dev/null
+hosts_feed() { ${HUB} feeds.list | python3 -c 'import json,sys; f=[x for x in json.load(sys.stdin) if x["def"]["name"]=="hosts"][0]; sys.exit(not (f["count"] == 1 and f["error"] is None))'; }
+if wait_until 20 hosts_feed; then pass "the hub in the container resolves a name from its /etc/hosts"; else fail "a feed from an extra host: $(${HUB} feeds.list)"; fi
+for id in $(${HUB} feeds.list | python3 -c 'import json,sys; print(" ".join(str(f["def"]["id"]) for f in json.load(sys.stdin) if f["def"]["name"] == "hosts"))'); do
+  ${HUB} feed.delete "{\"id\": ${id}}" >/dev/null
+done
+pkill -f 'http.server 8097' || true
 ws() { # <port> [curl options]: the status of a WebSocket handshake
   local port=$1
   shift
@@ -671,8 +694,8 @@ gated_config() { # <trusted proxy>
 }
 gated_config '"0.0.0.0/0", "::/0"' >"${hub}/gated.toml"
 gated_config '"192.0.2.1"' >"${hub}/elsewhere.toml"
-hub_container e2e-hub-gated 7384 "${hub}/gated.toml" "${hub}/gated"
-hub_container e2e-hub-elsewhere 7385 "${hub}/elsewhere.toml" "${hub}/elsewhere"
+HUB_IMAGE=barbican-e2e-musl hub_container e2e-hub-gated 7384 "${hub}/gated.toml" "${hub}/gated"
+HUB_IMAGE=barbican-e2e-musl hub_container e2e-hub-elsewhere 7385 "${hub}/elsewhere.toml" "${hub}/elsewhere"
 code() { curl -s -o /dev/null -w '%{http_code}' -m 3 "$@" || true; }
 gated_up() { [[ $(code http://127.0.0.1:7384/healthz) == 200 && $(code http://127.0.0.1:7385/healthz) == 200 ]]; }
 wait_until 15 gated_up || true
@@ -839,7 +862,7 @@ EOF
 fi
 rm -f /etc/systemd/system/barbican-edge.service /etc/barbican/edge.conf
 systemctl daemon-reload
-docker rmi barbican-e2e >/dev/null
+docker rmi barbican-e2e barbican-e2e-musl >/dev/null
 # The router suite follows the host's hub next.
 systemctl start barbican
 

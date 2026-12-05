@@ -3,6 +3,10 @@
 # barbican hub in a container: it reads logs, decides, keeps the database and serves the UI, without any privilege.
 # barbican-edge on the host applies its blocks to the host's firewall, through the socket in /run/barbican
 # (see https://barbican.arhipov.net/install/container/).
+#
+# VARIANT=gnu (the default): the hub linked against glibc, with glibc's loader and the libraries it needs, and nothing
+# else: glibc's allocator is much faster than musl's. VARIANT=musl: a static musl binary alone.
+ARG VARIANT=gnu
 
 # The frontend is the same for every architecture: build it once, natively.
 FROM --platform=$BUILDPLATFORM node:26.13.1-alpine AS web
@@ -13,7 +17,7 @@ COPY web/ ./
 RUN npm run build
 
 # A static musl binary, built natively for each target platform.
-FROM rust:1.100.0-alpine AS build
+FROM rust:1.100.0-alpine AS build-musl
 # A C compiler for the bundled SQLite and aws-lc (rustls' cryptography).
 RUN apk add --no-cache musl-dev gcc ca-certificates
 WORKDIR /src
@@ -25,17 +29,47 @@ COPY --from=web /src/web/dist web/dist
 # Appended to the version (`--version`), e.g. -dev+abc1234 for a build of a branch.
 ARG BARBICAN_VERSION_SUFFIX=""
 RUN --mount=type=cache,target=/usr/local/cargo/registry \
-    --mount=type=cache,target=/src/target \
+    --mount=type=cache,target=/src/target,id=target-musl \
     set -eux; \
     cargo build --locked --release -p barbican; \
     mkdir -p /rootfs/etc/ssl/certs /state/var/lib/barbican /state/run/barbican; \
     cp target/release/barbican /rootfs/barbican; \
     cp /etc/ssl/certs/ca-certificates.crt /rootfs/etc/ssl/certs/
 
-FROM scratch
-COPY --from=build /rootfs/ /
+# Linked against Debian's glibc, built natively for each target platform; the libraries it needs go along, at the
+# paths its loader looks in.
+FROM rust:1.100.0-slim-trixie AS build-gnu
+RUN apt-get update && apt-get install -y --no-install-recommends gcc libc6-dev ca-certificates \
+    && rm -rf /var/lib/apt/lists/*
+WORKDIR /src
+COPY Cargo.toml Cargo.lock rust-toolchain.toml ./
+COPY .cargo .cargo
+COPY .sqlx .sqlx
+COPY crates crates
+COPY --from=web /src/web/dist web/dist
+ARG BARBICAN_VERSION_SUFFIX=""
+RUN --mount=type=cache,target=/usr/local/cargo/registry \
+    --mount=type=cache,target=/src/target,id=target-gnu \
+    set -eux; \
+    cargo build --locked --release -p barbican; \
+    mkdir -p /rootfs/etc/ssl/certs /state/var/lib/barbican /state/run/barbican; \
+    cp target/release/barbican /rootfs/barbican; \
+    cp /etc/ssl/certs/ca-certificates.crt /rootfs/etc/ssl/certs/; \
+    for lib in $(ldd /rootfs/barbican | awk '$2 == "=>" {print $3} $1 ~ /^\// {print $1}'); do \
+      cp -L --parents "$lib" /rootfs/; \
+    done; \
+    chroot /rootfs /barbican --version
+
+FROM scratch AS musl
+COPY --from=build-musl /rootfs/ /
 # Its database, and its socket for an edge on the host: the image's user's (a named volume starts as a copy).
-COPY --from=build --chown=65534:65534 /state/ /
+COPY --from=build-musl --chown=65534:65534 /state/ /
+
+FROM scratch AS gnu
+COPY --from=build-gnu /rootfs/ /
+COPY --from=build-gnu --chown=65534:65534 /state/ /
+
+FROM ${VARIANT}
 LABEL org.opencontainers.image.source="https://github.com/nikarh/barbican" \
       org.opencontainers.image.description="barbican hub: bans addresses that abuse services, from their logs" \
       org.opencontainers.image.licenses="MIT OR Apache-2.0"
