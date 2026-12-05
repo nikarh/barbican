@@ -1,5 +1,5 @@
 //! What the agent knows right now, in memory: rules, policy, active bans, the allow and deny lists, trusted
-//! addresses and blocklists. The database has the same; this is what decisions and the firewall are made from.
+//! addresses and blocklists. The database has the same; this is what decisions and the edges' blocks are made from.
 
 use std::collections::HashMap;
 use std::net::IpAddr;
@@ -7,7 +7,7 @@ use std::sync::Arc;
 
 use barbican_common::edge::ListRef;
 use barbican_common::net::{Family, Net, aggregate};
-use barbican_common::nft::{Block, Desired};
+use barbican_common::nft::Block;
 
 use crate::db::{BanRow, EntryRow};
 use crate::feeds::{Effect, FeedDef, Loaded};
@@ -234,14 +234,13 @@ impl State {
             .collect()
     }
 
-    /// Drops bans and entries that ran out, and trust that expired.
-    /// Forgets bans that ran out (the kernel lifted them already).
+    /// Forgets bans that ran out (the edges' kernels lifted them already), and trust that expired.
     pub fn expire_bans(&mut self, now: i64) {
         self.bans.retain(|b| b.until.is_none_or(|u| u > now));
         self.trust.retain(|_, t| t.until > now);
     }
 
-    /// When the next allow entry runs out: the firewall has to drop it then, nothing times it out.
+    /// When the next allow entry runs out: the edges have to be told then, nothing times it out.
     #[must_use]
     pub fn next_due(&self, now: i64) -> Option<i64> {
         self.entries
@@ -252,14 +251,15 @@ impl State {
             .min()
     }
 
+    /// Drops bans and entries that ran out, and trust that expired.
     pub fn expire(&mut self, now: i64) {
         self.bans.retain(|b| b.until.is_none_or(|u| u > now));
         self.entries.retain(|e| e.until.is_none_or(|u| u > now));
         self.trust.retain(|_, t| t.until > now);
     }
 
-    /// Blocks (bans and the deny list) and allows (exempt, the allow list and the feeds that allow), as the firewall
-    /// and edges get them.
+    /// Blocks (bans and the deny list) and allows (exempt, the allow list and the feeds that allow), as the
+    /// edges get them.
     #[must_use]
     pub fn blocks_and_allows(&self, now: i64) -> (Vec<Block>, Vec<Net>) {
         let until = |u: Option<i64>| u.map(|u| u64::try_from(u).unwrap_or(0));
@@ -327,23 +327,6 @@ impl State {
             ipv6: self.ipv6_lists,
             version_v4,
             version,
-        }
-    }
-
-    #[must_use]
-    /// What the host's firewall holds; `ipv6`: whether it loads IPv6.
-    pub fn desired(&self, now: i64, lists: &Lists, ipv6: bool) -> Desired {
-        let (block, allow) = self.blocks_and_allows(now);
-        Desired {
-            allow,
-            block,
-            lists: Arc::clone(&lists.nets),
-            // The host's list sets change with the family it loads.
-            lists_version: if ipv6 {
-                lists.version.clone()
-            } else {
-                lists.version_v4.clone()
-            },
         }
     }
 }
@@ -561,9 +544,6 @@ mod tests {
         assert_eq!(all.version_for(true), Some(all.version.clone()));
         assert_eq!(all.version_for(false), v4.version_for(false));
         assert_ne!(all.reference(), v4.reference());
-        // The host's firewall: the version of the family it loads.
-        assert_eq!(state.desired(0, &all, false).lists_version, all.version_v4);
-        assert_eq!(state.desired(0, &all, true).lists_version, all.version);
         assert_eq!(Lists::default().version_for(false), None);
     }
 

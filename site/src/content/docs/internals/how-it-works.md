@@ -33,7 +33,7 @@ Counting per hour keeps the database small: a scanner that sends the same reques
 
 ## What should be blocked
 
-The agent keeps the current picture in memory: bans in force, allow and deny lists, exempt networks, the prefixes of blocked countries (from the geolocation database) and of blocking feeds. Countries and feeds are merged into one list with a version. When anything changes, only the difference goes to the [kernel](/internals/firewall/) and to the [edge agents](/internals/edge-link/).
+The agent keeps the current picture in memory: bans in force, allow and deny lists, exempt networks, the prefixes of blocked countries (from the geolocation database) and of blocking feeds. Countries and feeds are merged into one list with a version. When anything changes, only the difference goes to the [edges](/internals/edge-link/), which apply it to their [firewalls](/internals/firewall/): the hub itself never changes one.
 
 Open UIs get new events, bans and edge reports as they happen.
 
@@ -43,13 +43,13 @@ Everything lives in one SQLite database: addresses (4 or 16 bytes each), the tex
 
 ## Boot and stop
 
-The systemd unit starts before the network and Docker, and the agent reports itself ready only once its table holds every block. No packet reaches a service before the blocks are in place. Bans that expired while the host was down are left out.
+The edge on the hub's host starts before the network and Docker, and puts its saved blocks back before it counts as started: no packet reaches a service before the blocks are in place, while the hub, which starts once the network is up (or in its container), isn't running yet. Once the hub is, it hands the edge what changed meanwhile; bans that expired while the host was down are left out.
 
-When the agent stops, its table stays. Blocks hold while it restarts or is upgraded, and the kernel keeps lifting bans on time. Removing the package removes the table.
+When the hub stops, the edges keep their blocks. They hold while it restarts or is upgraded, and the kernel keeps lifting bans on time.
 
 ## Dry run
 
-With `[firewall] enabled = false` (or `--dry-run`) the agent does everything above except touch the kernel. Edge agents still receive the bans and enforce them, unless they run dry themselves.
+Without an edge the hub does everything above, and nothing is blocked. An edge with `option dry_run '1'` follows and reports what it would block, and changes nothing: see [Dry run](/edge/configuration/#dry-run).
 
 ## Importing history
 

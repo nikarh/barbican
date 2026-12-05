@@ -1,7 +1,7 @@
 import { Alert, Group, SimpleGrid, Stack, Table, Text, Tooltip } from '@mantine/core'
 
 import { useEdges, useFeeds, useGeoStatus, useLive, useMeta, useOverview } from '../api/hooks'
-import type { EdgeStatus, Feed, FirewallStatus, Live } from '../api/generated/model'
+import type { EdgeStatus, Feed, Live } from '../api/generated/model'
 import { Bars } from '../components/Bars'
 import { EdgeLines } from '../components/Edges'
 import { GeoSummary } from '../components/Geo'
@@ -146,29 +146,19 @@ function since(unix: number | null): string {
   return unix === null ? '' : `, since ${day(unix)}`
 }
 
-/** What firewalls dropped: this host's, and each edge's, each labelled; a total only as the sum of those parts. */
-function DroppedStat({ fw, edges }: { fw: FirewallStatus; edges: EdgeStatus[] }) {
-  const here = fw.droppedBlocked + fw.droppedListed
+/** What the edges' firewalls dropped: each edge's, labelled; a total only as the sum of those parts. */
+function DroppedStat({ edges }: { edges: EdgeStatus[] }) {
   if (edges.length === 0) {
-    return (
-      <Stat
-        label="Dropped on this host"
-        value={count(here)}
-        hint={`${count(fw.droppedListed)} by countries and lists${since(fw.droppedSince)}`}
-      />
-    )
+    return <Stat label="Dropped" value="–" hint="no edge applies the blocks" />
   }
   const parts = edges.map((e) => ({ name: e.name, dropped: edgeDropped(e) }))
-  const total = here + parts.reduce((sum, p) => sum + (p.dropped ?? 0), 0)
-  const explained = [
-    `Dropped by this host’s firewall: ${count(here)} (${count(fw.droppedListed)} by countries and lists)${since(fw.droppedSince)}`,
-    ...edges.map((e) => {
-      const dropped = edgeDropped(e)
-      return dropped === null || e.report === null
-        ? `The edge ${e.name} hasn’t reported yet`
-        : `Dropped by the edge ${e.name}’s firewall: ${count(dropped)}${since(e.report.droppedSince)}`
-    }),
-  ]
+  const total = parts.reduce((sum, p) => sum + (p.dropped ?? 0), 0)
+  const explained = edges.map((e) => {
+    const dropped = edgeDropped(e)
+    return dropped === null || e.report === null
+      ? `The edge ${e.name} hasn’t reported yet`
+      : `Dropped by the edge ${e.name}’s firewall: ${count(dropped)}${since(e.report.droppedSince)}`
+  })
   return (
     <Tooltip
       label={
@@ -188,10 +178,9 @@ function DroppedStat({ fw, edges }: { fw: FirewallStatus; edges: EdgeStatus[] })
           value={count(total)}
           hint={
             <span className={classes.parts}>
-              <span>this host {compact(here)}</span>
-              {parts.map((p) => (
+              {parts.map((p, i) => (
                 <span key={p.name}>
-                  + at {p.name} {p.dropped === null ? '?' : compact(p.dropped)}
+                  {i > 0 && '+ '}at {p.name} {p.dropped === null ? '?' : compact(p.dropped)}
                 </span>
               ))}
             </span>
@@ -199,6 +188,19 @@ function DroppedStat({ fw, edges }: { fw: FirewallStatus; edges: EdgeStatus[] })
         />
       </div>
     </Tooltip>
+  )
+}
+
+/** Why nothing blocks, while no edge applies the hub's blocks. */
+function NotBlocking({ edges }: { edges: EdgeStatus[] }) {
+  if (edges.some((e) => e.connected)) return null
+  return (
+    <Alert color="yellow" title="Nothing blocks">
+      {edges.length === 0
+        ? 'No edge is configured: bans are decided and recorded, but no firewall drops them. '
+        : 'No edge is connected: bans are decided and recorded, and the edges keep the blocks they had. '}
+      <a href={href('settings', { tab: 'edges' })}>Edges</a>
+    </Alert>
   )
 }
 
@@ -210,12 +212,16 @@ export function OverviewScreen() {
   const feeds = useFeeds(loaded)
   const meta = useMeta()
   const edgeApi = meta.data?.edgeApi === true
-  const edges = useEdges(edgeApi && loaded).data ?? []
+  const edgesQuery = useEdges(edgeApi && loaded)
+  const edges = edgesQuery.data ?? []
+  // Without the edge API there are none; with it, not before they are known (no alert that flashes by).
+  const edgesKnown = meta.data !== undefined && (!edgeApi || edgesQuery.data !== undefined)
   const now = useNow(30_000)
   if (overview.error) return <Alert color="red">{overview.error.message}</Alert>
   const o = overview.data
   if (!o) return null
-  const fw = o.firewall
+  const blocking = o.blocking
+  const connected = edges.filter((e) => e.connected).length
   return (
     <Stack gap="md">
       <SimpleGrid cols={{ base: 2, sm: 3, lg: 5 }} spacing="sm">
@@ -227,14 +233,10 @@ export function OverviewScreen() {
         <Stat label="Events today" value={count(o.eventsToday)} hint="matched by a rule" />
         <Stat label="Addresses" value={count(o.ips)} hint="seen doing something" />
         <Stat label="Trusted" value={count(o.trusted)} hint="logged in recently" />
-        <DroppedStat fw={fw} edges={edgeApi ? edges : []} />
+        <DroppedStat edges={edgeApi ? edges : []} />
       </SimpleGrid>
 
-      {fw.error !== null && (
-        <Alert color="red" title="The firewall can't be updated">
-          {fw.error}
-        </Alert>
-      )}
+      {edgesKnown && <NotBlocking edges={edges} />}
 
       <div className={classes.columns}>
         <Stack gap="md">
@@ -289,25 +291,28 @@ export function OverviewScreen() {
         </Stack>
 
         <Stack gap="md">
-          <Panel title="Firewall">
+          <Panel
+            title="Blocking"
+            right={
+              <a className="panel-link" href={href('settings', { tab: 'edges' })}>
+                Edges
+              </a>
+            }
+          >
             <Stack gap={4} fz={13}>
               <Group justify="space-between">
-                <span>State</span>
-                <span>
-                  {fw.enabled
-                    ? fw.error === null
-                      ? `applied ${ago(fw.applied, now)}`
-                      : 'failing'
-                    : 'dry run'}
+                <span>Edges connected</span>
+                <span className="num">
+                  {connected} of {edgeApi ? edges.length : 0}
                 </span>
               </Group>
               <Group justify="space-between">
                 <span>Blocked addresses and prefixes</span>
-                <span className="num">{count(fw.blocks)}</span>
+                <span className="num">{count(blocking.blocks)}</span>
               </Group>
               <Group justify="space-between">
                 <span>Country and list prefixes</span>
-                <span className="num">{count(fw.listed)}</span>
+                <span className="num">{count(blocking.listed)}</span>
               </Group>
             </Stack>
           </Panel>

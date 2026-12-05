@@ -62,7 +62,7 @@ pub async fn run(inputs: &[ReplayInput], geo: Option<PathBuf>) -> Result<Summary
     };
     config.sources = sources;
     let db = Db::memory_db().await.map_err(|e| e.to_string())?;
-    let app = App::new(config, db, crate::app::http_client(), true);
+    let app = App::new(config, db, crate::app::http_client());
     if let Some(dir) = geo {
         let geo = crate::geo::Geo::open(
             Some(&dir.join("dbip-country-lite.mmdb")),

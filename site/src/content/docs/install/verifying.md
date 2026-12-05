@@ -25,8 +25,8 @@ Asset names never change, so `https://github.com/nikarh/barbican/releases/latest
 | --- | --- |
 | `barbican-{x86_64,aarch64}-linux-musl` | The agent |
 | `barbican-vlogs-{x86_64,aarch64}-linux-musl` | A VictoriaLogs query's history as timestamped lines, for [`barbican import`](/guides/import/) |
-| `barbican-{x86_64,aarch64}-linux-musl.tar.gz` | The agent and barbican-vlogs, its systemd unit, the example config, the README and the licenses |
-| `barbican_{amd64,arm64}.deb`, `barbican-{x86_64,aarch64}.pkg.tar.zst` | Debian and Arch Linux packages of the agent |
+| `barbican-{x86_64,aarch64}-linux-musl.tar.gz` | The hub, barbican-vlogs and barbican-edge, their systemd units and example configurations, the README and the licenses |
+| `barbican_{amd64,arm64}.deb`, `barbican-{x86_64,aarch64}.pkg.tar.zst` | Debian and Arch Linux packages of the hub |
 | `barbican-edge_{amd64,arm64}.deb`, `barbican-edge-{x86_64,aarch64}.pkg.tar.zst` | Debian and Arch Linux packages of the edge agent, for a [Linux host](/edge/linux/) |
 | `barbican-edge-{x86_64,aarch64,armv7}.apk`, `.ipk` | The edge agent for OpenWrt (25.12 and later, 24.10 and earlier) |
 | `luci-app-barbican.apk`, `.ipk` | Its LuCI pages |

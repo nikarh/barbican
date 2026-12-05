@@ -1,14 +1,11 @@
 [Unit]
-Description=barbican: bans addresses that abuse services, from their logs
+Description=barbican hub: decides what to ban from services' logs; barbican-edge applies it
 Documentation=https://barbican.arhipov.net/
-# The blocks are put back in place, and barbican reports itself ready, before the network is configured
-# (network-pre.target) and before Docker starts: nothing reaches a service unfiltered at boot.
-DefaultDependencies=no
-After=local-fs.target systemd-journald.socket
-Before=network-pre.target docker.service shutdown.target
-Wants=network-pre.target
-Conflicts=shutdown.target
-# A failed barbican leaves its blocks in place (and the kernel lifts them on time). Keep trying.
+# barbican-edge puts its saved blocks back at boot by itself, before the network: the hub can start late, with the
+# network up (its blocklists and geolocation downloads, log sources over the network).
+After=network-online.target
+Wants=network-online.target
+# The edges keep their blocks while the hub is down (and the kernel lifts them on time). Keep trying.
 StartLimitIntervalSec=0
 
 [Service]
@@ -19,7 +16,7 @@ ExecStart=/usr/bin/barbican
 Restart=on-failure
 RestartSec=2s
 
-# Its own user, made up by systemd, with one capability: changing the firewall (nftables).
+# Its own user, made up by systemd, without any capability: it never changes the firewall.
 DynamicUser=yes
 StateDirectory=barbican
 StateDirectoryMode=0700
@@ -28,8 +25,7 @@ ConfigurationDirectory=barbican
 # that the socket belongs to this service's user.
 RuntimeDirectory=barbican
 RuntimeDirectoryMode=0755
-AmbientCapabilities=CAP_NET_ADMIN
-CapabilityBoundingSet=CAP_NET_ADMIN
+CapabilityBoundingSet=
 # Reading the journal (journald sources).
 SupplementaryGroups=systemd-journal
 # Docker sources read the Docker API's socket. Membership of the docker group gives root on the host, so prefer
@@ -58,7 +54,7 @@ MemoryDenyWriteExecute=yes
 SystemCallArchitectures=native
 SystemCallFilter=@system-service
 SystemCallErrorNumber=EPERM
-RestrictAddressFamilies=AF_UNIX AF_NETLINK AF_INET AF_INET6
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
 UMask=0077
 
 [Install]

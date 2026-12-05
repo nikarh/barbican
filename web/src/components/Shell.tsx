@@ -82,14 +82,6 @@ export function Shell({ screen, children }: { screen: Screen; children: ReactNod
             ))}
           </nav>
           <div className={classes.spacer} />
-          {meta.data?.dryRun === true && (
-            <span
-              className={classes.dryRun}
-              title="Decisions are recorded; the firewall isn't changed"
-            >
-              Dry run
-            </span>
-          )}
           {meta.data !== undefined && <Version meta={meta.data} />}
           {/* A dot, its colour the connection's state; it pulses each time the agent pushes an update. The
               remount (key) restarts the pulse. */}

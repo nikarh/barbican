@@ -4,7 +4,7 @@ set -e
 #   systemctl enable --now barbican
 if [ -d /run/systemd/system ]; then
   systemctl daemon-reload >/dev/null 2>&1 || true
-  # An upgrade restarts a running agent; its blocks stay in place meanwhile.
+  # An upgrade restarts a running hub; the edges keep their blocks meanwhile.
   if [ "$1" = configure ] && [ -n "$2" ] && systemctl is-active --quiet barbican; then
     systemctl restart barbican || true
   fi

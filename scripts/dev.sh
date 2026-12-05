@@ -14,6 +14,6 @@ if [[ ! -f $config ]]; then
 fi
 
 trap 'kill 0' EXIT
-cargo run -p barbican -- --dry-run --config "$config" &
+cargo run -p barbican -- --config "$config" &
 (cd web && npm run dev) &
 wait -n

@@ -1,15 +1,12 @@
-//! What the firewalls dropped, in total: this host's and each edge's. The kernel's counters start again from 0
-//! whenever a table is made anew (a reboot, an edge's firewall restarting); these totals add up what each reading
-//! shows, survive restarts in the database, and are what the UI shows.
+//! What each edge's firewall dropped, in total. The kernel's counters start again from 0 whenever a table is made
+//! anew (a reboot, an edge's firewall restarting); these totals add up what each reading shows, survive restarts in
+//! the database, and are what the UI shows.
 
 use std::sync::Arc;
 
 use barbican_common::nft::{Counter, Counters};
 
 use crate::app::App;
-
-/// This host's place; an edge's is its client name.
-pub const HOST: &str = "";
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Drops {
@@ -59,7 +56,7 @@ impl Drops {
     }
 }
 
-/// Adds a reading of a place's counters (`HOST`, or an edge's name) and saves the totals when they changed. Returns
+/// Adds a reading of an edge's counters (by its client name) and saves the totals when they changed. Returns
 /// the totals.
 pub fn record(app: &Arc<App>, place: &str, now: i64, reading: Counters) -> Drops {
     let (drops, changed) = {

@@ -11,17 +11,17 @@ documentation addresses (192.0.2.0/24, 198.51.100.0/24, 203.0.113.0/24, 2001:db8
 
 ## Firewall changes run in VMs only
 
-Never run anything that changes nftables (the agents without `--dry-run`, `nft`, the e2e suite's scripts) on the
+Never run anything that changes nftables (`barbican-edge` without `dry_run`, `nft`, the e2e suite's scripts) on the
 development machine. `mise run e2e` boots throwaway VMs and runs everything there; see `e2e/README.md`.
 
 ## Layout
 
 - `crates/barbican-common` - what both agents share: addresses (`net`), the edge protocol (`edge`) and nftables
   (`nft`: the table, its sets, reconciling them). No async, few dependencies: it is built for routers too.
-- `crates/barbican` - the agent: log sources (`source/`), parsers (`parse/`), the rule engine (`engine`), storage
-  (`db`), geolocation (`geo`), blocklists (`feeds`), the firewall (`firewall`), the edge API (`edge_api`), the
-  WebSocket RPC for the UI (`api.rs` holds every type of it, `rpc.rs` runs it), the embedded UI (`web.rs`) and the gate
-  in front of it (`gate.rs`).
+- `crates/barbican` - the hub: log sources (`source/`), parsers (`parse/`), the rule engine (`engine`), storage
+  (`db`), geolocation (`geo`), blocklists (`feeds`), handing the state to the edges (`publish`), the edge API
+  (`edge_api`), the WebSocket RPC for the UI (`api.rs` holds every type of it, `rpc.rs` runs it), the embedded UI
+  (`web.rs`) and the gate in front of it (`gate.rs`). It never changes the firewall.
 - `crates/barbican-edge` - the router agent: follows agents' edge APIs and applies the result. Plain threads and
   blocking I/O, no tokio, configured from a UCI file.
 - `web/` - the React UI. `web/src/api/generated/` is generated from `crates/barbican/src/api.rs` by

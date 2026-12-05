@@ -1,22 +1,23 @@
 ---
 title: Any other Linux
-description: Installing the static binary, its systemd unit and configuration by hand.
+description: Installing the static binaries of the hub and the edge, their systemd units and configurations by hand.
 sidebar:
   order: 5
 ---
 
-The agent is a static binary: any Linux on x86_64 or aarch64 with nftables runs it. The archive has the agent, `barbican-vlogs`, the systemd unit, an example configuration, the README and the licenses.
+The hub and `barbican-edge` are static binaries: any Linux on x86_64 or aarch64 runs them. The archive has the hub, `barbican-vlogs` and `barbican-edge`, their systemd units and example configurations, the README and the licenses.
 
 ```bash
 curl -fL "https://github.com/nikarh/barbican/releases/latest/download/barbican-$(uname -m)-linux-musl.tar.gz" | tar -xz
-sudo install -m 0755 barbican/barbican /usr/bin/barbican
-sudo install -m 0644 barbican/barbican.service /etc/systemd/system/barbican.service
+sudo install -m 0755 barbican/barbican barbican/barbican-edge /usr/bin/
+sudo install -m 0644 barbican/barbican.service barbican/barbican-edge.service /etc/systemd/system/
 sudo install -D -m 0644 barbican/config.toml /etc/barbican/config.toml
+sudo install -D -m 0600 barbican/edge.conf /etc/barbican/edge.conf
 sudo systemctl daemon-reload
 ```
 
-Edit `/etc/barbican/config.toml` (at least its `[[source]]` tables, see [Sources and parsers](/guides/sources/)), then `sudo systemctl enable --now barbican`.
+Edit `/etc/barbican/config.toml` (at least its `[[source]]` tables, see [Sources and parsers](/guides/sources/), and `[edge]` for the edge on this host), then `sudo systemctl enable --now barbican`, and set the edge up as [On a Linux host](/edge/linux/#configuring) says.
 
-The unit runs Barbican as a user of its own (`DynamicUser`) with `CAP_NET_ADMIN` only, before the network is up and before Docker: it reports itself ready once its blocks are in place. See [Security](/internals/security/#the-service) for the rest of its sandbox.
+The hub's unit runs it as a user of its own (`DynamicUser`), without any capability, once the network is up. The edge's starts before the network and before Docker, and puts its saved blocks back first. See [Security](/internals/security/#the-service) for the rest of their sandboxes.
 
-Without systemd, run `barbican` as root, early in boot; it needs `nft` in its `PATH` (or `firewall.nft` set to its path).
+Without systemd, run the hub as any user that can read its logs and write its data directory, and `barbican-edge --config /etc/barbican/edge.conf` as root, early in boot, after the same with `restore`.

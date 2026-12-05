@@ -9,7 +9,7 @@ sidebar:
 
 | Task | |
 | --- | --- |
-| `mise run dev` | The agent (in dry run, with `dev/config.toml`) and the UI's dev server at <http://localhost:5173> |
+| `mise run dev` | The hub (with `dev/config.toml`; it never changes the firewall) and the UI's dev server at <http://localhost:5173> |
 | `mise run check` | Everything CI checks: formatting, clippy, oxlint, the type check, tests, generated files, action pins, cargo-deny |
 | `mise run fmt` | Format Rust and the frontend |
 | `mise run build` | Release builds, the UI embedded |
@@ -24,7 +24,7 @@ sidebar:
 ## Layout
 
 - `crates/barbican-common`: what both agents share: addresses (`net`), the edge protocol (`edge`) and nftables (`nft`: the table, its sets, reconciling them). No async, few dependencies: it is built for routers too.
-- `crates/barbican`: the agent: log sources (`source/`), parsers (`parse/`), the rule engine (`engine`), storage (`db`), geolocation (`geo`), blocklists (`feeds`), the firewall (`firewall`), the edge API (`edge_api`), the WebSocket RPC for the UI (`api.rs` holds every type of it, `rpc.rs` runs it), the embedded UI (`web.rs`) and the gate in front of it (`gate`).
+- `crates/barbican`: the agent: log sources (`source/`), parsers (`parse/`), the rule engine (`engine`), storage (`db`), geolocation (`geo`), blocklists (`feeds`), handing the state to the edges (`publish`), the edge API (`edge_api`), the WebSocket RPC for the UI (`api.rs` holds every type of it, `rpc.rs` runs it), the embedded UI (`web.rs`) and the gate in front of it (`gate`).
 - `crates/barbican-edge`: the router agents: plain threads, blocking I/O over its own small TLS client, configured from a UCI file.
 - `crates/barbican-vlogs`: VictoriaLogs history for `barbican import`.
 - `web/`: the React UI (Mantine, ag-grid). `web/src/api/generated/` is generated from `api.rs`; never edit it by hand.
@@ -44,4 +44,4 @@ sidebar:
 
 ## End-to-end tests
 
-Nothing that changes nftables runs on the development machine: the agents without `--dry-run`, `nft`, or the suites' scripts. `mise run e2e` boots throwaway VMs under QEMU (a Debian server and an OpenWrt router, joined by a tunnel between their QEMUs), copies static builds in and runs the suites there: real traffic from network namespaces, bans and lifts, country blocks with large lists, reboots, the UI container, and an edge following the server. The host needs `qemu-system-x86_64`, `qemu-img`, `genisoimage`, and access to `/dev/kvm`; [`e2e/README.md`](https://github.com/nikarh/barbican/blob/main/e2e/README.md) has the details. CI runs the same.
+Nothing that changes nftables runs on the development machine: `barbican-edge` without `dry_run`, `nft`, or the suites' scripts. `mise run e2e` boots throwaway VMs under QEMU (a Debian server and an OpenWrt router, joined by a tunnel between their QEMUs), copies static builds in and runs the suites there: real traffic from network namespaces, bans and lifts through the edge on the server, country blocks with large lists, reboots, the hub in a container, the upgrade of a hub that changed the firewall itself, and an edge on the router following the server. The host needs `qemu-system-x86_64`, `qemu-img`, `genisoimage`, and access to `/dev/kvm`; [`e2e/README.md`](https://github.com/nikarh/barbican/blob/main/e2e/README.md) has the details. CI runs the same.

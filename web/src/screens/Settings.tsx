@@ -323,8 +323,7 @@ function PlaceLabel({ place, sub }: { place: Place; sub?: ReactNode }) {
 }
 
 const V6_HINT = 'IPv6 space counted in /48 networks, the usual allocation of one site'
-const V4_ONLY_HINT =
-  'Neither this host nor a connected edge blocks IPv6 (firewall.ipv6 = false), so only IPv4 is counted'
+const V4_ONLY_HINT = 'No edge that blocks IPv6 has connected, so only IPv4 is counted'
 
 /** "1,234 prefixes · 343M IPv4 addresses (9.2%) · 12K IPv6 /48s" */
 function ExtentLine({ extent, known }: { extent: Extent; known: Extent }) {
@@ -470,8 +469,8 @@ function BlockedPanel({
     <Panel title="Countries blocked as a whole">
       <Stack gap="sm">
         <Text fz={12.5} c="var(--ink-dim)" maw={760}>
-          Nothing from these reaches the services, on this host and on the edges. Replies to
-          connections made from here still pass.
+          Nothing from these reaches the services behind the edges. Replies to connections made from
+          behind them still pass.
         </Text>
         {meta.data?.hasCountries === false && (
           <Alert color="yellow" variant="light">
@@ -787,8 +786,7 @@ export function SettingsScreen({ tab }: { tab: string | null }) {
         <Stack gap={6} fz={14}>
           <Text>Barbican {meta.data?.version}</Text>
           <Text c="var(--ink-dim)" fz={13}>
-            Sources: {meta.data?.sources.join(', ')}. Firewall:{' '}
-            {meta.data?.dryRun === true ? 'dry run' : 'on'}. Edge API:{' '}
+            Sources: {meta.data?.sources.join(', ')}. Edge API:{' '}
             {meta.data?.edgeApi === true ? 'on' : 'off'}.
           </Text>
           {meta.data?.edgeFingerprint != null && (

@@ -2,9 +2,9 @@
 # The hub of the docs' screenshots: runs inside the e2e server VM as root (scripts/screenshots.sh copies it there,
 # with the binaries and a synthetic history from site/scripts/history.mjs).
 #
-# barbican runs in dry run (the firewall is never changed), reading three empty logs. Before its history is imported
-# it gets its policy, feeds and allow and deny lists through the RPC; after the import, a ban made by hand. Two edge
-# agents follow it, in dry run too, from the same VM. Then the lines of the live set are appended to its logs, slowly.
+# The hub reads three empty logs; it never changes the firewall. Before its history is imported it gets its policy,
+# feeds and allow and deny lists through the RPC; after the import, a ban made by hand. Two edges follow it, in dry
+# run (they change nothing either), from the same VM. Then the lines of the live set are appended to its logs, slowly.
 set -euo pipefail
 
 DIR=/opt/barbican
@@ -26,7 +26,7 @@ ui_up() { curl -fsS -o /dev/null http://127.0.0.1:7381/ 2>/dev/null && ${RPC} me
 
 start_agent() {
   systemctl reset-failed barbican 2>/dev/null || true
-  systemd-run --quiet --unit barbican --property Type=exec "${DIR}/barbican" --config "${CONFIG}" --dry-run
+  systemd-run --quiet --unit barbican --property Type=exec "${DIR}/barbican" --config "${CONFIG}"
   wait_until 60 ui_up || { journalctl -u barbican --no-pager | tail -n 30 >&2; exit 1; }
 }
 stop_agent() {
@@ -59,9 +59,6 @@ token = "docs-gateway-token-0123456789"
 [[edge.client]]
 name = "branch"
 token = "docs-branch-token-0123456789"
-
-[firewall]
-enabled = false
 
 [geoip]
 country = "/opt/barbican/dbip-country-lite.mmdb"

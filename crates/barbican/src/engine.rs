@@ -216,7 +216,7 @@ impl Engine {
             }
         }
         if !out.bans.is_empty() {
-            self.app.firewall_wake.notify_one();
+            self.app.publish_wake.notify_one();
         }
         for live in out.lives {
             self.app.publish(live);
@@ -518,7 +518,7 @@ mod tests {
     /// With the default rules as `change` leaves them.
     async fn setup_with(change: impl FnOnce(&mut Vec<Rule>)) -> Test {
         let config: Config = toml::from_str(CONFIG).unwrap();
-        let app = App::new(config, Db::memory().await, crate::app::http_client(), true);
+        let app = App::new(config, Db::memory().await, crate::app::http_client());
         let mut rules = crate::rules::defaults();
         change(&mut rules);
         for (i, rule) in rules.iter_mut().enumerate() {

@@ -14,33 +14,26 @@ path = "/var/lib/barbican/barbican.db"
 # trusted_proxies = ["172.16.0.0/12"]
 # user_header = "Remote-User"
 
-# The API edge agents (barbican-edge, on a router) follow, over TLS only. Each edge agent has its own token, and
-# pins this agent's certificate by its fingerprint (barbican edge-fingerprint prints it). Without cert and key, a
-# self-signed certificate is made on the first start, next to the database.
-# An edge on this host connects through a unix socket instead (edge.socket), without TLS.
+# The API barbican-edge follows: the hub decides, and the edges apply its blocks to their firewalls (the hub never
+# changes one itself). Without an edge nothing is blocked. An edge on this host connects through the unix socket
+# (edge.socket), without TLS; edges on other machines, such as routers, over TLS (edge.listen), pinning the hub's
+# certificate by its fingerprint (barbican edge-fingerprint prints it). Without cert and key, a self-signed
+# certificate is made on the first start, next to the database. Each edge has its own token.
+# https://barbican.arhipov.net/edge/overview/
 # [edge]
-# listen = "0.0.0.0:7380"
 # socket = "/run/barbican/edge.sock"
+# listen = "0.0.0.0:7380"
 # cert = "/etc/barbican/edge-cert.pem"
 # key = "/etc/barbican/edge-key.pem"
+# Milliseconds: a change after a quiet moment goes to the edges at once; the changes that follow within this time
+# go together once it has passed.
+# batch_interval_ms = 200
+# [[edge.client]]
+# name = "host"
+# token_file = "/etc/barbican/edge-host.token"
 # [[edge.client]]
 # name = "router"
 # token_file = "/etc/barbican/edge-router.token"
-
-[firewall]
-# false: decide and record everything, but leave nftables alone.
-enabled = true
-table = "barbican"
-priority = -190
-nft = "nft"
-# false: block IPv4 only. On a host without IPv6, its country and blocklist ranges would only take kernel memory;
-# the agent then computes them only for an edge that loads IPv6.
-ipv6 = true
-# Seconds between checks whether another program changed nftables (one small request).
-check_interval = 60
-# Milliseconds: a change after a quiet moment is applied (and sent to edges) at once; the changes that follow within
-# this time are applied together once it has passed.
-batch_interval_ms = 200
 
 # Country and ASN databases in the MaxMind DB format. With download = true, DB-IP's free "Lite" databases
 # (CC BY 4.0, https://db-ip.com) are downloaded to these paths when missing, and again once a month.

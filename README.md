@@ -12,14 +12,14 @@ countries and lists are edited. It is one program with one configuration file an
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="site/src/assets/screenshots/overview-dark.webp">
-  <img alt="Barbican's overview: bans and events of the last 30 days, recent bans, the firewall, geolocation and feeds." src="site/src/assets/screenshots/overview-light.webp">
+  <img alt="Barbican's overview: bans and events of the last 30 days, recent bans, blocking, geolocation and feeds." src="site/src/assets/screenshots/overview-light.webp">
 </picture>
 
 ```text
- server logs ─► agent: parse ─► rules ─► bans, trust ─► SQLite
- (local, or shipped        │
-  from other servers)      ├─► kernel firewall on this server
-                           └─► TLS ─► edge agents ─► kernel firewall on routers
+ server logs ─► hub: parse ─► rules ─► bans, trust ─► SQLite
+ (local, or shipped       │      (no privilege, on the host or in a container)
+  from other servers)     ├─► unix socket ─► barbican-edge ─► kernel firewall on this server
+                          └─► TLS ─► barbican-edge ─► kernel firewall on routers
 ```
 
 Each part is an interface with a few implementations today:
@@ -29,12 +29,12 @@ Each part is an interface with a few implementations today:
 | Log inputs | Docker API, files (followed across rotation), the systemd journal, VictoriaLogs queries |
 | Parsers | Traefik, OpenSSH, Authelia, Keycloak, authentik, SuperTokens, regular expressions |
 | Lists | Countries and continents (DB-IP), Spamhaus DROP, FireHOL level 1, blocklist.de, Tor exits, Cloudflare's ranges (to allow), any URL |
-| Firewalls | nftables on the server and on OpenWrt; iptables with ipset on firmware without nftables (Asuswrt-Merlin) |
-| Packages | Debian, Arch, static binaries (x86_64, aarch64); OpenWrt with LuCI pages (armv7, aarch64, x86_64); the UI as a container image |
+| Firewalls | nftables on Linux servers and OpenWrt; iptables with ipset on firmware without nftables (Asuswrt-Merlin) |
+| Packages | Debian, Arch, static binaries (x86_64, aarch64); OpenWrt with LuCI pages (armv7, aarch64, x86_64); the hub as a container image |
 
-Edge agents connect out to the agent over TLS with a pinned certificate and a token each. The UI has no network port:
-the agent serves it on a unix socket, and browsers reach it through a container behind your authenticating reverse
-proxy. [Compared with other tools](https://barbican.arhipov.net/start/comparison/) explains how it relates with fail2ban, CrowdSec
+The hub decides and never changes a firewall; `barbican-edge` applies its blocks, on the hub's host through a unix
+socket, and on routers over TLS with a pinned certificate, with a token each. The hub serves its UI only to your
+authenticating reverse proxy. [Compared with other tools](https://barbican.arhipov.net/start/comparison/) explains how it relates with fail2ban, CrowdSec
 and others.
 
 ## Install
@@ -45,8 +45,8 @@ OpenWrt and Asuswrt-Merlin are in each [release](https://github.com/nikarh/barbi
 [Installation](https://barbican.arhipov.net/install/overview/), then the
 [Quick start](https://barbican.arhipov.net/start/quick-start/).
 
-Try it first without touching the firewall: `barbican --dry-run` (or `[firewall] enabled = false` in
-`/etc/barbican/config.toml`) decides and records everything, and changes nothing.
+Try it first without touching the firewall: an edge with `option dry_run '1'` follows the hub and reports what it would
+block, and changes nothing.
 
 ## Documentation
 

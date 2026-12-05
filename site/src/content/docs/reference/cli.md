@@ -8,14 +8,14 @@ sidebar:
 ## barbican
 
 ```text
-barbican [--config <path>] [--dry-run]     run the agent
+barbican [--config <path>]                 run the hub
 barbican parse <parser> [<file>]           print what a parser makes of each line (of stdin without a file)
 barbican healthcheck [--address <address>] exit 0 when the UI answers [default: 127.0.0.1:8080]
 barbican edge-fingerprint [--config <path>]
                                            print the edge API certificate's fingerprint, for edges' configuration
 barbican import [--config <path>] <source>:<file>...
                                            old logs of configured sources into the database, judged at their
-                                           times (stop the agent first)
+                                           times (stop the hub first)
 barbican replay [--list] [--geoip <dir>] <parser>:<file>...
                                            run logs through the default rules and say what would be banned;
                                            each line starts with an RFC 3339 time (docker logs --timestamps)
@@ -25,13 +25,12 @@ barbican --version
 | Option | |
 | --- | --- |
 | `-c`, `--config <path>` | The [configuration file](/reference/configuration/); by default `$BARBICAN_CONFIG`, or `/etc/barbican/config.toml` |
-| `--dry-run` | Decide and record, but leave the firewall alone (as `firewall.enabled = false`) |
 | `-h`, `--help` | The help |
 
-- **Running**: the agent logs to standard error, at the `info` level unless `RUST_LOG` says otherwise (`RUST_LOG=debug`, or per module). Under systemd (`journalctl -u barbican`) it tells systemd it is ready once its firewall table is in place.
+- **Running**: the hub logs to standard error, at the `info` level unless `RUST_LOG` says otherwise (`RUST_LOG=debug`, or per module). Under systemd (`journalctl -u barbican`) it tells systemd it is ready once its state is loaded and handed to the edges' journal. It never changes the firewall; `--dry-run`, from when it did, is refused.
 - **`parse`**: parsers `traefik`, `sshd`, `authelia`, `keycloak`, `authentik`, `supertokens`. Prints the address, the kind of event and what happened for each line understood, and how many were. See [Checking a parser](/guides/import/#checking-a-parser).
 - **`replay`** and **`import`**: see [Importing old logs](/guides/import/).
-- **`edge-fingerprint`**: reads the certificate the agent made on its first start with `[edge]`; it doesn't make one.
+- **`edge-fingerprint`**: reads the certificate the hub made on its first start with `[edge]`; it doesn't make one.
 - **`healthcheck`**: the image's healthcheck: asks the UI's `/healthz`, which answers anyone, over plain HTTP (the image has no curl). See [In a container](/install/container/).
 
 ## barbican-vlogs

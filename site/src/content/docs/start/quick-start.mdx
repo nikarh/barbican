@@ -1,39 +1,43 @@
 ---
 title: Quick start
-description: Install the agent on a server, point it at one log, watch what it would ban in dry run, then let it block.
+description: Install the hub and an edge on a server, point the hub at one log, watch what it would ban with the edge in dry run, then let it block.
 sidebar:
   order: 2
 ---
 
 import Screenshot from '../../../components/Screenshot.astro';
 
-This sets Barbican up on one server with SSH, in dry run first: it decides and records everything, and changes nothing in the firewall until you turn that on. If the server sits behind a proxy, a CDN or a router's port forward, read [Planning a deployment](/guides/deployment/) first: it decides where blocking has to happen.
+This sets Barbican up on one server with SSH. Two programs run there: the **hub**, which reads the logs, decides, keeps the database and serves the UI, without any privilege; and **`barbican-edge`**, which follows the hub and applies its blocks to the server's firewall. The edge starts in dry run: everything is decided and recorded, and nothing in the firewall changes until you turn that off. If the server sits behind a proxy, a CDN or a router's port forward, read [Planning a deployment](/guides/deployment/) first: it decides where blocking has to happen.
 
-## 1. Install the agent
+## 1. Install the hub and the edge
 
 On Debian or Ubuntu (other systems: [Installation](/install/overview/)):
 
 ```bash
 arch=$(dpkg --print-architecture)    # amd64 or arm64
 curl -fLO "https://github.com/nikarh/barbican/releases/latest/download/barbican_${arch}.deb"
-sudo apt install "./barbican_${arch}.deb"
+curl -fLO "https://github.com/nikarh/barbican/releases/latest/download/barbican-edge_${arch}.deb"
+sudo apt install "./barbican_${arch}.deb" "./barbican-edge_${arch}.deb"
 ```
 
-The package installs the binary, the systemd unit and `/etc/barbican/config.toml`, and starts nothing.
+The packages install the binaries, their systemd units, `/etc/barbican/config.toml` and `/etc/barbican/edge.conf`, and start nothing.
 
-## 2. Say where the logs are, in dry run
+## 2. Say where the logs are
 
-Replace the example sources in `/etc/barbican/config.toml` with your own, and turn the firewall off for now. For an SSH server logging to the journal:
+Replace the example sources in `/etc/barbican/config.toml` with your own. For an SSH server logging to the journal:
 
 ```toml title="/etc/barbican/config.toml"
-# For trying the UI through an SSH tunnel: see step 3.
+# For trying the UI through an SSH tunnel: see step 4.
 [ui]
 listen = "127.0.0.1:7381"
 trusted_proxies = ["127.0.0.1"]
 
-[firewall]
-# Decide and record, but leave nftables alone.
-enabled = false
+# The edge on this host follows the hub through this socket, with the token of its client.
+[edge]
+socket = "/run/barbican/edge.sock"
+[[edge.client]]
+name = "host"
+token = "a token of at least 16 characters"
 
 [[source]]
 name = "ssh"
@@ -48,9 +52,29 @@ sudo systemctl enable --now barbican
 journalctl -u barbican -f
 ```
 
-On its first start the agent downloads DB-IP's free country and network databases (once a month after that) and creates its database with the [default rules](/guides/rules/#the-default-rules).
+On its first start the hub downloads DB-IP's free country and network databases (once a month after that) and creates its database with the [default rules](/guides/rules/#the-default-rules).
 
-## 3. Open the UI
+## 3. Follow it from the edge, in dry run
+
+The edge speaks only to a socket made by the hub's user; `stat -c %u /run/barbican/edge.sock` prints it. In `/etc/barbican/edge.conf`, set `dry_run` to `1` and add the hub:
+
+```text title="/etc/barbican/edge.conf"
+config barbican 'main'
+	option dry_run '1'
+	# ... the rest as packaged
+
+config upstream 'hub'
+	option url 'unix:/run/barbican/edge.sock'
+	option uid '<the user id stat printed>'
+	option token 'a token of at least 16 characters'
+```
+
+```bash
+sudo systemctl enable --now barbican-edge
+sudo barbican-edge --config /etc/barbican/edge.conf status
+```
+
+## 4. Open the UI
 
 The UI is full control over Barbican and has no login of its own: it answers only the addresses in `trusted_proxies`, here the server's loopback address. From your machine, forward a local port to it through SSH:
 
@@ -60,23 +84,23 @@ ssh -L 7381:127.0.0.1:7381 server.example.com
 
 and open [http://localhost:7381/](http://localhost:7381/). Any program on the server can reach that address too: for good, put the UI behind a reverse proxy that authenticates users, with the hub in a container on a network only that proxy reaches. See [Behind a reverse proxy](/guides/reverse-proxy/) and [In a container](/install/container/).
 
-<Screenshot name="overview" alt="The overview: counters of bans, events, addresses and trusted addresses, bars of the last 30 days, recent bans, a live feed of events, and panels for the firewall, geolocation, feeds, sources and edges." />
+<Screenshot name="overview" alt="The overview: counters of bans, events, addresses and trusted addresses, bars of the last 30 days, recent bans, a live feed of events, and panels for blocking, geolocation, feeds, sources and edges." />
 
-The overview's **Firewall** panel says **dry run**. Everything else works as it will later: **Bans** lists what would be blocked, and each address's page shows what it did and which rule matched. Give it a day and look at what it banned: if a rule catches your own clients, change it on **Rules** or put their addresses on the allow list (**Settings → Allow and deny**). Addresses you or your users log in from (a successful SSH or Authelia login) are trusted and never banned.
+**Settings → Edges** shows the edge connected, in dry run. Everything else works as it will later: **Bans** lists what would be blocked, and each address's page shows what it did and which rule matched. Give it a day and look at what it banned: if a rule catches your own clients, change it on **Rules** or put their addresses on the allow list (**Settings → Allow and deny**). Addresses you or your users log in from (a successful SSH or Authelia login) are trusted and never banned.
 
 To see what the default rules make of logs you already have, without running anything, use `barbican replay`; to start with their history in the database, `barbican import`. See [Importing old logs](/guides/import/).
 
-## 4. Enforce
+## 5. Enforce
 
-Set `enabled = true` under `[firewall]` (or remove the line) and restart:
+Set `dry_run` back to `0` in `/etc/barbican/edge.conf` and restart the edge:
 
 ```bash
-sudo systemctl restart barbican
+sudo systemctl restart barbican-edge
 sudo nft list table inet barbican | head -40
 ```
 
-The bans recorded in dry run are now in the firewall. From here:
+The bans recorded meanwhile are now in the firewall. The edge starts before the network at boot and puts its saved blocks back first, so they hold before the hub is up. From here:
 
 - block countries or continents, and add blocklists: [Countries, blocklists and allow lists](/guides/feeds/);
 - tune ban lengths and repeat offenders: [Rules and policy](/guides/rules/#the-policy);
-- extend the blocks to a router: [Edge agents](/edge/overview/).
+- extend the blocks to a router: [Edges](/edge/overview/).

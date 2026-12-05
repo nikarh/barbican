@@ -12,11 +12,11 @@ mod drops;
 mod edge_api;
 mod engine;
 mod feeds;
-mod firewall;
 mod gate;
 mod geo;
 mod import;
 mod parse;
+mod publish;
 mod replay;
 mod rpc;
 mod rules;
@@ -34,7 +34,7 @@ const HELP: &str = "\
 barbican: bans addresses that abuse services, from their logs
 
 Usage:
-  barbican [--config <path>] [--dry-run]     run the agent
+  barbican [--config <path>]                 run the hub
   barbican parse <parser> [<file>]           print what a parser makes of each line (of stdin without a file)
   barbican healthcheck [--address <address>]  exit 0 when the UI answers [default: 127.0.0.1:8080]
   barbican edge-fingerprint [--config <path>]
@@ -49,7 +49,6 @@ Usage:
 
 Options:
   -c, --config <path>  The configuration file [default: /etc/barbican/config.toml, or $BARBICAN_CONFIG]
-      --dry-run        Decide and record, but leave the firewall alone
   -h, --help           This help
 
 Parsers: traefik, sshd, authelia, keycloak, authentik, supertokens.
@@ -184,7 +183,14 @@ fn replay_command(mut args: pico_args::Arguments) -> ExitCode {
 
 fn agent(mut args: pico_args::Arguments) -> ExitCode {
     let mut err = std::io::stderr();
-    let dry_run = args.contains("--dry-run");
+    if args.contains("--dry-run") {
+        let _ = writeln!(
+            err,
+            "--dry-run is gone: the hub never changes the firewall, barbican-edge does. Without an edge following \
+             it, the hub only decides and records."
+        );
+        return ExitCode::FAILURE;
+    }
     let path: std::path::PathBuf = args
         .opt_value_from_str(["-c", "--config"])
         .ok()
@@ -224,7 +230,7 @@ fn agent(mut args: pico_args::Arguments) -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
-    match runtime.block_on(run::run(config, dry_run)) {
+    match runtime.block_on(run::run(config)) {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
             tracing::error!("{e}");
