@@ -6,9 +6,8 @@ name: Publish
 # aarch64, armv7) as archives and .apk/.ipk packages with luci-app-barbican; the ipset edge for Asuswrt-Merlin
 # (armv7); and the hub's container images (ghcr.io/nikarh/barbican, amd64 and arm64: `X.Y.Z`, `X.Y` and `latest` for
 # releases, `main` and `sha-<commit>` for the `latest` pre-release, with glibc; the same tags with `-musl` for the
-# static musl binary alone). Then adds the
-# packages to the apt and pacman repositories, each a release of its own: apt and pacman-<arch> have the releases,
-# apt-latest and pacman-latest-<arch> the builds of main.
+# static musl binary alone). Then adds the packages to the apt and pacman repositories, each a release of its own: apt
+# and pacman-<arch> have the releases, apt-latest and pacman-latest-<arch> the builds of main.
 on:
   release:
     types: [published]
@@ -33,10 +32,13 @@ permissions:
 env:
   TAG: ${{ inputs.tag || github.event.release.tag_name }}
   CARGO_TERM_COLOR: always
+  # As in CI, whose jobs share build caches with these: the variables are part of the caches' keys.
+  CARGO_INCREMENTAL: 0
 
 jobs:
-  agent:
-    name: Agent (${{ matrix.arch }})
+  # One job per platform and C library: each builds one target, in parallel, from a cache of its dependencies.
+  hub:
+    name: Hub (${{ matrix.arch }}, ${{ matrix.libc == 'gnu' && 'glibc' || 'musl' }})
     # Only releases are built when published: the Latest workflow creates the `latest` pre-release once and publishes
     # it itself.
     if: >-
@@ -45,60 +47,68 @@ jobs:
     strategy:
       matrix:
         arch: [x86_64, aarch64]
+        libc: [gnu, musl]
     runs-on: ubuntu-24.04
     timeout-minutes: 45
+    env:
+      TARGET: ${{ matrix.arch }}-unknown-linux-${{ matrix.libc }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ env.TAG }}
-          fetch-depth: 0
-      - run: rustup toolchain install && rustup target add ${{ matrix.arch }}-unknown-linux-musl ${{ matrix.arch }}-unknown-linux-gnu
+          # scripts/package.sh numbers a build of main by the commits up to it.
+          fetch-depth: ${{ matrix.libc == 'gnu' && '0' || '1' }}
+      - uses: ./.github/actions/rust
+        with:
+          build: hub-${{ env.TARGET }}
       - uses: jdx/mise-action@924e7c586e33d7d4bae9c14e26c5d22e2beb6e78 # v5.3.0
         with:
           install_args: node zig github:rust-cross/cargo-zigbuild nfpm
+          cache_save: ${{ github.ref == 'refs/heads/main' }}
       - name: Check the tag matches the version
         if: startsWith(env.TAG, 'v')
         run: test "$TAG" = "v$(cargo pkgid -p barbican | sed 's/.*[#@]//')"
       - name: Build the frontend
         run: npm --prefix web ci --no-audit --no-fund && npm --prefix web run build
-      # Static musl binaries for the archive and the musl image, and binaries linked against glibc 2.31 or later
-      # (Debian 11, Ubuntu 20.04) for the packages and the default image: glibc's allocator is much faster.
-      - run: |
-          cargo zigbuild --locked --release --target ${{ matrix.arch }}-unknown-linux-musl -p barbican -p barbican-vlogs -p barbican-edge
-          cargo zigbuild --locked --release --target ${{ matrix.arch }}-unknown-linux-gnu.2.31 -p barbican -p barbican-vlogs -p barbican-edge
+      # glibc: linked against glibc 2.31 or later (Debian 11, Ubuntu 20.04), for the packages and the default image
+      # (glibc's allocator is much faster). musl: static, for the archive, the loose binaries and the -musl image.
+      - run: >-
+          cargo zigbuild --locked --release --target "$TARGET${{ matrix.libc == 'gnu' && '.2.31' || '' }}"
+          -p barbican -p barbican-vlogs -p barbican-edge
         env:
           BARBICAN_VERSION_SUFFIX: ${{ inputs.version-suffix }}
-      - name: Archive and packages
+      - name: Packages
+        if: matrix.libc == 'gnu'
+        run: scripts/package.sh ${{ matrix.arch }} "target/$TARGET/release/barbican" out
+        env:
+          BARBICAN_VERSION_SUFFIX: ${{ inputs.version-suffix }}
+      - name: Binaries and archive
+        if: matrix.libc == 'musl'
         run: |
           set -euo pipefail
-          bin=target/${{ matrix.arch }}-unknown-linux-musl/release/barbican
+          bin=target/$TARGET/release/barbican
           mkdir -p out barbican
           cp "$bin" out/barbican-${{ matrix.arch }}-linux-musl
           cp "$bin-vlogs" out/barbican-vlogs-${{ matrix.arch }}-linux-musl
           cp "$bin" "$bin-vlogs" "$bin-edge" dist/barbican.service dist/config.toml dist/barbican-edge.service dist/edge.conf \
             README.md LICENSE-MIT LICENSE-APACHE barbican/
           tar -czf out/barbican-${{ matrix.arch }}-linux-musl.tar.gz barbican
-          scripts/package.sh ${{ matrix.arch }} target/${{ matrix.arch }}-unknown-linux-gnu/release/barbican out
-          mkdir -p image
-          cp "$bin" image/barbican-${{ matrix.arch }}-musl
-          cp target/${{ matrix.arch }}-unknown-linux-gnu/release/barbican image/barbican-${{ matrix.arch }}-gnu
-        env:
-          BARBICAN_VERSION_SUFFIX: ${{ inputs.version-suffix }}
+      - run: install -D "target/$TARGET/release/barbican" image/barbican-${{ matrix.arch }}-${{ matrix.libc }}
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: dist-agent-${{ matrix.arch }}
+          name: dist-hub-${{ matrix.arch }}-${{ matrix.libc }}
           path: out/*
           if-no-files-found: error
       # The images' binaries: not release files.
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: image-${{ matrix.arch }}
+          name: image-${{ matrix.arch }}-${{ matrix.libc }}
           path: image/*
           if-no-files-found: error
 
   image:
     name: Image
-    needs: agent
+    needs: hub
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     permissions:
@@ -114,14 +124,14 @@ jobs:
         with:
           pattern: image-*
           merge-multiple: true
-          path: agents
+          path: binaries
       - name: Lay out the files of each platform and variant
         run: |
           set -euo pipefail
           for arch in amd64:x86_64 arm64:aarch64; do
             for variant in gnu musl; do
               dir="ci-rootfs/${arch%:*}-${variant}"
-              install -D -m 0755 "agents/barbican-${arch#*:}-${variant}" "${dir}/barbican"
+              install -D -m 0755 "binaries/barbican-${arch#*:}-${variant}" "${dir}/barbican"
               # Feeds and databases are downloaded over TLS: the image has no other source of CA certificates.
               install -D -m 0644 /etc/ssl/certs/ca-certificates.crt "${dir}/etc/ssl/certs/ca-certificates.crt"
             done
@@ -162,33 +172,49 @@ jobs:
             echo >> "$GITHUB_STEP_SUMMARY"
           done
 
+  # The edges for routers, one job per platform: each builds its targets with LTO, whose last step is a single thread.
   edge:
-    name: Edge agent
+    name: Edge (${{ matrix.name }})
     if: >-
       github.repository_owner == 'nikarh'
       && (github.event_name != 'release' || startsWith(github.event.release.tag_name, 'v'))
+    strategy:
+      matrix:
+        include:
+          - name: x86_64
+            builds: x86_64 ipset-x86_64
+          - name: aarch64
+            builds: aarch64
+          # The same build as CI's edge packages, sharing its cache.
+          - name: armv7
+            builds: armv7 ipset-armv7
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ env.TAG }}
-      - run: rustup toolchain install
+          # scripts/package-openwrt.sh numbers a build of main by the commits up to it.
+          fetch-depth: 0
+      - uses: ./.github/actions/rust
+        with:
+          build: edge-${{ matrix.name }}
       - uses: jdx/mise-action@924e7c586e33d7d4bae9c14e26c5d22e2beb6e78 # v5.3.0
         with:
-          install_args: zig github:rust-cross/cargo-zigbuild
-      - run: scripts/build-edge.sh
+          install_args: zig github:rust-cross/cargo-zigbuild nfpm
+          cache_save: ${{ github.ref == 'refs/heads/main' }}
+      - run: scripts/build-edge.sh ${{ matrix.builds }}
         env:
           BARBICAN_VERSION_SUFFIX: ${{ inputs.version-suffix }}
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: dist-edge
+          name: dist-edge-${{ matrix.name }}
           path: out/*
           if-no-files-found: error
 
   upload:
     name: Sign and upload
-    needs: [agent, edge]
+    needs: [hub, edge]
     runs-on: ubuntu-24.04
     environment: release
     steps:
