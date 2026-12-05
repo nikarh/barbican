@@ -79,7 +79,11 @@ pub struct Ui {
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Edge {
-    pub listen: SocketAddr,
+    /// The TLS address of the edge API, for edges on other machines.
+    pub listen: Option<SocketAddr>,
+    /// A unix socket the edge API is served on too, without TLS: for an edge on the same host (applying the
+    /// agent's bans to this host's firewall), which checks that the socket belongs to the agent's user.
+    pub socket: Option<PathBuf>,
     /// The TLS certificate (PEM) the edge API serves; edges pin it by its fingerprint. Without it (and `key`), a
     /// self-signed one is made on the first start, next to the database.
     pub cert: Option<PathBuf>,
@@ -328,6 +332,13 @@ impl Config {
             }
         }
         if let Some(edge) = &self.edge {
+            if edge.listen.is_none() && edge.socket.is_none() {
+                return Err(Error::Invalid(
+                    "edge: set `listen` (TLS, for edges on other machines), `socket` (for an edge on this host), \
+                     or both"
+                        .to_owned(),
+                ));
+            }
             if edge.cert.is_some() != edge.key.is_some() {
                 return Err(Error::Invalid(
                     "edge: set both `cert` and `key`, or neither".to_owned(),
@@ -505,6 +516,14 @@ mod tests {
             token_file = "/b"
         "#;
         assert!(parse(both_tokens).is_err());
+        // The edge API on a unix socket only, for an edge on this host; but on something.
+        let local = parse("[edge]\nsocket = \"/run/barbican/edge.sock\"").unwrap();
+        let edge = local.edge.unwrap();
+        assert_eq!(
+            (edge.listen, edge.socket.as_deref()),
+            (None, Some(Path::new("/run/barbican/edge.sock")))
+        );
+        assert!(parse("[edge]\n[[edge.client]]\nname = \"r\"\ntoken = \"a\"").is_err());
         assert!(
             parse("[firewall]\ntable = \"a b\"\nenabled = true\npriority = 0\nnft = \"nft\"")
                 .is_err()

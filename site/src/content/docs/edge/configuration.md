@@ -64,10 +64,20 @@ One per agent to follow; the section's name (`server` above) is how the edge cal
 
 | Option | |
 | --- | --- |
-| `url` | The agent's edge API, `https://<address>:<port>` (its `edge.listen`); only `https://` |
-| `fingerprint` | SHA-256 of the agent's certificate, as `barbican edge-fingerprint` prints it: 64 hex digits, colons and a `SHA256:` prefix optional. Only that certificate is accepted |
+| `url` | The agent's edge API: `https://<address>:<port>` (its `edge.listen`), or `unix:<path>` for an agent on the same host (its `edge.socket`) |
+| `fingerprint` | With `https://`: SHA-256 of the agent's certificate, as `barbican edge-fingerprint` prints it: 64 hex digits, colons and a `SHA256:` prefix optional. Only that certificate is accepted |
+| `uid` | With `unix:`: the user id the agent runs as. The kernel says which user made the socket; the edge speaks only to a socket made by this one, so a socket another program put in its place never gets the token |
 | `token` or `token_file` | The token of an `[[edge.client]]` of the agent, or a file holding it |
 | `enabled` | `0` leaves the agent out |
+
+An agent on the same host, through its socket (TLS would add nothing there):
+
+```text
+config upstream 'local'
+	option url 'unix:/run/barbican/edge.sock'
+	option uid '65534'
+	option token_file '/etc/barbican/local.token'
+```
 
 ## Dry run
 

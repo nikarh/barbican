@@ -18,8 +18,10 @@ socket_group = "barbican-ui"
 # The API edge agents (barbican-edge, on a router) follow, over TLS only. Each edge agent has its own token, and
 # pins this agent's certificate by its fingerprint (barbican edge-fingerprint prints it). Without cert and key, a
 # self-signed certificate is made on the first start, next to the database.
+# An edge on this host connects through a unix socket instead (edge.socket), without TLS.
 # [edge]
 # listen = "0.0.0.0:7380"
+# socket = "/run/barbican/edge.sock"
 # cert = "/etc/barbican/edge-cert.pem"
 # key = "/etc/barbican/edge-key.pem"
 # [[edge.client]]
