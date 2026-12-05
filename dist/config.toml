@@ -55,17 +55,26 @@ nets = ["10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "100.64.0.0/10", "fc00:
 
 # Listeners other machines send their logs to, for sources with `syslog` or `journal_remote` inputs: syslog over
 # TCP (TLS with cert and key), and what systemd-journal-upload sends. Whoever can send can have addresses banned:
-# `allow` (the senders' addresses), `client_ca` (their certificates' authority) or both are required.
+# each sender is named, by the addresses it connects from, the DNS name its certificate (signed by client_ca) is
+# for, or both, with the hosts its messages may be of (`*` for any: a relay). Plain TCP, without cert and key, only
+# for senders on the same host: anyone on the way can read and change what is sent.
 # [syslog]
 # listen = "0.0.0.0:6514"
 # cert = "/etc/barbican/receiver.pem"
 # key = "/etc/barbican/receiver.key"
 # client_ca = "/etc/barbican/senders-ca.pem"
-# allow = ["192.0.2.0/24"]
 #
+# [[syslog.sender]]
+# certificate = "web1.example.com"
+# hosts = ["web1"]
+#
+# The hub in a container, the journal of the host it runs on (which Docker's default bridge shows as 172.17.0.1):
 # [journal_remote]
 # listen = "0.0.0.0:19532"
-# allow = ["192.0.2.0/24"]
+#
+# [[journal_remote.sender]]
+# addresses = ["172.17.0.1"]
+# hosts = ["web2"]
 
 # Logs to read. Each source has a name, a parser (traefik, nginx, caddy, haproxy, sshd, authelia, keycloak,
 # authentik, supertokens or regex) and one input:

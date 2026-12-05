@@ -11,7 +11,7 @@ use hyper::body::{Bytes, Incoming};
 use hyper::{Request, Response, StatusCode};
 use hyper_util::rt::TokioIo;
 
-use super::receive::{Connection, Listener, Routes};
+use super::receive::{Connection, Hosts, Listener, Routes, Strays};
 use crate::app::App;
 use crate::config::Receiver;
 
@@ -250,8 +250,18 @@ fn respond(status: StatusCode, text: &str) -> Response<Full<Bytes>> {
     response
 }
 
-async fn send(routes: &Routes<Filter>, entries: &mut Vec<Entry>) -> bool {
+/// Hands the entries of the hosts the sender sends for to their sources, and drops the others.
+async fn send(
+    routes: &Routes<Filter>,
+    hosts: &Hosts,
+    strays: &mut Strays,
+    entries: &mut Vec<Entry>,
+) -> bool {
     for entry in entries.drain(..) {
+        if !hosts.allows(entry.host.as_deref()) {
+            strays.dropped(entry.host.as_deref());
+            continue;
+        }
         if entry.too_long && !routes.too_long(|f| f.takes(&entry)).await {
             return false;
         }
@@ -273,6 +283,7 @@ async fn upload(
     max_line: usize,
     request: Request<Incoming>,
     peer: SocketAddr,
+    hosts: Hosts,
 ) -> Result<Response<Full<Bytes>>, Infallible> {
     if request.uri().path() != "/upload" {
         return Ok(respond(StatusCode::NOT_FOUND, "Not found."));
@@ -291,6 +302,7 @@ async fn upload(
             &format!("Content-Type must be {CONTENT_TYPE}."),
         ));
     }
+    let mut strays = Strays::new("journal-remote", peer);
     let mut body = request.into_body();
     let mut reader = Reader::new(max_line);
     let mut entries = Vec::new();
@@ -309,12 +321,12 @@ async fn upload(
             tracing::warn!(%peer, error = %e, "journal-remote: refused an upload");
             return Ok(respond(StatusCode::BAD_REQUEST, &e));
         }
-        if !send(&routes, &mut entries).await {
+        if !send(&routes, &hosts, &mut strays, &mut entries).await {
             return Ok(respond(StatusCode::SERVICE_UNAVAILABLE, "Shutting down."));
         }
     }
     reader.finish(&mut entries);
-    send(&routes, &mut entries).await;
+    send(&routes, &hosts, &mut strays, &mut entries).await;
     Ok(respond(StatusCode::ACCEPTED, "OK."))
 }
 
@@ -322,10 +334,11 @@ async fn connection(
     routes: Arc<Routes<Filter>>,
     stream: Connection,
     peer: SocketAddr,
+    hosts: Hosts,
     max_line: usize,
 ) {
     let service = hyper::service::service_fn(move |request| {
-        upload(Arc::clone(&routes), max_line, request, peer)
+        upload(Arc::clone(&routes), max_line, request, peer, hosts.clone())
     });
     if let Err(e) = hyper::server::conn::http1::Builder::new()
         .serve_connection(TokioIo::new(stream), service)
@@ -350,8 +363,8 @@ pub async fn run(app: Arc<App>, receiver: Receiver, routes: Routes<Filter>, name
 async fn serve(listener: Listener, routes: Routes<Filter>, max_line: usize) {
     let routes = Arc::new(routes);
     listener
-        .serve("journal-remote", move |stream, peer| {
-            connection(Arc::clone(&routes), stream, peer, max_line)
+        .serve("journal-remote", move |stream, peer, hosts| {
+            connection(Arc::clone(&routes), stream, peer, hosts, max_line)
         })
         .await;
 }
@@ -360,7 +373,7 @@ async fn serve(listener: Listener, routes: Routes<Filter>, max_line: usize) {
 mod tests {
     use tokio::sync::mpsc;
 
-    use super::super::receive::tests::{Pki, failed_root, hit, hub, receiver};
+    use super::super::receive::tests::{Pki, failed_root, hit, hub, receiver, sender};
     use super::*;
 
     /// A limit below the default, as `lines.max_kib` sets one.
@@ -395,7 +408,11 @@ mod tests {
     #[tokio::test]
     async fn an_upload_is_taken_as_it_streams_in() {
         let (to, mut rx) = listen(
-            receiver(&["127.0.0.1/32"], None, false),
+            receiver(
+                vec![sender(&["web1"], &["127.0.0.1/32"], None)],
+                None,
+                false,
+            ),
             vec![unit("ssh"), unit("other")],
             &["ssh", "other"],
         )
@@ -464,8 +481,16 @@ mod tests {
     #[tokio::test]
     async fn https_with_a_client_certificate_and_what_isnt_an_upload() {
         let pki = Pki::new();
-        let (to, mut rx) =
-            listen(receiver(&[], Some(&pki), true), vec![unit("ssh")], &["ssh"]).await;
+        let (to, mut rx) = listen(
+            receiver(
+                vec![sender(&["web1"], &[], Some("sender"))],
+                Some(&pki),
+                true,
+            ),
+            vec![unit("ssh")],
+            &["ssh"],
+        )
+        .await;
         let request = |path: &str, content_type: &str, body: Vec<u8>| {
             format!(
                 "POST {path} HTTP/1.1\r\nHost: localhost\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
@@ -502,11 +527,22 @@ mod tests {
             "HTTP/1.1 404 Not Found"
         );
         assert!(hit(&mut rx).await.is_none());
+        // An entry of a host the sender doesn't send for is dropped, the rest of the upload taken.
+        let other = String::from_utf8(export(
+            1_800_000_000,
+            "ssh.service",
+            &failed_root("192.0.2.31"),
+            false,
+        ))
+        .unwrap()
+        .replace("_HOSTNAME=web1", "_HOSTNAME=db1");
+        let upload = [other.into_bytes(), entry].concat();
         assert_eq!(
-            status(request("/upload", CONTENT_TYPE, entry)).await,
+            status(request("/upload", CONTENT_TYPE, upload)).await,
             "HTTP/1.1 202 Accepted"
         );
         assert_eq!(hit(&mut rx).await.unwrap().ip.to_string(), "192.0.2.30");
+        assert!(hit(&mut rx).await.is_none());
     }
 
     /// An entry as `journalctl -o export` writes it, the message binary when asked.

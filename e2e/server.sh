@@ -679,7 +679,7 @@ rm -rf "${pki}" && mkdir -p "${pki}"
   openssl x509 -req -in hub.csr -CA ca.pem -CAkey ca.key -out hub.pem -days 2 \
     -extfile <(printf 'subjectAltName=DNS:localhost\nextendedKeyUsage=serverAuth\n') 2>/dev/null
   openssl x509 -req -in sender.csr -CA ca.pem -CAkey ca.key -out sender.pem -days 2 \
-    -extfile <(printf 'extendedKeyUsage=clientAuth\n') 2>/dev/null
+    -extfile <(printf 'subjectAltName=DNS:sender.example.com\nextendedKeyUsage=clientAuth\n') 2>/dev/null
   chmod 0644 ./*
 )
 cp /etc/barbican/config.toml /tmp/config-before-receivers.toml
@@ -691,9 +691,16 @@ cert = "${pki}/hub.pem"
 key = "${pki}/hub.key"
 client_ca = "${pki}/ca.pem"
 
+[[syslog.sender]]
+hosts = ["e2e-host", "$(hostname)"]
+certificate = "sender.example.com"
+
 [journal_remote]
 listen = "127.0.0.1:19532"
-allow = ["127.0.0.1/32"]
+
+[[journal_remote.sender]]
+hosts = ["$(hostname)"]
+addresses = ["127.0.0.1/32"]
 
 [[source]]
 name = "syslog"
@@ -709,21 +716,23 @@ EOF2
 systemctl disable --now systemd-journal-remote.socket systemd-journal-remote.service >/dev/null 2>&1 || true
 systemctl restart barbican
 wait_until 20 stores_read 's["syslog"]["connected"] and s["uploaded"]["connected"]' || true
-send_syslog() { # <address> [with a certificate]: a failed root login over TLS, as RFC 5424 framed by its length
+send_syslog() { # <address> <host> [with a certificate]: a failed root login over TLS, as RFC 5424 framed by its length
   python3 - "$@" <<'EOF2' || true
 import socket, ssl, sys
 ctx = ssl.create_default_context(cafile="/etc/barbican/receivers/ca.pem")
-if len(sys.argv) > 2:
+if len(sys.argv) > 3:
     ctx.load_cert_chain("/etc/barbican/receivers/sender.pem", "/etc/barbican/receivers/sender.key")
-msg = f"<38>1 - e2e-host e2e-sys - - - Failed password for root from {sys.argv[1]} port 4242 ssh2".encode()
+msg = f"<38>1 - {sys.argv[2]} e2e-sys - - - Failed password for root from {sys.argv[1]} port 4242 ssh2".encode()
 with socket.create_connection(("127.0.0.1", 6514)) as s, ctx.wrap_socket(s, server_hostname="localhost") as t:
     t.sendall(str(len(msg)).encode() + b" " + msg)
 EOF2
 }
-send_syslog 192.0.2.51
-send_syslog 192.0.2.52 certificate
+send_syslog 192.0.2.51 e2e-host
+send_syslog 192.0.2.57 another-host certificate
+send_syslog 192.0.2.52 e2e-host certificate
 if wait_until 15 banned 192.0.2.52; then pass "syslog over TLS from a sender with a certificate bans"; else fail "syslog: $(${RPC} overview.get)"; fi
 if ! banned 192.0.2.51; then pass "a sender without a certificate isn't heard"; else fail "a sender without a certificate got through"; fi
+if ! banned 192.0.2.57; then pass "nor a sender's message of a host it doesn't send for"; else fail "a message of another host got through"; fi
 # A container's log through Docker's syslog driver.
 docker run --rm --log-driver syslog --log-opt syslog-address=tcp+tls://localhost:6514 \
   --log-opt syslog-format=rfc5424micro --log-opt tag=e2e-sys \

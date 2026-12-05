@@ -8,7 +8,7 @@ use std::sync::Arc;
 
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, BufReader};
 
-use super::receive::{Connection, Listener, Routes};
+use super::receive::{Connection, Hosts, Listener, Routes, Strays};
 use crate::app::App;
 use crate::config::Receiver;
 use crate::lines::{Ended, Splitter};
@@ -245,8 +245,10 @@ async fn connection(
     routes: Arc<Routes<Filter>>,
     stream: Connection,
     peer: SocketAddr,
+    hosts: Hosts,
     max_line: usize,
 ) {
+    let mut strays = Strays::new("syslog", peer);
     let mut reader = BufReader::new(stream);
     let mut split = Splitter::new(max_line);
     let mut buffer = Vec::new();
@@ -255,11 +257,16 @@ async fn connection(
             Ok(Some(Frame::Message)) => {
                 let text = String::from_utf8_lossy(&buffer);
                 let message = parse(&text);
+                if !hosts.allows(message.host) {
+                    strays.dropped(message.host);
+                    continue;
+                }
                 let at = message.at.unwrap_or_else(crate::app::now);
                 routes.send(|f| f.takes(&message), message.text, at).await
             }
-            // Its app is in the part of it that wasn't kept: every source of the receiver hears of it.
-            Ok(Some(Frame::TooLong)) => routes.too_long(|_| true).await,
+            // Its host and app are in the part of it that wasn't kept: every source of the receiver the sender may
+            // send for hears of it.
+            Ok(Some(Frame::TooLong)) => routes.too_long(|f| hosts.feeds(f.host.as_deref())).await,
             Ok(None) => return,
             Err(e) => {
                 tracing::warn!(%peer, error = %e, "syslog: hung up on a sender");
@@ -285,8 +292,8 @@ pub async fn run(app: Arc<App>, receiver: Receiver, routes: Routes<Filter>, name
 async fn serve(listener: Listener, routes: Routes<Filter>, max_line: usize) {
     let routes = Arc::new(routes);
     listener
-        .serve("syslog", move |stream, peer| {
-            connection(Arc::clone(&routes), stream, peer, max_line)
+        .serve("syslog", move |stream, peer, hosts| {
+            connection(Arc::clone(&routes), stream, peer, hosts, max_line)
         })
         .await;
 }
@@ -298,7 +305,7 @@ mod tests {
     use tokio::io::AsyncWriteExt;
 
     use super::super::Feeder;
-    use super::super::receive::tests::{Pki, failed_root, hit, hub, receiver};
+    use super::super::receive::tests::{Pki, failed_root, hit, hub, receiver, sender};
     use super::*;
 
     /// A limit below the default, as `lines.max_kib` sets one.
@@ -328,10 +335,15 @@ mod tests {
         s.parse().unwrap()
     }
 
-    /// RFC 5424, framed by its length.
+    /// RFC 5424 from web1, framed by its length.
     fn framed(app: &str, address: &str) -> String {
+        of("web1", app, address)
+    }
+
+    /// RFC 5424 from `host`, framed by its length.
+    fn of(host: &str, app: &str, address: &str) -> String {
         let message = format!(
-            "<38>1 2026-02-12T08:15:02Z web1 {app} 1 - - {}",
+            "<38>1 2026-02-12T08:15:02Z {host} {app} 1 - - {}",
             failed_root(address)
         );
         format!("{} {message}", message.len())
@@ -342,7 +354,11 @@ mod tests {
         let pki = Pki::new();
         let (feeders, mut rx) = hub(&["ssh", "other"]).await;
         let to = listen(
-            receiver(&[], Some(&pki), true),
+            receiver(
+                vec![sender(&["web1"], &[], Some("sender"))],
+                Some(&pki),
+                true,
+            ),
             routes(feeders, &["sshd", "other"]),
         )
         .await;
@@ -363,8 +379,17 @@ mod tests {
     async fn senders_without_a_certificate_of_the_authority_are_refused() {
         let pki = Pki::new();
         let (feeders, mut rx) = hub(&["ssh"]).await;
-        let to = listen(receiver(&[], Some(&pki), true), routes(feeders, &["sshd"])).await;
-        for identity in [None, Some(Pki::stranger())] {
+        let to = listen(
+            receiver(
+                vec![sender(&["web1"], &[], Some("sender"))],
+                Some(&pki),
+                true,
+            ),
+            routes(feeders, &["sshd"]),
+        )
+        .await;
+        // None, another authority's, and the authority's for a name no sender has.
+        for identity in [None, Some(Pki::stranger()), Some(pki.named("other"))] {
             if let Ok(mut tls) = pki.connect(to, identity).await {
                 let _ = tls.write_all(framed("sshd", "192.0.2.9").as_bytes()).await;
                 let _ = tls.flush().await;
@@ -381,16 +406,20 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_sender_outside_allow_is_hung_up_on() {
+    async fn a_connection_from_where_no_sender_connects_is_hung_up_on() {
         let (mut feeders, mut rx) = hub(&["outside", "inside"]).await;
         let inside = feeders.pop().unwrap();
         let outside = listen(
-            receiver(&["192.0.2.0/24"], None, false),
+            receiver(
+                vec![sender(&["web1"], &["192.0.2.0/24"], None)],
+                None,
+                false,
+            ),
             routes(feeders, &["sshd"]),
         )
         .await;
         let inside = listen(
-            receiver(&["127.0.0.0/8"], None, false),
+            receiver(vec![sender(&["web1"], &["127.0.0.0/8"], None)], None, false),
             routes(vec![inside], &["sshd"]),
         )
         .await;
@@ -406,6 +435,72 @@ mod tests {
         let hit = hit(&mut rx).await.unwrap();
         assert_eq!((hit.ip, hit.source), (ip("192.0.2.11"), 1));
         assert!(super::super::receive::tests::hit(&mut rx).await.is_none());
+    }
+
+    /// Sends `sent` over TLS as `identity`, and the hits (address, source) it makes.
+    async fn send(
+        pki: &Pki,
+        to: SocketAddr,
+        rx: &mut tokio::sync::mpsc::Receiver<crate::signal::Hit>,
+        identity: (
+            rustls::pki_types::CertificateDer<'static>,
+            rustls::pki_types::PrivateKeyDer<'static>,
+        ),
+        sent: &str,
+    ) -> Vec<(IpAddr, u16)> {
+        let mut tls = pki.connect(to, Some(identity)).await.unwrap();
+        tls.write_all(sent.as_bytes()).await.unwrap();
+        tls.flush().await.unwrap();
+        let mut hits = Vec::new();
+        while let Some(hit) = hit(rx).await {
+            hits.push((hit.ip, hit.source));
+        }
+        hits.sort_unstable();
+        hits
+    }
+
+    #[tokio::test]
+    async fn a_sender_is_taken_at_its_word_for_its_own_hosts_only() {
+        let pki = Pki::new();
+        let (feeders, mut rx) = hub(&["web1", "db1", "any"]).await;
+        let mut routes = Routes::default();
+        for (feeder, host) in feeders.into_iter().zip([Some("web1"), Some("db1"), None]) {
+            let filter = Filter {
+                host: host.map(str::to_owned),
+                app: Some("sshd".to_owned()),
+            };
+            routes.add(filter, feeder);
+        }
+        let to = listen(
+            receiver(
+                vec![
+                    sender(&["WEB1"], &[], Some("sender")),
+                    sender(&["*"], &[], Some("relay")),
+                ],
+                Some(&pki),
+                true,
+            ),
+            routes,
+        )
+        .await;
+        // web1's sender says it is db1, then gives no host (RFC 3164, newline framed), then is web1: only the
+        // last is taken, by web1's source and the one of any host.
+        let host_less = format!("<38>sshd[1]: {}\n", failed_root("192.0.2.41"));
+        let sent = of("db1", "sshd", "192.0.2.40") + &host_less + &of("web1", "sshd", "192.0.2.42");
+        let hits = send(&pki, to, &mut rx, pki.identity(), &sent).await;
+        assert_eq!(hits, [(ip("192.0.2.42"), 0), (ip("192.0.2.42"), 2)]);
+        // A relay sends for any host, and for none.
+        let hits = send(&pki, to, &mut rx, pki.named("relay"), &sent).await;
+        assert_eq!(
+            hits,
+            [
+                (ip("192.0.2.40"), 1),
+                (ip("192.0.2.40"), 2),
+                (ip("192.0.2.41"), 2),
+                (ip("192.0.2.42"), 0),
+                (ip("192.0.2.42"), 2),
+            ]
+        );
     }
 
     fn m<'a>(
