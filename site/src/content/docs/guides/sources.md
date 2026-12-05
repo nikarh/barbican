@@ -144,6 +144,15 @@ Requests without a route (`RouterName` empty, or `-` in the common log format) w
 
 Both formats have the user name of basic authentication (`ClientUsername`, the third field of the common format): the one the client sent, which Traefik logs before it checks the password. A request answered 401 had none, or a wrong password. Many clients ask without credentials first and send them only after the 401, for every request: those 401s count towards **Many errors** like any other. A [trust rule of HTTP requests](/guides/rules/#trusting-basic-authentication) trusts the address of a request that passed. On a route without authentication the name is whatever the request's URL says (`GET http://name@host/`), so only a rule that names the host vouches for it.
 
+Traefik takes requests with up to 1 MiB of request line and headers, and logs them whole: a client can pad its request (a long path) past the [longest line the hub reads](/internals/parsing/#lines), and that request is skipped. Have Traefik refuse such requests instead (431, before any service sees them), a little under the hub's limit, since Go allows a few KiB over it:
+
+```yaml title="traefik.yml"
+entryPoints:
+  https:
+    http:
+      maxHeaderBytes: 49152   # with the hub's default lines.max_kib = 64
+```
+
 ### sshd
 
 OpenSSH's messages, as sshd (or `sshd-session`) logs them to the journal or a file, with or without a syslog prefix: failed passwords and keyboard-interactive logins, `Invalid user`, disconnects of authenticating users, too many authentication attempts, PAM failures, accepted logins, and protocol probes (an invalid banner, a bad protocol version, no identification string, no matching algorithms, protocol errors). SFTP servers built on OpenSSH log the same.
