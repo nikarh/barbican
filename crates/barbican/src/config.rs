@@ -33,7 +33,7 @@ pub struct Config {
     pub database: Database,
     /// The web UI and its WebSocket API. Without it there is no UI.
     pub ui: Option<Ui>,
-    /// The API edge agents follow. Without it no edge can follow this agent.
+    /// The API edges follow. Without it no edge can follow this hub.
     pub edge: Option<Edge>,
     /// Gone: the hub applied its blocks to nftables itself. Only kept to say so when a configuration still has it.
     #[serde(default)]
@@ -87,8 +87,8 @@ impl Ui {
     }
 
     /// Which requests the UI answers.
-    pub fn gate(&self) -> Result<crate::gate::Gate, String> {
-        crate::gate::Gate::new(self.trusted_proxies.clone(), self.user_header.as_deref())
+    pub fn access(&self) -> Result<crate::access::Access, String> {
+        crate::access::Access::new(self.trusted_proxies.clone(), self.user_header.as_deref())
     }
 }
 
@@ -98,7 +98,7 @@ pub struct Edge {
     /// The TLS address of the edge API, for edges on other machines.
     pub listen: Option<SocketAddr>,
     /// A unix socket the edge API is served on too, without TLS: for an edge on the same host (applying the
-    /// agent's bans to this host's firewall), which checks that the socket belongs to the agent's user.
+    /// hub's bans to this host's firewall), which checks that the socket belongs to the hub's user.
     pub socket: Option<PathBuf>,
     /// The TLS certificate (PEM) the edge API serves; edges pin it by its fingerprint. Without it (and `key`), a
     /// self-signed one is made on the first start, next to the database.
@@ -108,7 +108,7 @@ pub struct Edge {
     /// time go together when it has passed. 0: each at once.
     #[serde(default = "Edge::default_batch_interval_ms")]
     pub batch_interval_ms: u64,
-    /// Edge agents allowed to follow, each with its own token.
+    /// Edges allowed to follow, each with its own token.
     #[serde(default, rename = "client")]
     pub clients: Vec<EdgeClient>,
 }
@@ -323,7 +323,7 @@ impl Config {
                         .to_owned(),
                 ));
             }
-            ui.gate().map_err(Error::Invalid)?;
+            ui.access().map_err(Error::Invalid)?;
         }
         if let Some(edge) = &self.edge {
             if edge.listen.is_none() && edge.socket.is_none() {

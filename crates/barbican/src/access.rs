@@ -14,12 +14,12 @@ use axum::response::IntoResponse;
 use barbican_common::net::Net;
 
 #[derive(Debug, Clone)]
-pub struct Gate {
+pub struct Access {
     trusted: Vec<Net>,
     header: Option<HeaderName>,
 }
 
-impl Gate {
+impl Access {
     /// Only requests from `trusted` addresses (at least one), carrying a non-empty `header` when one is given.
     pub fn new(trusted: Vec<Net>, header: Option<&str>) -> Result<Self, String> {
         if trusted.is_empty() {
@@ -75,18 +75,18 @@ impl Gate {
         warnings
     }
 
-    /// `router`, behind this gate: what it doesn't admit is refused before anything else sees it.
+    /// `router`, behind this access check: what it doesn't admit is refused before anything else sees it.
     pub fn guard<S: Clone + Send + Sync + 'static>(self, router: Router<S>) -> Router<S> {
         tracing::info!(trusted = ?self.trusted, header = ?self.header, "The UI answers only requests a trusted proxy forwarded");
         for warning in self.warnings() {
             tracing::warn!("{warning}");
         }
-        let gate = std::sync::Arc::new(self);
+        let access = std::sync::Arc::new(self);
         router.layer(axum::middleware::from_fn(
             move |ConnectInfo(peer): ConnectInfo<SocketAddr>, request: Request, next: Next| {
-                let gate = std::sync::Arc::clone(&gate);
+                let access = std::sync::Arc::clone(&access);
                 async move {
-                    if gate.admits(request.uri().path(), peer.ip(), request.headers()) {
+                    if access.admits(request.uri().path(), peer.ip(), request.headers()) {
                         next.run(request).await
                     } else {
                         tracing::warn!(peer = %peer, path = request.uri().path(), "Refused a request not forwarded by a trusted proxy with a user");
@@ -127,19 +127,19 @@ mod tests {
 
     #[test]
     fn needs_a_trusted_proxy_and_a_valid_header() {
-        assert!(Gate::new(Vec::new(), Some("Remote-User")).is_err());
-        assert!(Gate::new(Vec::new(), None).is_err());
-        assert!(Gate::new(vec![net("10.0.0.0/8")], Some("bad header")).is_err());
+        assert!(Access::new(Vec::new(), Some("Remote-User")).is_err());
+        assert!(Access::new(Vec::new(), None).is_err());
+        assert!(Access::new(vec![net("10.0.0.0/8")], Some("bad header")).is_err());
     }
 
     #[test]
     fn warns_of_a_missing_header_and_of_loopback() {
-        let quiet = Gate::new(vec![net("198.51.100.0/24")], Some("Remote-User")).unwrap();
+        let quiet = Access::new(vec![net("198.51.100.0/24")], Some("Remote-User")).unwrap();
         assert_eq!(quiet.warnings(), Vec::<&str>::new());
-        let open = Gate::new(vec![net("0.0.0.0/0")], None).unwrap();
+        let open = Access::new(vec![net("0.0.0.0/0")], None).unwrap();
         assert_eq!(open.warnings().len(), 2, "{:?}", open.warnings());
         assert_eq!(
-            Gate::new(vec![net("::1")], Some("Remote-User"))
+            Access::new(vec![net("::1")], Some("Remote-User"))
                 .unwrap()
                 .warnings()
                 .len(),
@@ -147,9 +147,9 @@ mod tests {
         );
     }
 
-    /// Requests over a real connection to a router behind the gate: the peer address is the connection's.
-    async fn serve(gate: Gate) -> SocketAddr {
-        let router: Router = gate.guard(
+    /// Requests over a real connection to a router behind the access check: the peer address is the connection's.
+    async fn serve(access: Access) -> SocketAddr {
+        let router: Router = access.guard(
             Router::new()
                 .route("/api/ws", get(|| async { "api" }))
                 .route("/healthz", get(|| async { "ok" }))
@@ -182,7 +182,7 @@ mod tests {
     async fn admits_only_a_trusted_proxy_naming_a_user() {
         // This test's connections come from 127.0.0.1, the trusted proxy.
         let trusted =
-            serve(Gate::new(vec![net("127.0.0.0/8")], Some("Remote-User")).unwrap()).await;
+            serve(Access::new(vec![net("127.0.0.0/8")], Some("Remote-User")).unwrap()).await;
         assert_eq!(status(trusted, "/api/ws", Some("alice")).await, 200);
         assert_eq!(status(trusted, "/", Some("alice")).await, 200);
         assert_eq!(status(trusted, "/api/ws", None).await, 403);
@@ -190,7 +190,7 @@ mod tests {
 
         // From an address that isn't the proxy's: refused, user or not, but the healthcheck answers.
         let elsewhere =
-            serve(Gate::new(vec![net("198.51.100.0/24")], Some("Remote-User")).unwrap()).await;
+            serve(Access::new(vec![net("198.51.100.0/24")], Some("Remote-User")).unwrap()).await;
         assert_eq!(status(elsewhere, "/api/ws", Some("alice")).await, 403);
         assert_eq!(status(elsewhere, "/", Some("alice")).await, 403);
         assert_eq!(status(elsewhere, "/healthz", None).await, 200);
@@ -201,19 +201,19 @@ mod tests {
         assert!(!check("/api/ws").await.unwrap());
 
         // Without a user header, the proxy's address is enough.
-        let addresses = serve(Gate::new(vec![net("127.0.0.1")], None).unwrap()).await;
+        let addresses = serve(Access::new(vec![net("127.0.0.1")], None).unwrap()).await;
         assert_eq!(status(addresses, "/api/ws", None).await, 200);
     }
 
     #[test]
     fn a_dual_stack_socket_maps_ipv4() {
-        let gate = Gate::new(vec![net("198.51.100.248/29")], None).unwrap();
-        assert!(gate.admits(
+        let access = Access::new(vec![net("198.51.100.248/29")], None).unwrap();
+        assert!(access.admits(
             "/api/ws",
             "::ffff:198.51.100.249".parse().unwrap(),
             &HeaderMap::new()
         ));
-        assert!(!gate.admits(
+        assert!(!access.admits(
             "/api/ws",
             "::ffff:198.51.100.1".parse().unwrap(),
             &HeaderMap::new()

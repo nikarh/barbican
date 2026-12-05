@@ -56,7 +56,7 @@ function summary(s) {
 	var dry = !s.enabled;
 	var rows = [
 		[_('Mode'), dry
-			? E('strong', { 'style': 'color:#c80' }, _('Dry run: following the agents, the firewall is left alone (Settings → Dry run)'))
+			? E('strong', { 'style': 'color:#c80' }, _('Dry run: following the hubs, the firewall is left alone (Settings → Dry run)'))
 			: _('Enforcing')],
 		[_('Blocked addresses and prefixes'), dry ? _('%d (would be blocked)').format(s.blocks) : String(s.blocks)],
 		[_('Listed prefixes (countries, blocklists)'), String(s.listed)],
@@ -74,7 +74,7 @@ function summary(s) {
 
 function upstreams(s) {
 	var head = E('tr', { 'class': 'tr table-titles' }, [
-		E('th', { 'class': 'th' }, _('Agent')),
+		E('th', { 'class': 'th' }, _('Hub')),
 		E('th', { 'class': 'th' }, _('State')),
 		E('th', { 'class': 'th' }, _('Blocks')),
 		E('th', { 'class': 'th' }, _('Allowed')),
@@ -82,8 +82,11 @@ function upstreams(s) {
 		E('th', { 'class': 'th' }, _('Last heard from'))
 	]);
 	var rows = (s && !s.error ? s.upstreams : []).map(function(u) {
+		// The hub's version: `hub`, or `agent` from an edge older than this page.
+		var version = u.hub || u.agent;
 		return E('tr', { 'class': 'tr' }, [
-			E('td', { 'class': 'td' }, [ E('strong', {}, u.name), E('br'), E('small', {}, u.url) ]),
+			E('td', { 'class': 'td' }, [ E('strong', {}, u.name), E('br'), E('small', {}, u.url) ]
+				.concat(version ? [ E('br'), E('small', {}, _('barbican %s').format(version)) ] : [])),
 			E('td', { 'class': 'td' }, u.connected
 				? [ E('span', { 'style': 'color:#393' }, _('following')) ]
 					.concat(u.error ? [ E('br'), E('small', { 'style': 'color:#c33' }, u.error) ] : [])
@@ -96,7 +99,7 @@ function upstreams(s) {
 		]);
 	});
 	if (!rows.length)
-		rows = [ E('tr', { 'class': 'tr placeholder' }, E('td', { 'class': 'td', 'colspan': 6 }, _('No agents configured: add one in Settings.'))) ];
+		rows = [ E('tr', { 'class': 'tr placeholder' }, E('td', { 'class': 'td', 'colspan': 6 }, _('No hubs configured: add one in Settings.'))) ];
 	return E('table', { 'class': 'table' }, [ head ].concat(rows));
 }
 
@@ -126,7 +129,7 @@ function render(s) {
 	return E('div', { 'id': 'barbican-status' }, [
 		E('h3', {}, _('Overview')),
 		summary(s),
-		E('h3', {}, _('Agents')),
+		E('h3', {}, _('Hubs')),
 		upstreams(s),
 		E('h3', {}, _('Blocks')),
 		blocks(s)
@@ -147,7 +150,7 @@ return view.extend({
 		return E('div', { 'class': 'cbi-map' }, [
 			E('h2', {}, _('Barbican')),
 			E('div', { 'class': 'cbi-map-descr' },
-				_('Blocks what barbican agents ban, for the whole network. Bans and lifts are made on the agents.')),
+				_('Blocks what barbican hubs ban, for the whole network. Bans and lifts are made on the hubs.')),
 			node
 		]);
 	},

@@ -83,7 +83,7 @@ mkpkg() { # <package> <version> <description> <depends> <output>
       apk "${args[@]}"
   fi
 }
-mkpkg barbican-edge "${apk_version}" "Applies the blocks of barbican agents on the router, with nftables" \
+mkpkg barbican-edge "${apk_version}" "Applies the blocks of barbican hubs on the router, with nftables" \
   "nftables-json" "barbican-edge-${name}.apk"
 mkpkg luci-app-barbican "${apk_version}" "LuCI pages of barbican-edge" "barbican-edge luci-base" \
   "luci-app-barbican.apk"
@@ -110,7 +110,7 @@ CONTROL
   tar --owner=0 --group=0 -C "${stage}/${pkg}" -czf "${dir}/data.tar.gz" .
   tar --owner=0 --group=0 -C "${dir}" -czf "${out}/$5" ./debian-binary ./data.tar.gz ./control.tar.gz
 }
-ipk barbican-edge "${ipk_version}" "Applies the blocks of barbican agents on the router, with nftables" \
+ipk barbican-edge "${ipk_version}" "Applies the blocks of barbican hubs on the router, with nftables" \
   "nftables-json" "barbican-edge-${name}.ipk"
 ipk luci-app-barbican "${ipk_version}" "LuCI pages of barbican-edge" "barbican-edge, luci-base" "luci-app-barbican.ipk"
 ls -1 "${out}"/barbican-edge-"${name}".{apk,ipk} "${out}"/luci-app-barbican.{apk,ipk}

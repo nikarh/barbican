@@ -1,5 +1,5 @@
-# nfpm config of the edge agent's .deb and Arch Linux packages, for a Linux host whose firewall is applied by
-# barbican-edge (with the agent in a container, say). Built by scripts/package.sh next to the agent's packages, from a
+# nfpm config of the edge's .deb and Arch Linux packages, for a Linux host whose firewall is applied by
+# barbican-edge (with the hub in a container, say). Built by scripts/package.sh next to the hub's packages, from a
 # static release binary staged in target/package.
 name: barbican-edge
 arch: ${BARBICAN_ARCH}
@@ -10,7 +10,7 @@ release: 1
 section: net
 priority: optional
 maintainer: Nikolay Arhipov <nikarh@users.noreply.github.com>
-description: Applies the blocks of barbican agents to the host's firewall, with nftables
+description: Applies the blocks of barbican hubs to the host's firewall, with nftables
 homepage: https://github.com/nikarh/barbican
 license: MIT OR Apache-2.0
 
@@ -35,7 +35,7 @@ contents:
     dst: /usr/lib/systemd/system/barbican-edge.service
     file_info:
       mode: 0644
-  # Holds the agents' tokens: root's only.
+  # Holds the hubs' tokens: root's only.
   - src: dist/edge.conf
     dst: /etc/barbican/edge.conf
     type: config|noreplace

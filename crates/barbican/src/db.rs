@@ -242,7 +242,7 @@ pub async fn event_add(
 ///
 /// With `everything`, it looks for those among all of them; otherwise only among the ones the deleted events had:
 /// going through every address and text holds the write lock for seconds once the database is out of the page cache.
-/// Something else can leave an address unreferenced too (trust that ends after its events are gone), so the agent
+/// Something else can leave an address unreferenced too (trust that ends after its events are gone), so the hub
 /// looks through everything once when it starts.
 pub async fn prune(pool: &SqlitePool, hour: i64, everything: bool) -> Result<u64, Error> {
     use futures_util::TryStreamExt as _;

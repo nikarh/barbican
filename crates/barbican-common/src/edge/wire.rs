@@ -9,17 +9,17 @@
 //!           (IPv4 in the first 4 bytes, the rest zero; host bits zero; no IPv4-mapped IPv6 addresses)
 //! block   = net, until: u64 (0: never)                                       26 bytes
 //!
-//! HELLO    0x01  edge → agent   revision: u16, oldest: u16, flags: u8 (1 enforcing, 2 wants lists, 4 wants IPv6),
+//! HELLO    0x01  edge → hub     revision: u16, oldest: u16, flags: u8 (1 enforcing, 2 wants lists, 4 wants IPv6),
 //!                               seq: u64, epoch: string, list version: string, token: string, edge version: string,
 //!                               backend: string
-//! WELCOME  0x02  agent → edge   revision: u16, oldest: u16, client name: string, agent version: string
-//! REFUSE   0x03  agent → edge   reason: string, then (from revision 3, not to older edges) revision: u16, oldest: u16;
-//!                               the agent closes the connection after it
+//! WELCOME  0x02  hub → edge     revision: u16, oldest: u16, client name: string, hub version: string
+//! REFUSE   0x03  hub → edge     reason: string, then (from revision 3, not to older edges) revision: u16, oldest: u16;
+//!                               the hub closes the connection after it
 //! PING     0x04  both ways      nothing
-//! CHANGES  0x10  agent → edge   flags: u8 (1 full, 2 more follow), seq: u64, now: u64, epoch: string,
+//! CHANGES  0x10  hub → edge     flags: u8 (1 full, 2 more follow), seq: u64, now: u64, epoch: string,
 //!                               counts: 4 × u32, blocks, unblocks (nets), allows (nets), unallows (nets)
-//! LIST     0x11  agent → edge   flags: u8 (1 last), total: u32, offset: u32, version: string, n: u32, nets
-//! STATUS   0x20  edge → agent   at, uptime, rss, applied: u64, blocks, listed: u64, dropped: 4 × u64
+//! LIST     0x11  hub → edge     flags: u8 (1 last), total: u32, offset: u32, version: string, n: u32, nets
+//! STATUS   0x20  edge → hub     at, uptime, rss, applied: u64, blocks, listed: u64, dropped: 4 × u64
 //!                               (blocked packets and bytes, listed packets and bytes), flags: u8 (1 enforcing),
 //!                               version, backend, error: string, n: u16, n × upstream, then extensions
 //! upstream = flags: u8 (1 connected, 2 this connection), last contact: u64, name: string, error: string
@@ -123,11 +123,11 @@ pub struct Hello<'a> {
     pub speaks: Speaks,
     /// The firewall is changed; otherwise the edge runs dry.
     pub enforcing: bool,
-    /// It wants the agent's list (countries and blocklists).
+    /// It wants the hub's list (countries and blocklists).
     pub lists: bool,
-    /// Its firewall loads IPv6: otherwise the agent sends no IPv6 at all (bans, allows, list).
+    /// Its firewall loads IPv6: otherwise the hub sends no IPv6 at all (bans, allows, list).
     pub ipv6: bool,
-    /// Where its copy of the agent's state is: `epoch` and `seq` of the last changes it applied.
+    /// Where its copy of the hub's state is: `epoch` and `seq` of the last changes it applied.
     pub epoch: &'a str,
     pub seq: u64,
     /// The version of the list it has.
@@ -139,9 +139,9 @@ pub struct Hello<'a> {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Welcome<'a> {
-    /// What the agent speaks, as [`Speaks::towards`] the edge says.
+    /// What the hub speaks, as [`Speaks::towards`] the edge says.
     pub speaks: Speaks,
-    /// What the agent calls this edge.
+    /// What the hub calls this edge.
     pub client: &'a str,
     pub version: &'a str,
 }
@@ -178,7 +178,7 @@ pub struct ListFrame<'a> {
 pub struct Report {
     /// The edge's clock when it sent the report.
     pub at: u64,
-    /// Seconds since the edge agent started.
+    /// Seconds since the edge started.
     pub uptime: u64,
     /// Its resident memory, in bytes.
     pub rss: u64,
@@ -194,7 +194,7 @@ pub struct Report {
     pub enforcing: bool,
 }
 
-/// An agent the edge follows, as it reports them.
+/// A hub the edge follows, as it reports them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Upstream<'a> {
     pub name: &'a str,
@@ -220,7 +220,7 @@ pub struct Status<'a> {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Refuse<'a> {
     pub reason: &'a str,
-    /// What the agent speaks; `None` from agents of revision 2, and to edges of it.
+    /// What the hub speaks; `None` from hubs of revision 2, and to edges of it.
     pub speaks: Option<Speaks>,
 }
 
@@ -1114,7 +1114,7 @@ mod tests {
         assert_eq!(s.upstreams.iter().collect::<Vec<_>>(), ups);
         assert_eq!(s.extensions.iter().count(), 0);
 
-        // Extensions a later edge adds are skipped by this agent.
+        // Extensions a later edge adds are skipped by this hub.
         let mut extended = buf.clone();
         extended.extend_from_slice(&ext::ADDRESS_DROPS.to_le_bytes());
         extended.extend_from_slice(&3u32.to_le_bytes());
@@ -1274,7 +1274,7 @@ mod tests {
         );
     }
 
-    // Frames as an edge or agent of revision 2 wrote them (`fixtures/r2-*.bin`): this side still reads them as long
+    // Frames as an edge or hub of revision 2 wrote them (`fixtures/r2-*.bin`): this side still reads them as long
     // as it works with revision 2. Raising `OLDEST` past 2 fails to compile here: drop these tests and the fixtures.
     const _: () = assert!(super::super::OLDEST <= 2);
 

@@ -1,5 +1,5 @@
 ---
-title: Edge agents
+title: Edges
 description: What edges do, on the hub's host and on routers, the nftables and ipset variants, and connecting an edge to a hub.
 sidebar:
   order: 1
@@ -9,24 +9,24 @@ import Screenshot from '../../../components/Screenshot.astro';
 
 The hub decides and never changes a firewall: edges do. An edge keeps its firewall equal to the union of what the hubs it follows block, with their allow lists: bans, the deny list, and, unless turned off, blocked countries and blocking feeds. On the hub's own host it blocks for that host's services ([On a Linux host](/edge/linux/)); on a router, what one server's hub bans is blocked for the whole network behind it, for everything the router forwards and for the router itself.
 
-| Agent | Firewall | For |
+| Program | Firewall | For |
 | --- | --- | --- |
 | `barbican-edge` | an nftables table of its own (`inet barbican`) | a Linux server: [On a Linux host](/edge/linux/); OpenWrt: [installing](/install/openwrt/) |
 | `barbican-edge-ipset` | an iptables chain in the mangle table, first in PREROUTING, and ipsets | firmware without nftables, such as Asuswrt-Merlin: [installing](/install/iptables/) |
 
 Both are static binaries of about two megabytes that need nothing else on the router, and use 6 to 10 MB of memory. They are configured from a [UCI file](/edge/configuration/). Other firewalls and platforms can be added the same way: an edge only has to apply a list of addresses and prefixes with end times, and count what it drops.
 
-An edge stays connected to each hub it follows, over TLS (or a unix socket on the hub's host), and the hub pushes every ban and lift as it happens: they reach the router within a fraction of a second. The edge reports back what it applied and what its firewall dropped, which the agent's UI shows. See [How agents and edges talk](/internals/edge-link/).
+An edge stays connected to each hub it follows, over TLS (or a unix socket on the hub's host), and the hub pushes every ban and lift as it happens: they reach the router within a fraction of a second. The edge reports back what it applied and what its firewall dropped, which the hub's UI shows. See [How hubs and edges talk](/internals/edge-link/).
 
 - Edges connect out; nothing connects to them.
-- An edge follows any number of agents; what they block adds up, and what they allow is let through.
-- When no agent is reachable, the edge keeps what it has: its blocks hold, and the kernel still lifts bans on time.
+- An edge follows any number of hubs; what they block adds up, and what they allow is let through.
+- When no hub is reachable, the edge keeps what it has: its blocks hold, and the kernel still lifts bans on time.
 - At boot, the edge puts back its [saved state](/edge/configuration/#saved-state) before the network comes up.
 - An edge can run [dry](/edge/configuration/#dry-run): it follows and reports what it would block, and changes nothing.
 
-## Connecting an edge to an agent
+## Connecting an edge to a hub
 
-1. On the agent, turn the edge API on and give the edge a client of its own, with a token of at least 16 characters, in `/etc/barbican/config.toml`:
+1. On the hub, turn the edge API on and give the edge a client of its own, with a token of at least 16 characters, in `/etc/barbican/config.toml`:
 
    ```toml
    [edge]
@@ -41,9 +41,9 @@ An edge stays connected to each hub it follows, over TLS (or a unix socket on th
    sudo systemctl restart barbican
    ```
 
-   The unit runs the agent as a user of its own, so the token file must be readable by it: a file only root may read won't do. Each edge gets a client of its own; the name is what the UI calls it.
+   The unit runs the hub as a user of its own, so the token file must be readable by it: a file only root may read won't do. Each edge gets a client of its own; the name is what the UI calls it.
 
-2. The edge API is TLS only. Without `edge.cert` and `edge.key`, the agent made a self-signed certificate on that start, next to its database. Edges accept exactly that certificate, by its fingerprint:
+2. The edge API is TLS only. Without `edge.cert` and `edge.key`, the hub made a self-signed certificate on that start, next to its database. Edges accept exactly that certificate, by its fingerprint:
 
    ```bash
    sudo barbican edge-fingerprint
@@ -51,7 +51,7 @@ An edge stays connected to each hub it follows, over TLS (or a unix socket on th
 
    The UI's **Settings → About** and **Settings → Edges** show it too.
 
-3. On the router, add the agent as an upstream: its URL, that fingerprint and the token.
+3. On the router, add the hub as an upstream: its URL, that fingerprint and the token.
 
    ```text title="/etc/config/barbican"
    config upstream 'server'
@@ -64,6 +64,6 @@ An edge stays connected to each hub it follows, over TLS (or a unix socket on th
 
 Once it connects, the hub's **Settings → Edges** shows it: connected or not, enforcing or in dry run, its firewall, version and protocol revision (with a warning when it should be updated, or this hub), what it holds, what its firewall dropped, how long it has been running, when it last reported, and the hubs it follows. The overview adds up what the edges dropped, each one's apart, and warns while no edge is connected: nothing is blocked then.
 
-<Screenshot name="settings-edges" alt="Settings, Edges: a card for each edge client, connected or not, with its mode, firewall, version, what it holds, what it dropped, its uptime, when it last reported and the agents it follows, and the agent's certificate fingerprint." />
+<Screenshot name="settings-edges" alt="Settings, Edges: a card for each edge client, connected or not, with its mode, firewall, version, what it holds, what it dropped, its uptime, when it last reported and the hubs it follows, and the hub's certificate fingerprint." />
 
-Allow the edge API's port from the router in the server's own firewall if it has one. Agents and edges can be updated one at a time: they work together across protocol revisions, and warn when one should be updated. See [Versions](/internals/edge-link/#versions).
+Allow the edge API's port from the router in the server's own firewall if it has one. Hubs and edges can be updated one at a time: they work together across protocol revisions, and warn when one should be updated. See [Versions](/internals/edge-link/#versions).

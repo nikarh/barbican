@@ -294,7 +294,7 @@ mod tests {
         let background = {
             let (app, stop) = (Arc::clone(&app), Arc::clone(&stop));
             std::thread::spawn(move || {
-                // Now and then, as the agent's refreshes come: back to back, they would keep the state read for good.
+                // Now and then, as the hub's refreshes come: back to back, they would keep the state read for good.
                 while !stop.load(Ordering::Relaxed) {
                     refresh_lists(&app);
                     std::thread::sleep(std::time::Duration::from_micros(500));

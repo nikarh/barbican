@@ -30,4 +30,4 @@ done
 rm -f /tmp/luci-indexcache* 2>/dev/null || true
 /etc/init.d/barbican-edge enable
 /etc/init.d/barbican-edge start
-echo "barbican-edge $(/usr/sbin/barbican-edge --version | cut -d' ' -f2) installed: add agents in LuCI (Services, Barbican) or /etc/config/barbican"
+echo "barbican-edge $(/usr/sbin/barbican-edge --version | cut -d' ' -f2) installed: add hubs in LuCI (Services, Barbican) or /etc/config/barbican"

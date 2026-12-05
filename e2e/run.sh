@@ -91,7 +91,7 @@ fi
 # router suite needs them.
 packaged=
 if [[ -n "${router_up}" ]]; then
-  log "packaging the edge agent for OpenWrt (meanwhile)"
+  log "packaging the edge for OpenWrt (meanwhile)"
   scripts/package-openwrt.sh x86_64 "${bin}/barbican-edge" target/e2e-packages >/dev/null &
   packaged=$!
 fi
@@ -118,7 +118,7 @@ for suite in "${suites[@]}"; do
       ;;
     router)
       if [[ -n "${packaged}" ]] && ! wait "${packaged}"; then
-        log "packaging the edge agent failed"
+        log "packaging the edge failed"
         status=1
         continue
       fi

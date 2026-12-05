@@ -1,4 +1,4 @@
-// Takes the docs' screenshots of the UI (run by scripts/screenshots.sh, against an agent in a VM fed with
+// Takes the docs' screenshots of the UI (run by scripts/screenshots.sh, against a hub in a VM fed with
 // site/scripts/history.mjs): every screen in dark and light, on a desktop screen and some on a phone's, as WebP.
 //
 //   node site/scripts/screenshots.mjs --url <the UI> --chromium <path> --allow <allow.json> --out <dir>
@@ -86,7 +86,7 @@ function foreign(text, extra) {
 	return [...found];
 }
 
-// --- The agent's own view, for the names of networks and an address worth showing -----------------------------
+// --- The hub's own view, for the names of networks and an address worth showing -------------------------------
 
 async function rpc(method, params) {
 	const socket = new WebSocket(`${url.replace(/^http/, 'ws')}api/ws`);

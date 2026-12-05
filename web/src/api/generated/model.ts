@@ -142,7 +142,7 @@ export type DayStat = {
 day: number, events: number, bans: number, };
 
 /**
- * What an edge reports about itself. Times are this agent's clock.
+ * What an edge reports about itself. Times are this hub's clock.
  */
 export type EdgeReport = { 
 /**
@@ -150,7 +150,7 @@ export type EdgeReport = {
  */
 received: number, 
 /**
- * Seconds since the edge agent started.
+ * Seconds since the edge started.
  */
 uptime: number, 
 /**
@@ -162,7 +162,7 @@ rss: number,
  */
 applied: number | null, 
 /**
- * Addresses and prefixes it blocks for bans and deny lists, of all the agents it follows.
+ * Addresses and prefixes it blocks for bans and deny lists, of all the hubs it follows.
  */
 blocks: number, 
 /**
@@ -171,7 +171,7 @@ blocks: number,
  */
 listed: number, 
 /**
- * When this agent started counting what the edge dropped: the `dropped_*` totals are since then, across the
+ * When this hub started counting what the edge dropped: the `dropped_*` totals are since then, across the
  * edge's restarts (it reports its firewall's counters, which start again from 0 with its rules).
  */
 droppedSince: number, 
@@ -188,16 +188,16 @@ droppedListed: number, droppedListedBytes: number,
  */
 error: string | null, 
 /**
- * Every agent it follows, this one included.
+ * Every hub it follows, this one included.
  */
 upstreams: Array<EdgeUpstream>, };
 
 /**
- * An edge agent allowed to follow this agent (an `[[edge.client]]`), and what it last said about itself.
+ * An edge allowed to follow this hub (an `[[edge.client]]`), and what it last said about itself.
  */
 export type EdgeStatus = { name: string, connected: boolean, 
 /**
- * While connected: since when; otherwise since when it isn't. `null`: it hasn't connected since this agent
+ * While connected: since when; otherwise since when it isn't. `null`: it hasn't connected since this hub
  * started.
  */
 since: number | null, 
@@ -206,11 +206,11 @@ since: number | null,
  */
 address: string | null, 
 /**
- * The last of this agent's changes it was sent.
+ * The last of this hub's changes it was sent.
  */
 seq: number, 
 /**
- * The edge agent's version, `barbican-edge` or `barbican-edge-ipset`'s.
+ * The edge's version, `barbican-edge` or `barbican-edge-ipset`'s.
  */
 version: string | null, 
 /**
@@ -226,7 +226,7 @@ enforcing: boolean | null,
  */
 revision: number | null, 
 /**
- * While its revision isn't this agent's: what that means and which of the two to update.
+ * While its revision isn't this hub's: what that means and which of the two to update.
  */
 protocolNote: string | null, 
 /**
@@ -235,7 +235,7 @@ protocolNote: string | null,
 report: EdgeReport | null, };
 
 /**
- * An agent an edge follows, as the edge sees it.
+ * A hub an edge follows, as the edge sees it.
  */
 export type EdgeUpstream = { 
 /**
@@ -243,7 +243,7 @@ export type EdgeUpstream = {
  */
 name: string, 
 /**
- * It is this agent.
+ * It is this hub.
  */
 this: boolean, connected: boolean, 
 /**
@@ -419,7 +419,7 @@ export type GeoStatus = {
  */
 download: boolean, 
 /**
- * When the agent last looked for databases due a download; `null` before the first time (or without
+ * When the hub last looked for databases due a download; `null` before the first time (or without
  * downloads). It looks once a day, from its start.
  */
 checked: number | null, 
@@ -491,7 +491,7 @@ export type Live = { "type": "event", at: number, ip: string, country: string | 
 
 export type Meta = { 
 /**
- * The agent's version: `0.2.0`, or `0.2.0-dev+<commit>` for a build of main.
+ * The hub's version: `0.2.0`, or `0.2.0-dev+<commit>` for a build of main.
  */
 version: string, sources: Array<string>, hasCountries: boolean, hasAsns: boolean, 
 /**

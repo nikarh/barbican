@@ -138,7 +138,7 @@ pub enum Call {
     /// Result: [`FeedOverlap`]: how much of a list the other lists hold too.
     #[serde(rename = "feed.overlap")]
     FeedOverlap(IdParams),
-    /// Result: `Live[]`, the latest items (oldest first, at most 40, kept since the agent started), then [`Live`]
+    /// Result: `Live[]`, the latest items (oldest first, at most 40, kept since the hub started), then [`Live`]
     /// events. A client that subscribes again (after a reconnect) gets them again: they replace what it showed.
     #[serde(rename = "live.subscribe")]
     LiveSubscribe,
@@ -371,7 +371,7 @@ pub struct EntrySaveParams {
     reason = "a message, not a state machine"
 )]
 pub struct Meta {
-    /// The agent's version: `0.2.0`, or `0.2.0-dev+<commit>` for a build of main.
+    /// The hub's version: `0.2.0`, or `0.2.0-dev+<commit>` for a build of main.
     pub version: String,
     pub sources: Vec<String>,
     pub has_countries: bool,
@@ -414,23 +414,23 @@ pub struct SourceStatus {
     pub error: Option<String>,
 }
 
-/// An edge agent allowed to follow this agent (an `[[edge.client]]`), and what it last said about itself.
+/// An edge allowed to follow this hub (an `[[edge.client]]`), and what it last said about itself.
 #[derive(Debug, Serialize, Clone, Default, PartialEq)]
 #[cfg_attr(test, derive(TS), ts(export, export_to = "model.ts"))]
 #[serde(rename_all = "camelCase")]
 pub struct EdgeStatus {
     pub name: String,
     pub connected: bool,
-    /// While connected: since when; otherwise since when it isn't. `null`: it hasn't connected since this agent
+    /// While connected: since when; otherwise since when it isn't. `null`: it hasn't connected since this hub
     /// started.
     #[cfg_attr(test, ts(type = "number | null"))]
     pub since: Option<i64>,
     /// The address it connects from.
     pub address: Option<String>,
-    /// The last of this agent's changes it was sent.
+    /// The last of this hub's changes it was sent.
     #[cfg_attr(test, ts(type = "number"))]
     pub seq: u64,
-    /// The edge agent's version, `barbican-edge` or `barbican-edge-ipset`'s.
+    /// The edge's version, `barbican-edge` or `barbican-edge-ipset`'s.
     pub version: Option<String>,
     /// The firewall it changes, e.g. `nftables table inet barbican`.
     pub backend: Option<String>,
@@ -438,13 +438,13 @@ pub struct EdgeStatus {
     pub enforcing: Option<bool>,
     /// The edge protocol revision it speaks.
     pub revision: Option<u16>,
-    /// While its revision isn't this agent's: what that means and which of the two to update.
+    /// While its revision isn't this hub's: what that means and which of the two to update.
     pub protocol_note: Option<String>,
     /// Its last status report.
     pub report: Option<EdgeReport>,
 }
 
-/// What an edge reports about itself. Times are this agent's clock.
+/// What an edge reports about itself. Times are this hub's clock.
 #[derive(Debug, Serialize, Clone, Default, PartialEq)]
 #[cfg_attr(test, derive(TS), ts(export, export_to = "model.ts"))]
 #[serde(rename_all = "camelCase")]
@@ -452,7 +452,7 @@ pub struct EdgeReport {
     /// When it arrived.
     #[cfg_attr(test, ts(type = "number"))]
     pub received: i64,
-    /// Seconds since the edge agent started.
+    /// Seconds since the edge started.
     #[cfg_attr(test, ts(type = "number"))]
     pub uptime: u64,
     /// Its resident memory, in bytes.
@@ -461,14 +461,14 @@ pub struct EdgeReport {
     /// When it last brought its firewall up to date.
     #[cfg_attr(test, ts(type = "number | null"))]
     pub applied: Option<i64>,
-    /// Addresses and prefixes it blocks for bans and deny lists, of all the agents it follows.
+    /// Addresses and prefixes it blocks for bans and deny lists, of all the hubs it follows.
     #[cfg_attr(test, ts(type = "number"))]
     pub blocks: u64,
     /// Country and blocklist prefixes it loads (without IPv6, its prefixes don't). An nftables edge holds them
     /// merged into ranges, fewer elements.
     #[cfg_attr(test, ts(type = "number"))]
     pub listed: u64,
-    /// When this agent started counting what the edge dropped: the `dropped_*` totals are since then, across the
+    /// When this hub started counting what the edge dropped: the `dropped_*` totals are since then, across the
     /// edge's restarts (it reports its firewall's counters, which start again from 0 with its rules).
     #[cfg_attr(test, ts(type = "number"))]
     pub dropped_since: i64,
@@ -484,18 +484,18 @@ pub struct EdgeReport {
     pub dropped_listed_bytes: u64,
     /// Why its firewall can't be updated, while it can't.
     pub error: Option<String>,
-    /// Every agent it follows, this one included.
+    /// Every hub it follows, this one included.
     pub upstreams: Vec<EdgeUpstream>,
 }
 
-/// An agent an edge follows, as the edge sees it.
+/// A hub an edge follows, as the edge sees it.
 #[derive(Debug, Serialize, Clone, Default, PartialEq, Eq)]
 #[cfg_attr(test, derive(TS), ts(export, export_to = "model.ts"))]
 #[serde(rename_all = "camelCase")]
 pub struct EdgeUpstream {
     /// The edge's name for it.
     pub name: String,
-    /// It is this agent.
+    /// It is this hub.
     pub this: bool,
     pub connected: bool,
     /// When the edge last heard from it.
@@ -789,7 +789,7 @@ pub struct FeedsApplyParams {
 pub struct GeoStatus {
     /// `geoip.download`: DB-IP's free databases are downloaded when missing, and when a month old.
     pub download: bool,
-    /// When the agent last looked for databases due a download; `null` before the first time (or without
+    /// When the hub last looked for databases due a download; `null` before the first time (or without
     /// downloads). It looks once a day, from its start.
     #[cfg_attr(test, ts(type = "number | null"))]
     pub checked: Option<i64>,

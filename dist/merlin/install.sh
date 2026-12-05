@@ -37,4 +37,4 @@ add_block /jffs/scripts/services-start "$DIR/barbican.sh start"
 add_block /jffs/scripts/firewall-start "$DIR/barbican.sh restore"
 
 "$DIR/barbican.sh" start
-echo "barbican-edge-ipset $("$DIR/barbican-edge-ipset" --version | cut -d' ' -f2) installed: add agents to $DIR/barbican.conf, then $DIR/barbican.sh restart"
+echo "barbican-edge-ipset $("$DIR/barbican-edge-ipset" --version | cut -d' ' -f2) installed: add hubs to $DIR/barbican.conf, then $DIR/barbican.sh restart"

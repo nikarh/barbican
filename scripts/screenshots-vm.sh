@@ -24,12 +24,12 @@ wait_until() { # <seconds> <command...>
 # forward from the host arrives, and rpc.py connects), for the browser on the host.
 ui_up() { curl -fsS -o /dev/null http://127.0.0.1:7381/ 2>/dev/null && ${RPC} meta.get >/dev/null 2>&1; }
 
-start_agent() {
+start_hub() {
   systemctl reset-failed barbican 2>/dev/null || true
   systemd-run --quiet --unit barbican --property Type=exec "${DIR}/barbican" --config "${CONFIG}"
   wait_until 60 ui_up || { journalctl -u barbican --no-pager | tail -n 30 >&2; exit 1; }
 }
-stop_agent() {
+stop_hub() {
   systemctl stop barbican
 }
 calls() { # <phase of setup.json>
@@ -81,20 +81,20 @@ parser = "authelia"
 file = { path = "/var/log/demo/auth.log" }
 EOF
 
-log "setting the agent up"
-start_agent
+log "setting the hub up"
+start_hub
 calls before
 # Every feed fetched before the import, so that its bans know what the lists list.
 for id in $(${RPC} feeds.list | jq '.[].def.id'); do
   ${RPC} feed.refresh "{\"id\": ${id}}" >/dev/null || log "feed ${id} could not be fetched"
 done
-stop_agent
+stop_hub
 
 log "importing the history"
 "${DIR}/barbican" import --config "${CONFIG}" \
   "traefik:${DIR}/data/history/web.log" "sshd:${DIR}/data/history/ssh.log" "authelia:${DIR}/data/history/auth.log"
 
-start_agent
+start_hub
 calls after
 
 log "starting the edges"

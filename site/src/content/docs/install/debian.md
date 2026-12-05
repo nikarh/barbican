@@ -1,6 +1,6 @@
 ---
 title: Debian and Ubuntu
-description: Installing the agent's .deb package on Debian, Ubuntu and their derivatives.
+description: Installing the hub's .deb package on Debian, Ubuntu and their derivatives.
 sidebar:
   order: 3
 ---

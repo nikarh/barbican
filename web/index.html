@@ -15,7 +15,7 @@
     <link rel="manifest" href="./manifest.webmanifest" />
     <title>Barbican</title>
     <script>
-      // Connects to the agent while the app's script loads; the app takes this socket over (src/api/rpc.ts).
+      // Connects to the hub while the app's script loads; the app takes this socket over (src/api/rpc.ts).
       try {
         window.barbicanSocket = new WebSocket(
           (location.protocol === 'https:' ? 'wss://' : 'ws://') +

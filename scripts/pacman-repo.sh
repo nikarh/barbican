@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Adds Arch Linux packages of barbican (the agent, the edge agent) to a pacman repository kept in a GitHub release,
+# Adds Arch Linux packages of barbican (the hub, the edge) to a pacman repository kept in a GitHub release,
 # whose assets pacman reads as Server = https://github.com/<repo>/releases/download/<tag>.
 #
 #   scripts/pacman-repo.sh <release tag> <builds to keep, 0 for all> <package.pkg.tar.zst>...

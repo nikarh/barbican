@@ -13,7 +13,7 @@ sidebar:
 | `mise run check` | Everything CI checks: formatting, clippy, oxlint, the type check, tests, generated files, action pins, cargo-deny |
 | `mise run fmt` | Format Rust and the frontend |
 | `mise run build` | Release builds, the UI embedded |
-| `mise run build:edge [x86_64\|aarch64\|armv7]` | Small static builds of the edge agent for routers |
+| `mise run build:edge [x86_64\|aarch64\|armv7]` | Small static builds of the edge for routers |
 | `mise run e2e [server\|router]` | The end-to-end suites, in throwaway VMs |
 | `mise run bindings` | Regenerate the UI's API types after changing `api.rs` |
 | `mise run db:prepare` | Refresh `.sqlx/` after changing a query or a migration |
@@ -23,12 +23,12 @@ sidebar:
 
 ## Layout
 
-- `crates/barbican-common`: what both agents share: addresses (`net`), the edge protocol (`edge`) and nftables (`nft`: the table, its sets, reconciling them). No async, few dependencies: it is built for routers too.
-- `crates/barbican`: the agent: log sources (`source/`), parsers (`parse/`), the rule engine (`engine`), storage (`db`), geolocation (`geo`), blocklists (`feeds`), handing the state to the edges (`publish`), the edge API (`edge_api`), the WebSocket RPC for the UI (`api.rs` holds every type of it, `rpc.rs` runs it), the embedded UI (`web.rs`) and the gate in front of it (`gate`).
-- `crates/barbican-edge`: the router agents: plain threads, blocking I/O over its own small TLS client, configured from a UCI file.
+- `crates/barbican-common`: what the hub and the edge share: addresses (`net`), the edge protocol (`edge`) and nftables (`nft`: the table, its sets, reconciling them). No async, few dependencies: it is built for routers too.
+- `crates/barbican`: the hub: log sources (`source/`), parsers (`parse/`), the rule engine (`engine`), storage (`db`), geolocation (`geo`), blocklists (`feeds`), handing the state to the edges (`publish`), the edge API (`edge_api`), the WebSocket RPC for the UI (`api.rs` holds every type of it, `rpc.rs` runs it), the embedded UI (`web.rs`) and the access check in front of it (`access`).
+- `crates/barbican-edge`: the edges (`barbican-edge` and `barbican-edge-ipset`): plain threads, blocking I/O over its own small TLS client, configured from a UCI file.
 - `crates/barbican-vlogs`: VictoriaLogs history for `barbican import`.
 - `web/`: the React UI (Mantine, ag-grid). `web/src/api/generated/` is generated from `api.rs`; never edit it by hand.
-- `luci/luci-app-barbican`: the LuCI pages of the edge agent.
+- `luci/luci-app-barbican`: the LuCI pages of the edge.
 - `crates/barbican/migrations/`: SQLite migrations.
 - `dist/`: the systemd unit, example configuration, packaging, the OpenWrt init script and UCI config, the Merlin scripts.
 - `site/`: this documentation.

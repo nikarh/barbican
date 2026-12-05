@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Builds an edge agent's archive for a router.
+# Builds the archive of an edge (barbican-edge or barbican-edge-ipset) for a router.
 #
 #   scripts/package-edge.sh nft <name> <binary> <output dir>     barbican-edge-<name>.tar.gz, for OpenWrt: the binary,
 #                                                                 its init script and UCI configuration, the LuCI pages

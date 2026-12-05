@@ -6,10 +6,10 @@
 //! return, allowed sources return, blocked and listed sources are dropped.
 //!
 //! The kernel times elements out, as with nftables, but at most after 2147483 seconds (24.8 days): longer bans get
-//! that, and reconciling renews them while the agent runs. List sets are filled in a new set and swapped in, so there
+//! that, and reconciling renews them while the edge runs. List sets are filled in a new set and swapped in, so there
 //! is no moment without them.
 //!
-//! The sets are read (`ipset save`) once, after they are set up; afterwards what they hold is what this agent wrote
+//! The sets are read (`ipset save`) once, after they are set up; afterwards what they hold is what this edge wrote
 //! less what timed out, and only changes are written. There are no notifications of changes by others, so once a
 //! minute the cheapest telling check runs: whether the jump to the chain is still there (`iptables -C`), which a
 //! firewall restart, the usual way the rules go, removes. The sets can't go while the chain's rules use them.
@@ -328,7 +328,7 @@ impl<E: Exec> Backend for Ipset<E> {
         self.lists_version = None;
         self.model = None;
         if self.create_sets().is_err() {
-            // Sets of another type (an older version of this agent): replaced.
+            // Sets of another type (an older version of this edge): replaced.
             for family in self.families() {
                 self.unhook(family);
             }

@@ -1,4 +1,4 @@
-//! The firewall an edge agent keeps equal to what its upstreams block.
+//! The firewall an edge keeps equal to what its upstreams block.
 
 use barbican_common::nft::{Counters, Desired, Firewall, NftCommand, Runner};
 
@@ -26,7 +26,7 @@ pub trait Backend: Send {
     }
 }
 
-/// nftables: the table of `barbican_common::nft`, as on the agent.
+/// nftables: the table of `barbican_common::nft`.
 pub struct Nft<R: Runner + Send>(pub Firewall<R>);
 
 impl<R: Runner + Send> Nft<R> {

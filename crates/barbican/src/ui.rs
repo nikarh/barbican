@@ -554,7 +554,7 @@ async fn ip(app: &Arc<App>, text: &str) -> Result<IpDetail, RpcError> {
     })
 }
 
-/// The id of an address the agent has seen, from its text.
+/// The id of an address the hub has seen, from its text.
 async fn ip_id(pool: &sqlx::SqlitePool, text: &str) -> Result<Option<i64>, RpcError> {
     let ip: IpAddr = text
         .trim()

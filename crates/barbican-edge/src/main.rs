@@ -1,4 +1,4 @@
-//! barbican-edge: applies the blocks of barbican agents on a router with nftables (OpenWrt).
+//! barbican-edge: applies the blocks of barbican hubs on a router with nftables (OpenWrt).
 
 use std::process::ExitCode;
 
@@ -8,7 +8,7 @@ fn main() -> ExitCode {
     daemon::main(
         &daemon::Defaults {
             name: "barbican-edge",
-            about: "applies the blocks of barbican agents on a router, with nftables",
+            about: "applies the blocks of barbican hubs on a router, with nftables",
             config: "/etc/config/barbican",
             state: "/etc/barbican/state",
             status: "/var/run/barbican-edge.json",

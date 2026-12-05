@@ -23,7 +23,7 @@ export function flag(code: string | null): string {
   )
 }
 
-/** Continents, and regions the agent knows the countries of (the databases place them on North America). */
+/** Continents, and regions the hub knows the countries of (the databases place them on North America). */
 export const CONTINENTS: { code: string; name: string }[] = [
   { code: 'AF', name: 'Africa' },
   { code: 'AN', name: 'Antarctica' },

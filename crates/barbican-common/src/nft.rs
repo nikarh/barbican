@@ -8,7 +8,7 @@
 //!    so blocking a country doesn't stop the host from downloading from it;
 //! 2. sources in the allow sets are accepted;
 //! 3. sources in the block sets are dropped: `host4`/`host6` for single addresses and `net4`/`net6` for prefixes,
-//!    whose elements carry their remaining time, so the kernel lifts a ban on time even when no agent runs;
+//!    whose elements carry their remaining time, so the kernel lifts a ban on time even when no edge runs;
 //! 4. sources in the list sets (countries, blocklists) are dropped.
 //!
 //! The list sets hold address ranges, not the prefixes the lists are made of: an interval set keeps any range as

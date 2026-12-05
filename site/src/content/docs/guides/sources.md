@@ -17,7 +17,7 @@ docker = { container = "traefik" }
 # or: victorialogs = { url = "http://127.0.0.1:9428", query = "container_name:traefik" }
 ```
 
-Two sources can't have the same name. After a change to the sources, restart the agent.
+Two sources can't have the same name. After a change to the sources, restart the hub.
 
 ## Inputs
 
@@ -30,7 +30,7 @@ Two sources can't have the same name. After a change to the sources, restart the
 
 Each source runs on its own and reconnects, with a growing pause, when its input goes away. The overview's **Sources** panel shows each one's input, how many lines it read and matched, when the last came, and its error if it has one.
 
-To read history from before the agent's first start, [import it](/guides/import/).
+To read history from before the hub's first start, [import it](/guides/import/).
 
 ## Parsers
 
@@ -159,7 +159,7 @@ file = { path = "/var/log/app/app.log" }
 
 The hub's unit runs it as its own user (`DynamicUser`), without any capability:
 
-- **journald** sources work as they are: the unit puts the agent in the `systemd-journal` group.
-- **file** sources need the file to be readable by others, or a group the agent is in (`SupplementaryGroups=` in a drop-in for the unit).
-- **docker** sources need the Docker API. Membership of the `docker` group is root on the host; rather give Barbican a read-only socket proxy that allows container inspection and logs, and point `docker.socket` at it (a unix socket the agent may read).
+- **journald** sources work as they are: the unit puts the hub in the `systemd-journal` group.
+- **file** sources need the file to be readable by others, or a group the hub is in (`SupplementaryGroups=` in a drop-in for the unit).
+- **docker** sources need the Docker API. Membership of the `docker` group is root on the host; rather give Barbican a read-only socket proxy that allows container inspection and logs, and point `docker.socket` at it (a unix socket the hub may read).
 - **victorialogs** sources need the VictoriaLogs HTTP API to be reachable from the host.

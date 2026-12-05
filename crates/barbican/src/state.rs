@@ -1,4 +1,4 @@
-//! What the agent knows right now, in memory: rules, policy, active bans, the allow and deny lists, trusted
+//! What the hub knows right now, in memory: rules, policy, active bans, the allow and deny lists, trusted
 //! addresses and blocklists. The database has the same; this is what decisions and the edges' blocks are made from.
 
 use std::collections::HashMap;
@@ -24,7 +24,7 @@ pub struct Feed {
     /// When its list last changed.
     pub changed: Option<i64>,
     pub error: Option<String>,
-    /// Failed attempts in a row (since the agent started): failed fetches are tried again sooner than the refresh.
+    /// Failed attempts in a row (since the hub started): failed fetches are tried again sooner than the refresh.
     pub failures: u32,
     /// What it does, from `def` and `loaded`: [`Feed::refresh`] makes it again after either changed.
     pub effect: Arc<Effect>,

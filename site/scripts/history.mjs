@@ -1,5 +1,5 @@
 // A synthetic history for the screenshots of the docs (scripts/screenshots.sh): Traefik, sshd and Authelia logs of
-// made-up visitors, the setup the agent gets through its RPC, and the allow-list of every address and domain any of
+// made-up visitors, the setup the hub gets through its RPC, and the allow-list of every address and domain any of
 // it may show. Everything comes from a fixed seed: the same seed gives the same visitors, lines and setup, placed
 // relative to `--now` so that the history ends when the screenshots are taken.
 //

@@ -5,7 +5,7 @@ sidebar:
   order: 6
 ---
 
-`barbican-edge` blocks what Barbican agents ban, for everything the router forwards and for the router itself. It needs nftables with JSON support (`nftables-json`, which OpenWrt's images have).
+`barbican-edge` blocks what Barbican hubs ban, for everything the router forwards and for the router itself. It needs nftables with JSON support (`nftables-json`, which OpenWrt's images have).
 
 Pick the build for the router's CPU: `x86_64`, `aarch64`, or `armv7` (32-bit ARM with an FPU: Cortex-A7, A9, A15; `cat /proc/cpuinfo` lists `vfp` among its features). The packages are the same for every OpenWrt target of that CPU. The examples below use `armv7`.
 
@@ -31,30 +31,30 @@ When the router's `wget` can't do HTTPS, download on another machine and copy th
 
 ## Configuring
 
-The package enables and starts the agent. Add the agents it follows in LuCI (**Services → Barbican → Settings**) or in `/etc/config/barbican`, which upgrades keep:
+The package enables and starts the edge. Add the hubs it follows in LuCI (**Services → Barbican → Settings**) or in `/etc/config/barbican`, which upgrades keep:
 
 ```text title="/etc/config/barbican"
 config barbican 'main'
 	option enabled '1'
 	option dry_run '0'             # 1: follow and save, but change nothing in the firewall
-	option lists '1'               # also the agents' country blocks and blocking lists
+	option lists '1'               # also the hubs' country blocks and blocking lists
 	option persist_interval '0'    # also save every N seconds (0: only on a clean stop)
 
 config upstream 'server'
 	option url 'https://192.0.2.10:7380'
-	option fingerprint '3F:A1:...'        # barbican edge-fingerprint, on the agent
+	option fingerprint '3F:A1:...'        # barbican edge-fingerprint, on the hub
 	option token_file '/etc/barbican/server.token'
 ```
 
-then `/etc/init.d/barbican-edge restart`. Every option is in [Configuring an edge](/edge/configuration/), and the steps on the agent's side in [Connecting an edge to an agent](/edge/overview/#connecting-an-edge-to-an-agent).
+then `/etc/init.d/barbican-edge restart`. Every option is in [Configuring an edge](/edge/configuration/), and the steps on the hub's side in [Connecting an edge to a hub](/edge/overview/#connecting-an-edge-to-a-hub).
 
-**Services → Barbican → Status** (or `barbican-edge status`) shows whether it follows its agents and what it blocks: [LuCI pages](/edge/luci/). The edge stays connected to each agent and reports to it, so each agent's UI shows it too (**Settings → Edges**).
+**Services → Barbican → Status** (or `barbican-edge status`) shows whether it follows its hubs and what it blocks: [LuCI pages](/edge/luci/). The edge stays connected to each hub and reports to it, so each hub's UI shows it too (**Settings → Edges**).
 
 Without IPv6 on the router, `option ipv6 '0'` leaves it out: see [IPv6](/edge/configuration/#ipv6).
 
 ## By hand
 
-`barbican-edge-<arch>.tar.gz` has the same files and an `install.sh` that puts them in place, adds them to `/etc/sysupgrade.conf` so that a firmware upgrade keeps them, and starts the agent:
+`barbican-edge-<arch>.tar.gz` has the same files and an `install.sh` that puts them in place, adds them to `/etc/sysupgrade.conf` so that a firmware upgrade keeps them, and starts the edge:
 
 ```bash
 tar -xzf barbican-edge-armv7.tar.gz && cd barbican-edge && ./install.sh

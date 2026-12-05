@@ -6,9 +6,10 @@
 [![License: Apache-2.0](https://img.shields.io/badge/License-Apache%202.0-blue.svg)](LICENSE-APACHE)
 
 Barbican reads your servers' logs, decides with rules which addresses are abusing your services, and blocks them in
-the kernel, on the server and, through small edge agents, on your router. Countries and public blocklists can be
-blocked as a whole. A web UI shows what every address tried and why it was banned, and is where rules, ban lengths,
-countries and lists are edited. It is one program with one configuration file and a SQLite database.
+the kernel, on the server and on your router. Countries and public blocklists can be blocked as a whole. A web UI shows
+what every address tried and why it was banned, and is where rules, ban lengths, countries and lists are edited. The
+hub decides, with one configuration file and a SQLite database; a small edge, `barbican-edge`, applies its blocks on
+each machine that should block.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="site/src/assets/screenshots/overview-dark.webp">
@@ -39,7 +40,7 @@ and others.
 
 ## Install
 
-Packages for Debian, Ubuntu and Arch Linux, static binaries for any Linux (x86_64 and aarch64), and edge agents for
+Packages for Debian, Ubuntu and Arch Linux, static binaries for any Linux (x86_64 and aarch64), and edges for
 OpenWrt and Asuswrt-Merlin are in each [release](https://github.com/nikarh/barbican/releases), with signed checksums
 (key [`docs/signing-key.asc`](docs/signing-key.asc), `2DED94B14E12F49939656D6611E3B0A85A53607A`). See
 [Installation](https://barbican.arhipov.net/install/overview/), then the
@@ -56,9 +57,9 @@ The [documentation site](https://barbican.arhipov.net/) has a version for each r
 - [Planning a deployment](https://barbican.arhipov.net/guides/deployment/): where each part runs so that blocks work
 - [Sources and parsers](https://barbican.arhipov.net/guides/sources/), [Rules and policy](https://barbican.arhipov.net/guides/rules/), and [Countries, blocklists and allow lists](https://barbican.arhipov.net/guides/feeds/)
 - [The web UI](https://barbican.arhipov.net/guides/ui/), [Behind a reverse proxy](https://barbican.arhipov.net/guides/reverse-proxy/), and [Importing old logs](https://barbican.arhipov.net/guides/import/)
-- [Edge agents](https://barbican.arhipov.net/edge/overview/)
+- [Edges](https://barbican.arhipov.net/edge/overview/)
 - [Configuration](https://barbican.arhipov.net/reference/configuration/), [command line](https://barbican.arhipov.net/reference/cli/) and [resource use](https://barbican.arhipov.net/reference/resources/)
-- How it works: [the engine](https://barbican.arhipov.net/internals/how-it-works/), [the firewall](https://barbican.arhipov.net/internals/firewall/), [agents and edges](https://barbican.arhipov.net/internals/edge-link/), [the UI's protection](https://barbican.arhipov.net/internals/control-surface/) and [Security](https://barbican.arhipov.net/internals/security/)
+- How it works: [the engine](https://barbican.arhipov.net/internals/how-it-works/), [the firewall](https://barbican.arhipov.net/internals/firewall/), [hubs and edges](https://barbican.arhipov.net/internals/edge-link/), [the UI's protection](https://barbican.arhipov.net/internals/control-surface/) and [Security](https://barbican.arhipov.net/internals/security/)
 
 ## Contributing
 

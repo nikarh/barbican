@@ -85,7 +85,7 @@ impl Net {
         self.0
     }
 
-    /// The address bytes (4 or 16) followed by the prefix length, the compact form the agent stores.
+    /// The address bytes (4 or 16) followed by the prefix length, the compact form the hub stores.
     #[must_use]
     pub fn to_bytes(&self) -> Vec<u8> {
         let mut bytes = match self.0 {

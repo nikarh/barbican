@@ -1,6 +1,6 @@
 ---
 title: Arch Linux
-description: Installing the agent's package on Arch Linux.
+description: Installing the hub's package on Arch Linux.
 sidebar:
   order: 4
 ---
