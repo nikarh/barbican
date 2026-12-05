@@ -62,8 +62,8 @@ An edge stays connected to each agent it follows, over TLS, and the agent pushes
 
    then `/etc/init.d/barbican-edge restart` (on OpenWrt; in LuCI, **Services → Barbican → Settings**), or `/jffs/barbican/barbican.sh restart` on Asuswrt-Merlin.
 
-Once it connects, the agent's **Settings → Edges** shows it: connected or not, enforcing or in dry run, its firewall and version, what it holds, what its firewall dropped, how long it has been running, when it last reported, and the agents it follows. The overview counts each edge's drops apart from the host's own.
+Once it connects, the agent's **Settings → Edges** shows it: connected or not, enforcing or in dry run, its firewall, version and protocol revision (with a warning when it should be updated, or this agent), what it holds, what its firewall dropped, how long it has been running, when it last reported, and the agents it follows. The overview counts each edge's drops apart from the host's own.
 
 <Screenshot name="settings-edges" alt="Settings, Edges: a card for each edge client, connected or not, with its mode, firewall, version, what it holds, what it dropped, its uptime, when it last reported and the agents it follows, and the agent's certificate fingerprint." />
 
-Allow the edge API's port from the router in the server's own firewall if it has one. Agents and edges of one release speak the same protocol: update them together; an agent refuses an edge that speaks another version and tells it which one it speaks.
+Allow the edge API's port from the router in the server's own firewall if it has one. Agents and edges can be updated one at a time: they work together across protocol revisions, and warn when one should be updated. See [Versions](/internals/edge-link/#versions).

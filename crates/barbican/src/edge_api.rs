@@ -11,7 +11,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 use barbican_common::edge::wire::{self, Frame, HEARTBEAT, SILENCE};
-use barbican_common::edge::{Changes, PROTOCOL_VERSION};
+use barbican_common::edge::{Changes, Fit, Speaks};
 use barbican_common::net::{Family, Net};
 use rustls::pki_types::pem::PemObject;
 use rustls::pki_types::{CertificateDer, PrivateKeyDer};
@@ -222,6 +222,8 @@ fn local(t: Option<u64>, offset: i64) -> Option<i64> {
 /// Where an edge is, as its hello said.
 struct Start {
     client: String,
+    /// What the edge speaks.
+    speaks: Speaks,
     epoch: String,
     seq: u64,
     list_version: String,
@@ -240,6 +242,7 @@ async fn push<W: AsyncWrite + Unpin>(
     let app = &edge.app;
     let mut out = Vec::new();
     wire::Welcome {
+        speaks: Speaks::THIS.towards(start.speaks),
         client: &start.client,
         version: crate::VERSION,
     }
@@ -360,10 +363,17 @@ async fn connection<S: AsyncRead + AsyncWrite + Unpin + Send + 'static>(
 ) {
     let (mut r, mut w) = tokio::io::split(stream);
     let mut buf = Vec::new();
-    let refuse = async |w: &mut tokio::io::WriteHalf<S>, reason: &str| {
+    // To an edge whose revision isn't known, or is 2, without what only later revisions read.
+    let refuse = async |w: &mut tokio::io::WriteHalf<S>, reason: &str, edge: Option<Speaks>| {
         tracing::warn!(address = %peer.ip(), reason, "Refused an edge");
         let mut out = Vec::new();
-        wire::encode_refuse(&mut out, reason);
+        wire::Refuse {
+            reason,
+            speaks: edge
+                .filter(|e| e.revision > Speaks::LEGACY.revision)
+                .map(|_| Speaks::THIS),
+        }
+        .encode(&mut out);
         let _ = timeout(Duration::from_secs(5), async {
             let _ = w.write_all(&out).await;
             let _ = w.shutdown().await;
@@ -377,22 +387,18 @@ async fn connection<S: AsyncRead + AsyncWrite + Unpin + Send + 'static>(
     .await
     {
         Ok(Ok(())) => {}
-        Ok(Err(e)) => return refuse(&mut w, &format!("expected a hello: {e}")).await,
-        Err(_) => return refuse(&mut w, "no hello within 10 s").await,
+        Ok(Err(e)) => return refuse(&mut w, &format!("expected a hello: {e}"), None).await,
+        Err(_) => return refuse(&mut w, "no hello within 10 s", None).await,
     }
     let hello = match wire::decode(&buf) {
         Ok(Frame::Hello(hello)) => hello,
-        Err(wire::Error::Protocol(theirs)) => {
-            let reason = format!(
-                "the edge speaks protocol {theirs}, this agent {PROTOCOL_VERSION}: update the older one"
-            );
-            return refuse(&mut w, &reason).await;
-        }
-        Ok(_) => return refuse(&mut w, "expected a hello").await,
-        Err(e) => return refuse(&mut w, &format!("a broken hello: {e}")).await,
+        Ok(_) => return refuse(&mut w, "expected a hello", None).await,
+        Err(e) => return refuse(&mut w, &format!("a broken hello: {e}"), None).await,
     };
-    let Some(client) = edge.client(hello.token).map(str::to_owned) else {
-        return refuse(&mut w, "unknown token").await;
+    let speaks = hello.speaks;
+    let (client, note) = match edge.admit(&hello) {
+        Ok(admitted) => admitted,
+        Err(reason) => return refuse(&mut w, &reason, Some(speaks)).await,
     };
     let connection = edge.connections.fetch_add(1, Ordering::Relaxed) + 1;
     if let Ok(mut current) = edge.current.lock() {
@@ -403,13 +409,14 @@ async fn connection<S: AsyncRead + AsyncWrite + Unpin + Send + 'static>(
     }
     let start = Start {
         client: client.clone(),
+        speaks,
         epoch: hello.epoch.to_owned(),
         seq: hello.seq,
         list_version: hello.list_version.to_owned(),
         lists: hello.lists,
         ipv6: hello.ipv6,
     };
-    tracing::info!(edge = %client, address = %peer.ip(), version = hello.version, "Edge connected");
+    tracing::info!(edge = %client, address = %peer.ip(), version = hello.version, revision = speaks.revision, "Edge connected");
     edge.update(&client, connection, |e| {
         e.connected = true;
         e.since = Some(now());
@@ -418,6 +425,8 @@ async fn connection<S: AsyncRead + AsyncWrite + Unpin + Send + 'static>(
         e.version = Some(hello.version.to_owned());
         e.backend = Some(hello.backend.to_owned());
         e.enforcing = Some(hello.enforcing);
+        e.revision = Some(speaks.revision);
+        e.protocol_note = note;
     });
 
     let mut pusher = {
@@ -438,7 +447,8 @@ async fn connection<S: AsyncRead + AsyncWrite + Unpin + Send + 'static>(
             Ok(Ok(())) => {}
         }
         match wire::decode(&buf) {
-            Ok(Frame::Ping) => {}
+            // An unknown frame is a later revision's: the edge knows from the welcome that this agent skips it.
+            Ok(Frame::Ping | Frame::Unknown(_)) => {}
             Ok(Frame::Status(status)) => report(&edge, &client, connection, &status),
             Ok(_) => break "an unexpected frame".to_owned(),
             Err(e) => break format!("a broken frame: {e}"),
@@ -453,6 +463,25 @@ async fn connection<S: AsyncRead + AsyncWrite + Unpin + Send + 'static>(
 }
 
 impl Edge {
+    /// Whether an edge may follow this agent: its client's name, and a note when its protocol revision differs;
+    /// otherwise why not.
+    fn admit(&self, hello: &wire::Hello<'_>) -> Result<(String, Option<String>), String> {
+        let note = Speaks::THIS.note(hello.speaks, "agent", "edge");
+        if matches!(
+            Speaks::THIS.fit(hello.speaks),
+            Fit::PeerTooOld | Fit::PeerTooNew
+        ) {
+            return Err(note.unwrap_or_default());
+        }
+        let client = self
+            .client(hello.token)
+            .ok_or_else(|| "unknown token".to_owned())?;
+        if let Some(note) = &note {
+            tracing::warn!(edge = %client, "{note}");
+        }
+        Ok((client.to_owned(), note))
+    }
+
     /// Changes an edge's status, unless a newer connection of the same edge took over.
     fn update(
         &self,

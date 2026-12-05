@@ -38,6 +38,11 @@ export function EdgeLines({ edges, now }: { edges: EdgeStatus[]; now: number }) 
               <span className={status.value}>
                 <strong>{e.name}</strong>
                 {e.enforcing === false && <span className={status.faint}> · dry run</span>}
+                {e.protocolNote !== null && (
+                  <Tooltip label={e.protocolNote} multiline w={280} openDelay={300}>
+                    <span style={{ color: 'var(--status-warn)' }}> · protocol mismatch</span>
+                  </Tooltip>
+                )}
               </span>
               <span className={status.when} data-bad={!e.connected}>
                 {e.connected ? 'connected' : e.since === null ? 'never connected' : 'disconnected'}
@@ -97,6 +102,12 @@ export function EdgeCard({ e, now }: { e: EdgeStatus; now: number }) {
         <Text fz={12} c="var(--ink-faint)">
           {e.version !== null && <>barbican-edge {e.version}</>}
           {e.backend !== null && <> · {e.backend}</>}
+          {e.revision !== null && <> · protocol revision {e.revision}</>}
+        </Text>
+      )}
+      {e.protocolNote !== null && (
+        <Text fz={13} c="var(--status-warn)" mt={8} style={{ overflowWrap: 'anywhere' }}>
+          {e.protocolNote.charAt(0).toUpperCase() + e.protocolNote.slice(1)}.
         </Text>
       )}
       {r === null ? (

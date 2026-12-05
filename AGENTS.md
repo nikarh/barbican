@@ -34,7 +34,11 @@ development machine. `mise run e2e` boots throwaway VMs and runs everything ther
 ## Rules
 
 - A change to the protocol changes `api.rs`, then the bindings, then the frontend, in the same commit.
-- A change to the edge protocol keeps older edge agents working, or bumps `edge::PROTOCOL_VERSION`.
+- A change to the edge protocol bumps `edge::REVISION` and adds to `edge::ADDED` what older peers go without. Only
+  add to frames (fields at the end, new frame types, new flags): receivers skip what they don't know. Send what an
+  older peer must not ignore only when `Speaks::common` has it. A change that removes something or changes its
+  meaning also raises `edge::OLDEST` past the revisions it breaks. Keep the frames of every revision from `OLDEST` on
+  as fixtures (`crates/barbican-common/src/edge/fixtures/`) and test that they still decode.
 - A change to the configuration updates `site/src/content/docs/reference/configuration.md` and `dist/config.toml` in
   the same commit.
 - Never ban what can't be unbanned from the UI, and never let a rule ban an allow-listed address.

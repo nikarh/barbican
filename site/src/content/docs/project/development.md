@@ -39,7 +39,7 @@ To try `barbican ui-proxy` itself outside a container, a debug build (`cargo run
 
 - Commits follow [Conventional Commits](https://www.conventionalcommits.org): the changelog is made from them.
 - A change to the UI's protocol changes `api.rs`, then the bindings, then the frontend, in the same commit.
-- A change to the edge protocol keeps older edge agents working, or bumps the protocol version.
+- A change to the edge protocol bumps `edge::REVISION` and adds to `edge::ADDED` what older peers go without. A change that removes something or changes what it means also raises `edge::OLDEST` past the revisions it breaks. Older revisions' frames stay readable while `OLDEST` allows them: they are kept as test fixtures. See [Versions](/internals/edge-link/#versions).
 - A change to the configuration updates `dist/config.toml` and the [configuration reference](/reference/configuration/) in the same commit.
 - Never ban what can't be unbanned from the UI, and never let a rule ban an allow-listed address.
 - Tests, commit messages and docs use documentation addresses (`192.0.2.0/24`, `198.51.100.0/24`, `203.0.113.0/24`, `2001:db8::/32`) and example domains.

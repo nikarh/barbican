@@ -12,7 +12,7 @@ sidebar:
 What the edge agent last wrote to its status file (`/var/run/barbican-edge.json`), refreshed every 5 seconds:
 
 - **Overview**: the mode (enforcing, or dry run: following the agents with the firewall left alone), how many addresses and prefixes are blocked (or would be), how many country and blocklist prefixes are listed, the packets dropped for each, whether the firewall was applied (and when) or its error, and the version.
-- **Agents**: each upstream, whether the edge follows it or why not (its error), how many blocks, allowed and listed prefixes it sent, and when it was last heard from.
+- **Agents**: each upstream, whether the edge follows it or why not (its error), a warning when its protocol revision differs from the edge's (and which of the two to update), how many blocks, allowed and listed prefixes it sent, and when it was last heard from.
 - **Blocks**: the first blocks, with how long each lasts and which agent it came from.
 
 Bans and lifts are made on the agents, not here.

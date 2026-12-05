@@ -15,7 +15,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use barbican_common::edge::wire::{self, Frame, HEARTBEAT, SILENCE};
-use barbican_common::edge::{Mirror, merge};
+use barbican_common::edge::{Fit, Mirror, Speaks, merge};
 use barbican_common::net::{Family, Net, aggregate};
 use barbican_common::nft::Counters;
 use barbican_common::nft::Desired;
@@ -184,6 +184,10 @@ struct UpstreamStatus {
     error: Option<String>,
     /// The agent's version, as it said when this edge connected.
     agent: Option<String>,
+    /// The edge protocol revision the agent speaks.
+    revision: Option<u16>,
+    /// While the agent's revision isn't this edge's: what that means and which of the two to update.
+    protocol_note: Option<String>,
     seq: u64,
     blocks: usize,
     allows: usize,
@@ -220,8 +224,8 @@ struct StatusBlock {
 enum Message {
     /// SIGTERM or SIGINT: save the state, and stop.
     Stop,
-    /// The agent took this edge in; with its version.
-    Connected(usize, String),
+    /// The agent took this edge in: its version, its protocol revision, and a note when that isn't this edge's.
+    Connected(usize, String, u16, Option<String>),
     /// The frames of one change, all of them.
     Changes(usize, Vec<Vec<u8>>),
     /// The frames of a list, all of them.
@@ -334,6 +338,23 @@ fn follow(f: &Follow) {
     }
 }
 
+/// What the agent's welcome means: [`Message::Connected`], or why this edge and the agent don't work together.
+fn connected(index: usize, w: &wire::Welcome<'_>) -> Result<Message, String> {
+    let note = Speaks::THIS.note(w.speaks, "edge", "agent");
+    if matches!(
+        Speaks::THIS.fit(w.speaks),
+        Fit::PeerTooOld | Fit::PeerTooNew
+    ) {
+        return Err(note.unwrap_or_default());
+    }
+    Ok(Message::Connected(
+        index,
+        w.version.to_owned(),
+        w.speaks.revision,
+        note,
+    ))
+}
+
 /// One connection, until it fails (an error) or the daemon stops (`Ok`).
 fn session(f: &Follow, client: &crate::link::Client, welcomed: &mut bool) -> Result<(), String> {
     let mut link = client.connect()?;
@@ -345,6 +366,7 @@ fn session(f: &Follow, client: &crate::link::Client, welcomed: &mut bool) -> Res
         .map(|p| p.clone())
         .unwrap_or_default();
     wire::Hello {
+        speaks: Speaks::THIS,
         enforcing: f.enforcing,
         lists: f.lists,
         ipv6: f.ipv6,
@@ -369,18 +391,16 @@ fn session(f: &Follow, client: &crate::link::Client, welcomed: &mut bool) -> Res
             let (complete, is_list) = match decoded {
                 Frame::Welcome(w) => {
                     *welcomed = true;
-                    if f.tx
-                        .send(Message::Connected(f.index, w.version.to_owned()))
-                        .is_err()
-                    {
+                    if f.tx.send(connected(f.index, &w)?).is_err() {
                         return Ok(());
                     }
                     continue;
                 }
-                Frame::Refuse(reason) => {
-                    return Err(format!("the agent refused this edge: {reason}"));
+                Frame::Refuse(r) => {
+                    return Err(format!("the agent refused this edge: {}", r.reason));
                 }
-                Frame::Ping => continue,
+                // A later revision's, which the agent sends only to edges that read it.
+                Frame::Ping | Frame::Unknown(_) => continue,
                 Frame::Changes(c) => (!c.more, false),
                 Frame::List(l) => (l.last, true),
                 Frame::Hello(_) | Frame::Status(_) => {
@@ -672,18 +692,23 @@ impl Edge {
         let now = now();
         match message {
             Message::Stop => false,
-            Message::Connected(i, agent) => {
+            Message::Connected(i, agent, revision, note) => {
                 if let Some(s) = self.status.upstreams.get_mut(i) {
                     if !s.connected {
                         log(
                             "info",
                             &format!("upstream {}: connected (barbican {agent})", s.name),
                         );
+                        if let Some(note) = &note {
+                            log("warning", &format!("upstream {}: {note}", s.name));
+                        }
                     }
                     s.connected = true;
                     s.last_ok = Some(now);
                     s.error = None;
                     s.agent = Some(agent);
+                    s.revision = Some(revision);
+                    s.protocol_note = note;
                 }
                 self.send_reports(Some(i));
                 false

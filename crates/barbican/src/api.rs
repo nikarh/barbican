@@ -452,6 +452,10 @@ pub struct EdgeStatus {
     pub backend: Option<String>,
     /// It changes its firewall; `false`: a dry run. `null`: not known yet.
     pub enforcing: Option<bool>,
+    /// The edge protocol revision it speaks.
+    pub revision: Option<u16>,
+    /// While its revision isn't this agent's: what that means and which of the two to update.
+    pub protocol_note: Option<String>,
     /// Its last status report.
     pub report: Option<EdgeReport>,
 }

@@ -208,6 +208,14 @@ backend: string | null,
  */
 enforcing: boolean | null, 
 /**
+ * The edge protocol revision it speaks.
+ */
+revision: number | null, 
+/**
+ * While its revision isn't this agent's: what that means and which of the two to update.
+ */
+protocolNote: string | null, 
+/**
  * Its last status report.
  */
 report: EdgeReport | null, };
