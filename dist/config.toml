@@ -51,8 +51,10 @@ nets = ["10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "100.64.0.0/10", "fc00:
 
 # Logs to read. Each source has a name, a parser (traefik, sshd, authelia, keycloak, authentik, supertokens or
 # regex) and one input:
-# docker = { container = "..." }, file = { path = "..." }, journald = { unit = "..." } or
-# victorialogs = { url = "...", query = "..." }.
+# docker = { container = "..." }, file = { path = "..." }, journald = { unit = "..." },
+# victorialogs = { url = "...", query = "..." }, loki = { url = "...", query = "..." } or
+# quickwit = { url = "...", index = "...", query = "..." }: their other settings are in
+# https://barbican.arhipov.net/guides/sources/#log-stores
 
 [[source]]
 name = "traefik"

@@ -27,7 +27,12 @@ fn tail_url(base: &str, query: &str, offset: &str) -> Result<reqwest::Url, Strin
     Ok(url)
 }
 
-pub async fn run(mut feeder: Feeder, base: String, query: String) {
+pub async fn run(
+    mut feeder: Feeder,
+    base: String,
+    query: String,
+    headers: reqwest::header::HeaderMap,
+) {
     let mut backoff = Backoff::default();
     // The time of the last line read, in nanoseconds: what isn't newer was read already.
     let mut last: Option<i128> = feeder.saved_cursor().await.and_then(|c| c.parse().ok());
@@ -40,7 +45,13 @@ pub async fn run(mut feeder: Feeder, base: String, query: String) {
                 return;
             }
         };
-        let response = feeder.app().http.get(url).send().await;
+        let response = feeder
+            .app()
+            .http
+            .get(url)
+            .headers(headers.clone())
+            .send()
+            .await;
         let response = match response {
             Ok(r) if r.status().is_success() => r,
             Ok(r) => {

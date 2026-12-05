@@ -14,7 +14,7 @@ sidebar:
 
 ## Reading
 
-Each [source](/guides/sources/) runs on its own. It reads lines from its input and keeps a cursor: a file's identity and offset, the journal's cursor, or the time of the last line read from Docker or VictoriaLogs. The cursor is saved every few seconds and when the hub stops, so after a restart reading continues where it stopped, without reading lines twice or skipping a gap (within what the input still has). When an input goes away (a container restarts, a file rotates, a log store is unreachable) the source reconnects with a growing pause.
+Each [source](/guides/sources/) runs on its own. It reads lines from its input and keeps a cursor: a file's identity and offset, the journal's cursor, the time of the last line read from Docker or VictoriaLogs, or the end of the last window of time read from Loki or Quickwit. The cursor is saved every few seconds and when the hub stops, so after a restart reading continues where it stopped, without reading lines twice or skipping a gap (within what the input still has). When an input goes away (a container restarts, a file rotates, a log store is unreachable) the source reconnects with a growing pause.
 
 The source parses each line and matches it against the rules right there. Most lines match nothing, and those cost one parse and a few pattern matches and go no further. Only lines that matched a rule, and logins, are passed on to the engine.
 
