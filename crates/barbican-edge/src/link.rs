@@ -476,7 +476,7 @@ mod tests {
             .connect()
             .err()
             .unwrap();
-        assert!(err.contains("not the agent's"), "{err}");
+        assert!(err.contains("not the agent's"));
         drop(listener.accept().unwrap());
 
         let mut link = Client::unix(&url, me).unwrap().connect().unwrap();
