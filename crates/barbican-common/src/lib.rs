@@ -1,4 +1,4 @@
-//! What the hub (`barbican`), the edge (`barbican-edge`) and `barbican-vlogs` share.
+//! What the hub (`barbican`) and the edge (`barbican-edge`) share.
 
 pub mod edge;
 pub mod net;

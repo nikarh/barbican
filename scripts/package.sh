@@ -10,7 +10,7 @@
 # number of commits up to it, so each build of main is newer than the one before, and after the release of its base
 # version if that is out already, or before (deb: 0.1.0+dev205.abc1234 or 0.1.0~dev205.abc1234; Arch:
 # 0.1.0.dev205.abc1234 or 0.1.0dev205.abc1234). Counting the commits needs the whole history.
-# barbican-vlogs and barbican-edge are taken from next to <binary>.
+# barbican-edge is taken from next to <binary>.
 # Outputs barbican_<amd64|arm64>.deb, barbican-<arch>.pkg.tar.zst, barbican-edge_<amd64|arm64>.deb and
 # barbican-edge-<arch>.pkg.tar.zst.
 set -euo pipefail
@@ -31,8 +31,6 @@ stage=target/package
 rm -rf "${stage}"
 mkdir -p "${stage}"
 install -m 0755 "${binary}" "${stage}/barbican"
-# barbican-vlogs, built next to it.
-install -m 0755 "${binary}-vlogs" "${stage}/barbican-vlogs"
 install -m 0755 "${binary}-edge" "${stage}/barbican-edge"
 grep -q '^ExecStart=/usr/bin/barbican$' dist/barbican.service
 grep -q '^ExecStart=/usr/bin/barbican-edge ' dist/barbican-edge.service

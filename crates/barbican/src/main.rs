@@ -39,9 +39,12 @@ Usage:
   barbican healthcheck [--address <address>]  exit 0 when the UI answers [default: 127.0.0.1:8080]
   barbican edge-fingerprint [--config <path>]
                                              print the edge API certificate's fingerprint, for edges' configuration
-  barbican import [--config <path>] <source>:<file>...
+  barbican import [--config <path>] [--since <time>] [--until <time>] <source>[:<file>]...
                                              old logs of configured sources into the database, judged at their
-                                             times (stop the hub first)
+                                             times (stop the hub first): from a file of timestamped lines, or
+                                             (without a file) from the log store the source reads
+  barbican history [--config <path>] [--since <time>] [--until <time>] <source>
+                                             print a log store source's lines, as replay and import read them
   barbican replay [--list] [--geoip <dir>] <parser>:<file>...
                                              run logs through the default rules and say what would be banned;
                                              each line starts with an RFC 3339 time (docker logs --timestamps)
@@ -49,6 +52,8 @@ Usage:
 
 Options:
   -c, --config <path>  The configuration file [default: /etc/barbican/config.toml, or $BARBICAN_CONFIG]
+  --since <time>       From: an RFC 3339 time, a date (2026-02-12) or an age (30d, 12h) [default: 365d]
+  --until <time>       To, the same way [default: now]
   -h, --help           This help
 
 Parsers: traefik, sshd, authelia, keycloak, authentik, supertokens.
@@ -68,6 +73,7 @@ fn main() -> ExitCode {
         Ok(Some(command)) if command == "parse" => parse_command(args),
         Ok(Some(command)) if command == "replay" => replay_command(args),
         Ok(Some(command)) if command == "import" => import_command(args),
+        Ok(Some(command)) if command == "history" => history_command(args),
         Ok(Some(command)) if command == "edge-fingerprint" => fingerprint_command(args),
         Ok(Some(command)) if command == "ui-proxy" => {
             let _ = writeln!(
@@ -270,25 +276,47 @@ fn fingerprint_command(mut args: pico_args::Arguments) -> ExitCode {
     }
 }
 
-fn import_command(mut args: pico_args::Arguments) -> ExitCode {
-    let mut err = std::io::stderr();
-    let path: std::path::PathBuf = args
-        .opt_value_from_str(["-c", "--config"])
+/// The configuration file of a command: `--config`, `$BARBICAN_CONFIG` or the default.
+fn config_path(args: &mut pico_args::Arguments) -> std::path::PathBuf {
+    args.opt_value_from_str(["-c", "--config"])
         .ok()
         .flatten()
         .or_else(|| std::env::var_os("BARBICAN_CONFIG").map(Into::into))
-        .unwrap_or_else(|| config::DEFAULT_PATH.into());
-    let mut inputs = Vec::new();
-    for arg in args.finish() {
-        let arg = arg.to_string_lossy();
-        let Some(input) = import::input(&arg) else {
-            let _ = writeln!(err, "import: {arg:?} isn't <source>:<file>");
+        .unwrap_or_else(|| config::DEFAULT_PATH.into())
+}
+
+/// `--since` and `--until`.
+fn range(args: &mut pico_args::Arguments) -> Result<import::Range, String> {
+    let now = app::now();
+    let since: Option<String> = args
+        .opt_value_from_str("--since")
+        .map_err(|e| e.to_string())?;
+    let until: Option<String> = args
+        .opt_value_from_str("--until")
+        .map_err(|e| e.to_string())?;
+    Ok(import::Range {
+        since: time::arg(since.as_deref().unwrap_or("365d"), now)?,
+        until: until.map(|u| time::arg(&u, now)).transpose()?,
+    })
+}
+
+fn import_command(mut args: pico_args::Arguments) -> ExitCode {
+    let mut err = std::io::stderr();
+    let path = config_path(&mut args);
+    let range = match range(&mut args) {
+        Ok(r) => r,
+        Err(e) => {
+            let _ = writeln!(err, "import: {e}");
             return ExitCode::FAILURE;
-        };
-        inputs.push(input);
-    }
+        }
+    };
+    let inputs: Vec<_> = args
+        .finish()
+        .iter()
+        .map(|arg| import::input(&arg.to_string_lossy()))
+        .collect();
     if inputs.is_empty() {
-        let _ = writeln!(err, "import: no files\n\n{HELP}");
+        let _ = writeln!(err, "import: no sources\n\n{HELP}");
         return ExitCode::FAILURE;
     }
     let filter = tracing_subscriber::EnvFilter::try_from_default_env()
@@ -304,7 +332,8 @@ fn import_command(mut args: pico_args::Arguments) -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
-    let runtime = match tokio::runtime::Builder::new_current_thread()
+    // Windows of log stores are fetched and parsed on all cores.
+    let runtime = match tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()
     {
@@ -314,7 +343,7 @@ fn import_command(mut args: pico_args::Arguments) -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
-    match runtime.block_on(import::run(config, &inputs)) {
+    match runtime.block_on(import::run(config, &inputs, range)) {
         Ok(s) => {
             let _ = writeln!(
                 err,
@@ -328,6 +357,51 @@ fn import_command(mut args: pico_args::Arguments) -> ExitCode {
         }
         Err(e) => {
             let _ = writeln!(err, "import: {e}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+fn history_command(mut args: pico_args::Arguments) -> ExitCode {
+    let mut err = std::io::stderr();
+    let path = config_path(&mut args);
+    let range = match range(&mut args) {
+        Ok(r) => r,
+        Err(e) => {
+            let _ = writeln!(err, "history: {e}");
+            return ExitCode::FAILURE;
+        }
+    };
+    let rest = args.finish();
+    let [source] = rest.as_slice() else {
+        let _ = writeln!(err, "history: one source\n\n{HELP}");
+        return ExitCode::FAILURE;
+    };
+    tracing_subscriber::fmt()
+        .with_env_filter(tracing_subscriber::EnvFilter::new("warn"))
+        .with_writer(std::io::stderr)
+        .init();
+    let config = match config::Config::load(&path) {
+        Ok(c) => c,
+        Err(e) => {
+            let _ = writeln!(err, "history: {e}");
+            return ExitCode::FAILURE;
+        }
+    };
+    let runtime = match tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+    {
+        Ok(r) => r,
+        Err(e) => {
+            let _ = writeln!(err, "{e}");
+            return ExitCode::FAILURE;
+        }
+    };
+    match runtime.block_on(import::history(&config, &source.to_string_lossy(), range)) {
+        Ok(_) => ExitCode::SUCCESS,
+        Err(e) => {
+            let _ = writeln!(err, "history: {e}");
             ExitCode::FAILURE
         }
     }

@@ -27,7 +27,7 @@ curl -fLO "https://github.com/nikarh/barbican/releases/latest/download/barbican-
 sudo pacman -U "barbican-$(uname -m).pkg.tar.zst" "barbican-edge-$(uname -m).pkg.tar.zst"
 ```
 
-The packages are built for x86_64 and aarch64. The hub's installs `/usr/bin/barbican`, `/usr/bin/barbican-vlogs`, the systemd unit and `/etc/barbican/config.toml` (kept on upgrades), and starts nothing. The hub never changes the firewall: `barbican-edge` applies its blocks ([On a Linux host](/edge/linux/)). First say where your logs are (the `[[source]]` tables, see [Sources and parsers](/guides/sources/)) and give the edge on this host the hub's socket (`[edge] socket` and a client, as in the [quick start](/start/quick-start/#2-say-where-the-logs-are)), then
+The packages are built for x86_64 and aarch64. The hub's installs `/usr/bin/barbican`, the systemd unit and `/etc/barbican/config.toml` (kept on upgrades), and starts nothing. The hub never changes the firewall: `barbican-edge` applies its blocks ([On a Linux host](/edge/linux/)). First say where your logs are (the `[[source]]` tables, see [Sources and parsers](/guides/sources/)) and give the edge on this host the hub's socket (`[edge] socket` and a client, as in the [quick start](/start/quick-start/#2-say-where-the-logs-are)), then
 
 ```bash
 sudo systemctl enable --now barbican

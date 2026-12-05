@@ -24,8 +24,8 @@ Asset names never change, so `https://github.com/nikarh/barbican/releases/latest
 | Asset | Contents |
 | --- | --- |
 | `barbican-{x86_64,aarch64}-linux-musl` | The hub, a static binary |
-| `barbican-vlogs-{x86_64,aarch64}-linux-musl` | A VictoriaLogs query's history as timestamped lines, for [`barbican import`](/guides/import/) |
-| `barbican-{x86_64,aarch64}-linux-musl.tar.gz` | The hub, barbican-vlogs and barbican-edge, their systemd units and example configurations, the README and the licenses |
+| `barbican-edge-{x86_64,aarch64}-linux-musl` | The edge, a static binary, for a [Linux host](/edge/linux/) without the packages |
+| `barbican-{x86_64,aarch64}-linux-musl.tar.gz` | The hub and barbican-edge, their systemd units and example configurations, the README and the licenses |
 | `barbican_{amd64,arm64}.deb`, `barbican-{x86_64,aarch64}.pkg.tar.zst` | Debian and Arch Linux packages of the hub, linked against glibc 2.31 or later |
 | `barbican-edge_{amd64,arm64}.deb`, `barbican-edge-{x86_64,aarch64}.pkg.tar.zst` | Debian and Arch Linux packages of the edge, for a [Linux host](/edge/linux/), linked against glibc 2.31 or later |
 | `barbican-edge-{x86_64,aarch64,armv7}.apk`, `.ipk` | The edge for OpenWrt (25.12 and later, 24.10 and earlier) |

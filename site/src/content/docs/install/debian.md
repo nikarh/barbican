@@ -28,7 +28,7 @@ curl -fLO "https://github.com/nikarh/barbican/releases/latest/download/barbican-
 sudo apt install "./barbican_${arch}.deb" "./barbican-edge_${arch}.deb"
 ```
 
-The hub's package installs `/usr/bin/barbican`, `/usr/bin/barbican-vlogs`, `/usr/lib/systemd/system/barbican.service` and `/etc/barbican/config.toml`, and starts nothing. First say where your logs are (the `[[source]]` tables, see [Sources and parsers](/guides/sources/)) and give the edge on this host the hub's socket (`[edge] socket` and a client, as in the [quick start](/start/quick-start/#2-say-where-the-logs-are)), then
+The hub's package installs `/usr/bin/barbican`, `/usr/lib/systemd/system/barbican.service` and `/etc/barbican/config.toml`, and starts nothing. First say where your logs are (the `[[source]]` tables, see [Sources and parsers](/guides/sources/)) and give the edge on this host the hub's socket (`[edge] socket` and a client, as in the [quick start](/start/quick-start/#2-say-where-the-logs-are)), then
 
 ```bash
 sudo systemctl enable --now barbican

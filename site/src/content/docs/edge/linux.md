@@ -13,6 +13,7 @@ The package is built for x86_64 and aarch64, from the same repositories as the h
 
 - Debian and Ubuntu: with the apt repository set up as in [Debian and Ubuntu](/install/debian/), `sudo apt install barbican-edge`; or a single package, `barbican-edge_${arch}.deb` (`amd64` or `arm64`).
 - Arch Linux: with the pacman repository set up as in [Arch Linux](/install/arch/), `sudo pacman -S barbican-edge`; or a single package, `barbican-edge-$(uname -m).pkg.tar.zst`.
+- Elsewhere: the static binary `barbican-edge-$(uname -m)-linux-musl` from the [release files](/install/verifying/#release-files) (the hub's archive has it too, with the unit and the example configuration): install it as `/usr/bin/barbican-edge`, `dist/barbican-edge.service` as its unit and `dist/edge.conf` as `/etc/barbican/edge.conf`, readable by root only.
 
 It installs `/usr/bin/barbican-edge`, `/usr/lib/systemd/system/barbican-edge.service` and `/etc/barbican/edge.conf` (readable by root only, kept on upgrades), and starts nothing. It doesn't need the hub's package, nor the `nft` program: it changes the firewall over netlink, and runs `nft` only if that fails.
 

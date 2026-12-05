@@ -18,9 +18,10 @@ use crate::signal::Hit;
 mod docker;
 mod file;
 mod journald;
-mod loki;
+pub mod loki;
 pub mod pull;
 mod quickwit;
+pub mod stores;
 mod victorialogs;
 
 /// Cursors are saved at most this often.
@@ -252,39 +253,10 @@ pub fn start(app: &Arc<App>, tx: &mpsc::Sender<Hit>) -> Result<(), crate::parse:
             Input::VictoriaLogs { url, query, .. } => {
                 tokio::spawn(victorialogs::run(feeder, url, query, headers));
             }
-            Input::Loki {
-                url,
-                query,
-                delay_secs,
-                ..
-            } => {
-                let store = loki::Loki {
-                    url,
-                    query,
-                    headers,
-                    delay: Duration::from_secs(delay_secs),
-                };
-                tokio::spawn(pull::run(feeder, store));
-            }
-            Input::Quickwit {
-                url,
-                index,
-                query,
-                timestamp,
-                message,
-                delay_secs,
-                ..
-            } => {
-                let store = quickwit::Quickwit {
-                    url,
-                    index,
-                    query,
-                    timestamp,
-                    message,
-                    headers,
-                    delay: Duration::from_secs(delay_secs),
-                };
-                tokio::spawn(pull::run(feeder, store));
+            input @ (Input::Loki { .. } | Input::Quickwit { .. }) => {
+                if let Some(store) = stores::LogStore::of(&input) {
+                    tokio::spawn(pull::run(feeder, store));
+                }
             }
         }
     }

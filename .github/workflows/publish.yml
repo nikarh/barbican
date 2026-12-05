@@ -74,7 +74,7 @@ jobs:
       # (glibc's allocator is much faster). musl: static, for the archive, the loose binaries and the -musl image.
       - run: >-
           cargo zigbuild --locked --release --target "$TARGET${{ matrix.libc == 'gnu' && '.2.31' || '' }}"
-          -p barbican -p barbican-vlogs -p barbican-edge
+          -p barbican -p barbican-edge
         env:
           BARBICAN_VERSION_SUFFIX: ${{ inputs.version-suffix }}
       - name: Packages
@@ -89,8 +89,8 @@ jobs:
           bin=target/$TARGET/release/barbican
           mkdir -p out barbican
           cp "$bin" out/barbican-${{ matrix.arch }}-linux-musl
-          cp "$bin-vlogs" out/barbican-vlogs-${{ matrix.arch }}-linux-musl
-          cp "$bin" "$bin-vlogs" "$bin-edge" dist/barbican.service dist/config.toml dist/barbican-edge.service dist/edge.conf \
+          cp "$bin-edge" out/barbican-edge-${{ matrix.arch }}-linux-musl
+          cp "$bin" "$bin-edge" dist/barbican.service dist/config.toml dist/barbican-edge.service dist/edge.conf \
             README.md LICENSE-MIT LICENSE-APACHE barbican/
           tar -czf out/barbican-${{ matrix.arch }}-linux-musl.tar.gz barbican
       - run: install -D "target/$TARGET/release/barbican" image/barbican-${{ matrix.arch }}-${{ matrix.libc }}

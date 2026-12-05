@@ -4,11 +4,14 @@
 use futures_util::StreamExt;
 use serde::Deserialize;
 
+use std::time::Duration;
+
+use super::pull::{Line, SECOND, Store, body, seconds};
 use super::{Backoff, Feeder};
 use crate::parse::Text;
 
 #[derive(Deserialize)]
-struct Line<'a> {
+struct Tailed<'a> {
     #[serde(borrow, rename = "_time")]
     time: Option<Text<'a>>,
     #[serde(borrow, rename = "_msg")]
@@ -81,7 +84,7 @@ pub async fn run(
                 let Ok(text) = std::str::from_utf8(raw) else {
                     continue;
                 };
-                let Ok(line) = serde_json::from_str::<Line<'_>>(text) else {
+                let Ok(line) = serde_json::from_str::<Tailed<'_>>(text) else {
                     continue;
                 };
                 let (Some(time), Some(msg)) = (&line.time, &line.msg) else {
@@ -112,9 +115,149 @@ pub async fn run(
     }
 }
 
+/// A VictoriaLogs query's history (`/select/logsql/query`), for `barbican import` and `barbican history`: a window
+/// is answered whole, unsorted, and sorted here (VictoriaLogs' own sort has a memory limit that a busy hour exceeds).
+pub struct History {
+    pub url: String,
+    pub query: String,
+    pub headers: reqwest::header::HeaderMap,
+}
+
+#[derive(Deserialize)]
+struct Row<'a> {
+    #[serde(borrow, rename = "_time")]
+    time: Text<'a>,
+    #[serde(borrow, rename = "_msg", default)]
+    msg: Option<Text<'a>>,
+}
+
+impl History {
+    fn url(&self) -> Result<reqwest::Url, String> {
+        let mut url = reqwest::Url::parse(&self.url).map_err(|e| format!("{}: {e}", self.url))?;
+        url.set_path(&format!(
+            "{}/select/logsql/query",
+            url.path().trim_end_matches('/')
+        ));
+        Ok(url)
+    }
+}
+
+/// A row of a query's answer (a JSON object on one line) as a line; rows without a time are skipped.
+fn row(raw: &[u8]) -> Option<Line> {
+    let row = serde_json::from_slice::<Row<'_>>(raw).ok()?;
+    Some(Line {
+        ns: barbican_common::time::rfc3339_nanos(&row.time)?,
+        text: row.msg.map(|m| String::from(&*m)).unwrap_or_default(),
+    })
+}
+
+impl Store for History {
+    async fn window(
+        &self,
+        http: &reqwest::Client,
+        start: i128,
+        end: i128,
+    ) -> Result<Vec<Line>, String> {
+        // Both ends are inclusive: a line at exactly `end` belongs to the next window.
+        let end = end - 1;
+        let mut url = self.url()?;
+        url.query_pairs_mut()
+            .append_pair("query", &format!("{} | fields _time, _msg", self.query))
+            .append_pair("start", &seconds(start).to_string())
+            .append_pair(
+                "end",
+                &format!("{}.{:09}", seconds(end), end.rem_euclid(SECOND)),
+            );
+        let response = http
+            .post(url)
+            .headers(self.headers.clone())
+            .send()
+            .await
+            .map_err(|e| e.to_string())?;
+        if !response.status().is_success() {
+            return Err(body(response).await.err().unwrap_or_default());
+        }
+        let mut lines = Vec::new();
+        let mut stream = response.bytes_stream();
+        let mut buffer: Vec<u8> = Vec::with_capacity(1 << 16);
+        while let Some(chunk) = stream.next().await {
+            buffer.extend_from_slice(&chunk.map_err(|e| e.to_string())?);
+            let mut start = 0;
+            while let Some(len) = buffer
+                .get(start..)
+                .and_then(|b| b.iter().position(|c| *c == b'\n'))
+            {
+                lines.extend(buffer.get(start..start + len).and_then(row));
+                start += len + 1;
+            }
+            buffer.drain(..start);
+        }
+        lines.extend(row(&buffer));
+        lines.sort_by_key(|l| l.ns);
+        Ok(lines)
+    }
+
+    fn delay(&self) -> Duration {
+        Duration::ZERO
+    }
+
+    fn span(&self) -> i128 {
+        6 * 3600 * SECOND
+    }
+}
+
 #[cfg(test)]
 mod tests {
+    use super::super::pull::tests::serve;
     use super::*;
+
+    #[test]
+    fn rows_become_lines() {
+        assert_eq!(
+            row(br#"{"_time":"2026-11-01T00:00:26.5Z","_msg":"Invalid user a\nfrom 192.0.2.1 port 1"}"#),
+            Some(Line {
+                ns: 1_793_491_226_500_000_000,
+                text: "Invalid user a\nfrom 192.0.2.1 port 1".to_owned()
+            })
+        );
+        assert_eq!(
+            row(br#"{"_time":"2026-11-01T00:00:27Z","_msg":"esc\u00e9 \"q\""}"#).map(|l| l.text),
+            Some("escé \"q\"".to_owned())
+        );
+        assert_eq!(row(br#"{"_msg":"no time"}"#), None);
+        assert_eq!(row(b"not json"), None);
+    }
+
+    #[tokio::test]
+    async fn a_window_of_history_is_asked_for_with_both_ends_in_it_and_sorted() {
+        let router = axum::Router::new().route(
+            "/vl/select/logsql/query",
+            axum::routing::post(
+                |form: axum::extract::Query<std::collections::BTreeMap<String, String>>| async move {
+                    assert_eq!(form["query"], "app:sshd | fields _time, _msg");
+                    assert_eq!(form["start"], "1800000000");
+                    assert_eq!(form["end"], "1800000009.999999999");
+                    "{\"_time\":\"2027-01-15T08:00:05Z\",\"_msg\":\"later\"}\n\
+                     {\"_time\":\"2027-01-15T08:00:00.5Z\",\"_msg\":\"earlier\"}"
+                },
+            ),
+        );
+        let history = History {
+            url: format!("{}/vl/", serve(router).await),
+            query: "app:sshd".to_owned(),
+            headers: reqwest::header::HeaderMap::new(),
+        };
+        let lines = history
+            .window(
+                &crate::app::http_client(),
+                1_800_000_000 * SECOND,
+                1_800_000_010 * SECOND,
+            )
+            .await
+            .unwrap();
+        let texts: Vec<_> = lines.iter().map(|l| l.text.as_str()).collect();
+        assert_eq!(texts, ["earlier", "later"]);
+    }
 
     #[test]
     fn urls() {
