@@ -49,6 +49,9 @@ container's log. It checks that:
   gives an edge the whole state, and the agent sees that edge (connected, in dry run, with its blocks) through the
   RPC, and sees it go; an edge on the same host follows through the agent's unix socket, and one configured with
   another user than the socket's owner doesn't send it its token;
+- the edge's systemd unit, as packaged, follows the agent through its socket and applies its blocks (in a table of its
+  own), `status` reads it, stopping saves the state and leaves the blocks in place, starting with no agent to reach
+  puts the saved blocks back first, and `remove` takes its table away;
 - with the UI on a unix socket, the image's UI proxy, run read-only, without capabilities, as nobody with the
   `barbican-ui` group, serves the UI and reaches the agent (bans and lifts through it, also after the agent
   restarts), the Origin check still holds, and a container without the group is refused.

@@ -37,4 +37,6 @@ To try it without touching the firewall, set `enabled = false` under `[firewall]
 
 An upgrade (`apt install` of a newer package) restarts a running agent; its blocks stay in place meanwhile. Removing the package stops it and removes its nftables table; the database in `/var/lib/barbican` stays.
 
+The same repository has `barbican-edge`, the edge agent as a service, for a server whose firewall it applies: see [On a Linux host](/edge/linux/).
+
 **Logs it reads**: journald sources work as they are (the unit puts the agent in the `systemd-journal` group). Docker sources need the Docker API: see [Permissions](/guides/sources/#permissions).

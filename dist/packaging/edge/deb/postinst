@@ -1,0 +1,11 @@
+#!/bin/sh
+set -e
+# Not started or enabled on install: add the agents to follow to /etc/barbican/edge.conf first, then
+#   systemctl enable --now barbican-edge
+if [ -d /run/systemd/system ]; then
+  systemctl daemon-reload >/dev/null 2>&1 || true
+  # An upgrade restarts a running edge; its blocks stay in place meanwhile.
+  if [ "$1" = configure ] && [ -n "$2" ] && systemctl is-active --quiet barbican-edge; then
+    systemctl restart barbican-edge || true
+  fi
+fi

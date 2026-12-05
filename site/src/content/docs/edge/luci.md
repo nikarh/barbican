@@ -2,7 +2,7 @@
 title: LuCI pages
 description: The status and settings pages of barbican-edge in OpenWrt's web interface.
 sidebar:
-  order: 3
+  order: 4
 ---
 
 `luci-app-barbican` adds **Services → Barbican** to LuCI, OpenWrt's web interface, with two pages. It is a separate package (`luci-app-barbican.apk` or `.ipk`, see [OpenWrt](/install/openwrt/)); the archive for installing by hand has it too.

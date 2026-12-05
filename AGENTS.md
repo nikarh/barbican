@@ -28,7 +28,7 @@ development machine. `mise run e2e` boots throwaway VMs and runs everything ther
 - `luci/luci-app-barbican` - the LuCI pages of the edge agent (JavaScript views, menu, ACL).
 - `crates/barbican/migrations/` - SQLite migrations. After changing a migration or a `query!`, run
   `mise run db:prepare` and commit `.sqlx/`.
-- `dist/` - the systemd unit, example configuration, the OpenWrt init script and UCI config.
+- `dist/` - the systemd units, example configurations, the OpenWrt init script and UCI config.
 - `site/` - the documentation site (Astro Starlight), published to https://barbican.arhipov.net/.
 
 ## Rules
@@ -53,7 +53,7 @@ with a version per release and one for `main`. The README is only an overview th
 - Every change to behaviour updates the docs in the same commit: settings in `reference/configuration.md` (and
   `dist/config.toml`), sources and parsers in `guides/sources.md`, rules and the policy in `guides/rules.mdx`, feeds
   in `guides/feeds.mdx`, edge options in `edge/configuration.md` (and `dist/openwrt/barbican.config`,
-  `dist/merlin/barbican.conf`), the edge protocol in `edge/protocol.md`, commands in `reference/cli.md`, the UI in
+  `dist/merlin/barbican.conf`, `dist/edge.conf`), the edge protocol in `edge/protocol.md`, commands in `reference/cli.md`, the UI in
   `guides/ui.mdx`. `project/docs.md` lists what goes where.
 - Internal links are site-absolute without the version, with a trailing slash: `[sources](/guides/sources/)`.
 - Write like the existing pages: plain, precise, engineer to engineer; no marketing. Don't document behaviour the code

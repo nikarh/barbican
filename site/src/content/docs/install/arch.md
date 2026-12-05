@@ -33,3 +33,5 @@ sudo systemctl enable --now barbican
 ```
 
 To try it without touching the firewall, set `enabled = false` under `[firewall]` first. Removing the package stops it and removes its nftables table; the database in `/var/lib/barbican` stays.
+
+The same repository has `barbican-edge`, the edge agent as a service, for a server whose firewall it applies: see [On a Linux host](/edge/linux/).

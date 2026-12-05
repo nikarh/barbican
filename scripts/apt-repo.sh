@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Adds Debian packages of barbican to an apt repository kept in a GitHub release, in the
+# Adds Debian packages of barbican (the agent, the edge agent) to an apt repository kept in a GitHub release, in the
 # flat format (no dists/ and pool/, which a release can't have), which apt reads as
 #
 #   Types: deb
@@ -57,15 +57,15 @@ if ((${#added[@]} == 0)); then
 fi
 
 # The packages of the builds beyond the newest <keep>, counting the new one. A build is a
-# version, with a package for each architecture.
+# version, with a package of each kind (the agent, the edge agent) for each architecture.
 removed=()
 if ((keep > 0)); then
-  build() { sed -E 's/_[^_]+\.deb$//'; }
+  build() { sed -E 's/^[^_]+_//; s/_[^_]+\.deb$//'; }
   new_builds=$(printf '%s\n' "${added[@]}" | build | sort -u)
   mapfile -t old_builds < <(grep -E '\.deb$' <<<"${assets}" | build | awk '!seen[$0]++' | grep -vxF "${new_builds}" || true)
   drop=$((${#old_builds[@]} + $(wc -l <<<"${new_builds}") - keep))
   if ((drop > 0)); then
-    mapfile -t removed < <(grep -E '\.deb$' <<<"${assets}" | grep -F -f <(printf '%s_\n' "${old_builds[@]:0:drop}"))
+    mapfile -t removed < <(grep -E '\.deb$' <<<"${assets}" | grep -F -f <(printf '_%s_\n' "${old_builds[@]:0:drop}"))
   fi
 fi
 
