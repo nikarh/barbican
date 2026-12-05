@@ -225,7 +225,8 @@ fn message(line: &str) -> Option<&str> {
 impl Sshd {
     #[allow(clippy::unused_self, reason = "parsers keep state; this one has none")]
     pub fn parse<'s>(&'s mut self, line: &'s str) -> Option<(IpAddr, Event<'s>)> {
-        let (ip, event) = read(line).or_else(|| read(message(line)?))?;
+        // A line with a syslog prefix never starts like a message, and one without never has a prefix's shape.
+        let (ip, event) = read(message(line).unwrap_or(line))?;
         Some((super::ip(ip)?, event))
     }
 }

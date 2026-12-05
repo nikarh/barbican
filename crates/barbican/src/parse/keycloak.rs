@@ -30,36 +30,93 @@ struct Line<'a> {
     message: Option<super::Text<'a>>,
 }
 
-/// The value of `key` in an event, walking its pairs from the start: `key="value"` (up to a quote, not after a
-/// backslash, that is followed by `, ` or the end) or `key=value` (up to `, `). What a quoted value holds is never
-/// taken for a pair.
-fn field<'a>(event: &'a str, key: &str) -> Option<&'a str> {
-    let mut rest = event;
-    loop {
-        let (name, after) = rest.split_once('=')?;
+/// An event's `key=value` fields, in turn: a value up to the next `, `, or quoted, up to a quote that isn't escaped
+/// and ends the field (followed by `, ` or the end). Read in turn, a value can't pass for a field after it.
+struct Fields<'a> {
+    rest: &'a str,
+}
+
+impl<'a> Iterator for Fields<'a> {
+    type Item = (&'a str, &'a str);
+
+    fn next(&mut self) -> Option<Self::Item> {
+        let rest = self.rest;
+        let equals = rest.bytes().position(|b| b == b'=')?;
+        let (name, after) = (rest.get(..equals)?, rest.get(equals + 1..)?);
         let (value, next) = if let Some(quoted) = after.strip_prefix('"') {
-            let bytes = quoted.as_bytes();
-            let mut i = 0;
-            loop {
-                let Some(end) = quoted.get(i..).and_then(|q| q.find('"')).map(|e| i + e) else {
-                    break (quoted, "");
-                };
-                let escaped = end > 0 && bytes.get(end - 1) == Some(&b'\\');
-                let after = quoted.get(end + 1..).unwrap_or("");
-                if !escaped && (after.is_empty() || after.starts_with(", ")) {
-                    break (quoted.get(..end).unwrap_or(""), after);
-                }
-                i = end + 1;
-            }
+            let end = closing_quote(quoted.as_bytes());
+            (
+                quoted.get(..end)?,
+                quoted.get(end + 1..).unwrap_or_default(),
+            )
         } else {
-            after.split_once(", ").map_or((after, ""), |(v, _)| {
-                (v, after.get(v.len()..).unwrap_or(""))
-            })
+            let end = after
+                .as_bytes()
+                .windows(2)
+                .position(|pair| pair == b", ")
+                .unwrap_or(after.len());
+            (after.get(..end)?, after.get(end..)?)
         };
-        if name == key {
-            return Some(value);
+        // A field after this one; anything else ends the event.
+        self.rest = next.strip_prefix(", ").unwrap_or_default();
+        Some((name, value))
+    }
+}
+
+/// Where a quoted value ends: a quote not after a backslash and followed by `, ` or the end; the end of the event
+/// without one.
+fn closing_quote(quoted: &[u8]) -> usize {
+    let mut from = 0;
+    while let Some(found) = quoted
+        .get(from..)
+        .and_then(|q| q.iter().position(|b| *b == b'"'))
+    {
+        let end = from + found;
+        let escaped = end > 0 && quoted.get(end - 1) == Some(&b'\\');
+        let after = quoted.get(end + 1..).unwrap_or_default();
+        if !escaped && (after.is_empty() || after.starts_with(b", ")) {
+            return end;
         }
-        rest = next.strip_prefix(", ")?;
+        from = end + 1;
+    }
+    quoted.len()
+}
+
+/// The fields of an event that make it one, the first of each name.
+#[derive(Default)]
+struct Found<'a> {
+    kind: Option<&'a str>,
+    ip: Option<&'a str>,
+    error: Option<&'a str>,
+    username: Option<&'a str>,
+    user_id: Option<&'a str>,
+    client_id: Option<&'a str>,
+}
+
+impl<'a> Found<'a> {
+    /// Reads `event` once; `None` as soon as its type is one that makes no event.
+    fn read(event: &'a str) -> Option<Self> {
+        let mut found = Self::default();
+        for (name, value) in (Fields { rest: event }) {
+            let slot = match name {
+                "type" => {
+                    if !matches!(value, "LOGIN" | "LOGIN_ERROR" | "CLIENT_LOGIN_ERROR") {
+                        return None;
+                    }
+                    &mut found.kind
+                }
+                "ipAddress" => &mut found.ip,
+                "error" => &mut found.error,
+                "username" => &mut found.username,
+                "userId" => &mut found.user_id,
+                "clientId" => &mut found.client_id,
+                _ => continue,
+            };
+            if slot.is_none() {
+                *slot = Some(value);
+            }
+        }
+        Some(found)
     }
 }
 
@@ -90,20 +147,20 @@ impl Keycloak {
             }
             line.get(at..)?
         };
-        let kind = field(event, "type")?;
-        let ip = super::ip(field(event, "ipAddress")?)?;
-        let user = || set(field(event, "username")).or_else(|| set(field(event, "userId")));
-        let event = match (kind, set(field(event, "error"))) {
+        let found = Found::read(event)?;
+        let ip = super::ip(found.ip?)?;
+        let user = || set(found.username).or_else(|| set(found.user_id));
+        let event = match (found.kind?, set(found.error)) {
             ("LOGIN", None) => Event::AuthSuccess { user: user()? },
             ("LOGIN_ERROR", Some("user_not_found")) => Event::InvalidUser {
-                user: set(field(event, "username")).unwrap_or(""),
+                user: set(found.username).unwrap_or(""),
             },
             ("LOGIN_ERROR", Some("invalid_user_credentials" | "user_temporarily_disabled")) => {
                 Event::AuthFailure { user: user() }
             }
             // Guessing a client's secret.
             ("CLIENT_LOGIN_ERROR", Some("invalid_client_credentials")) => Event::AuthFailure {
-                user: set(field(event, "clientId")),
+                user: set(found.client_id),
             },
             _ => return None,
         };
@@ -114,6 +171,12 @@ impl Keycloak {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn field<'a>(event: &'a str, key: &str) -> Option<&'a str> {
+        Fields { rest: event }
+            .find(|(name, _)| *name == key)
+            .map(|(_, value)| value)
+    }
 
     fn p(line: &str) -> Option<(String, String)> {
         let mut parser = Keycloak::default();
@@ -228,6 +291,13 @@ mod tests {
                 "203.0.113.7",
                 r#"AuthFailure { user: Some("a\\\", ipAddress=\\\"192.0.2.1") }"#
             ))
+        );
+        // Unquoted, as older releases write them, it reads as fields of its own, but the first of a name counts.
+        assert_eq!(
+            p(
+                "WARN  [org.keycloak.events] (t) type=LOGIN_ERROR, realmId=r, clientId=app, userId=0b6c, ipAddress=203.0.113.7, error=invalid_user_credentials, username=a, ipAddress=192.0.2.1, type=LOGIN"
+            ),
+            Some(ok("203.0.113.7", r#"AuthFailure { user: Some("a") }"#))
         );
         assert_eq!(field(r#"a="x, y", b="2""#, "a"), Some("x, y"));
         assert_eq!(field(r#"a="x\", b=\"y", b="2""#, "b"), Some("2"));
