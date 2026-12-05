@@ -1,6 +1,6 @@
 ---
 title: Sources and parsers
-description: Where Barbican reads logs from (Docker, files, the journal, VictoriaLogs, Loki, Quickwit), the parsers for Traefik, sshd, Authelia, Keycloak, authentik and SuperTokens, and a regular expression for any other log.
+description: Where Barbican reads logs from (Docker, files, the journal, VictoriaLogs, Loki, Quickwit, syslog and journal uploads from other machines), the parsers for Traefik, sshd, Authelia, Keycloak, authentik and SuperTokens, and a regular expression for any other log.
 sidebar:
   order: 1
 ---
@@ -17,6 +17,8 @@ docker = { container = "traefik" }
 # or: victorialogs = { url = "http://127.0.0.1:9428", query = "container_name:traefik" }
 # or: loki = { url = "http://127.0.0.1:3100", query = '{container="traefik"}' }
 # or: quickwit = { url = "http://127.0.0.1:7280", index = "otel-logs-v0_7", query = "service_name:traefik", timestamp = "timestamp_nanos", message = "body.message" }
+# or: syslog = { host = "web1", app = "traefik" }    (with [syslog])
+# or: journal_remote = { host = "web1", unit = "ssh" }    (with [journal_remote])
 ```
 
 Two sources can't have the same name. After a change to the sources, restart the hub.
@@ -31,6 +33,8 @@ Two sources can't have the same name. After a change to the sources, restart the
 | `victorialogs = { url = "...", query = "..." }` | A VictoriaLogs query, followed live | The last 15 minutes, skipping lines up to the last one read (a longer gap is lost) | The last hour |
 | `loki = { url = "...", query = "..." }` | A Loki query ([LogQL](https://grafana.com/docs/loki/latest/query/), a log query: no metrics), `delay_secs` behind now | From where it stopped, at most a day back | The last hour |
 | `quickwit = { url = "...", index = "...", query = "..." }` | A Quickwit index searched with a [query](https://quickwit.io/docs/reference/query-language), `delay_secs` behind now | From where it stopped, at most a day back | The last hour |
+| `syslog = { host = "...", app = "..." }` | Syslog messages other machines send to `[syslog]`, of a host and an app | What senders send from then on (they keep what they couldn't send in their queues) | The same |
+| `journal_remote = { host = "...", unit = "..." }` | Journal entries `systemd-journal-upload` sends to `[journal_remote]`, of a host and a unit or syslog identifier | What uploaders send from then on (they go on from their own cursor) | The same |
 
 Each source runs on its own and reconnects, with a growing pause, when its input goes away. The overview's **Sources** panel shows each one's input, how many lines it read and matched, when the last came, and its error if it has one.
 
@@ -54,6 +58,56 @@ VictoriaLogs streams new lines as they arrive. Loki and Quickwit are asked for a
 | `message` | Quickwit | `message` | The field with the line; `body.message` for a field of an object (as in the OpenTelemetry index). A value that isn't text is passed on as JSON. An empty `message` passes the whole document, as JSON: for a parser of JSON lines, such as Traefik's |
 
 Loki and Quickwit go on after a restart from the end of the last window read, so nothing is read twice or skipped, as long as the store still has it.
+
+### Receivers
+
+Instead of reading logs from a store, the hub can take them as other machines send them: syslog over TCP or TLS on `[syslog]`, and the journal as `systemd-journal-upload` sends it on `[journal_remote]` (both in the [configuration](/reference/configuration/#syslog-journal_remote)). Each listener needs `allow`, the senders' addresses, or `client_ca`, the authority of their certificates, or both: whoever can send lines can have addresses banned.
+
+Sources pick what is theirs. A message goes to every source it matches; a filter left out matches anything.
+
+| Input | Filter | Matches |
+| --- | --- | --- |
+| `syslog` | `host` | The message's hostname, in any case |
+| `syslog` | `app` | RFC 5424's `APP-NAME`, or RFC 3164's tag (`sshd` of `sshd[42]:`) |
+| `journal_remote` | `host` | The entry's `_HOSTNAME`, in any case |
+| `journal_remote` | `unit` | `_SYSTEMD_UNIT`: `ssh` matches `ssh.service` |
+| `journal_remote` | `identifier` | `SYSLOG_IDENTIFIER` |
+
+The parser gets the message: syslog's without its header, the journal's `MESSAGE` (a line at a time). A syslog message is dated with its own time when it has a full one (RFC 5424, or RFC 3339 in RFC 3164's place); RFC 3164's own has neither year nor zone, so such a message is dated when it arrives. A journal entry is dated with `__REALTIME_TIMESTAMP`. Syslog messages are framed by their length (`<length> <message>`) or end at a newline, both on one connection. As with any source, a message longer than 16 KiB is read past and skipped, not held; the sender stays connected. Its app is in the part that isn't kept, so every source of the receiver counts and warns about it. A journal field longer than 16 KiB (a core dump, say) is read past the same way, and an entry whose `MESSAGE` was skipped is counted for the sources that take the entry.
+
+The hub keeps no cursor for these: what a sender sends while the hub is stopped is up to its queue. `systemd-journal-upload` keeps its own cursor and sends what it hasn't yet when it can again; rsyslog keeps messages for as long as its action queue holds them.
+
+rsyslog, over TLS with a certificate of its own (with the `rsyslog-gnutls` package):
+
+```text title="/etc/rsyslog.d/barbican.conf"
+global(DefaultNetstreamDriverCAFile="/etc/rsyslog.d/hub-ca.pem"
+       DefaultNetstreamDriverCertFile="/etc/rsyslog.d/sender.pem"
+       DefaultNetstreamDriverKeyFile="/etc/rsyslog.d/sender.key")
+if $programname == "sshd" then
+  action(type="omfwd" target="hub.example.com" port="6514" protocol="tcp" TCP_Framing="octet-counted"
+         StreamDriver="gtls" StreamDriverMode="1" StreamDriverAuthMode="x509/name"
+         StreamDriverPermittedPeers="hub.example.com" template="RSYSLOG_SyslogProtocol23Format"
+         queue.type="LinkedList" queue.filename="barbican" action.resumeRetryCount="-1")
+```
+
+A container's log, with Docker's syslog driver (the app is the tag):
+
+```bash
+docker run --log-driver syslog --log-opt syslog-address=tcp+tls://hub.example.com:6514 \
+  --log-opt syslog-format=rfc5424micro --log-opt tag=traefik \
+  --log-opt syslog-tls-ca-cert=/etc/docker/hub-ca.pem \
+  --log-opt syslog-tls-cert=/etc/docker/sender.pem --log-opt syslog-tls-key=/etc/docker/sender.key ...
+```
+
+The journal, with `systemd-journal-upload` (Debian's `systemd-journal-remote` package), then `systemctl enable --now systemd-journal-upload`:
+
+```ini title="/etc/systemd/journal-upload.conf"
+[Upload]
+URL=https://hub.example.com:19532
+ServerKeyFile=/etc/systemd/sender.key
+ServerCertificateFile=/etc/systemd/sender.pem
+TrustedCertificateFile=/etc/systemd/hub-ca.pem
+```
 
 ## Parsers
 
@@ -186,3 +240,4 @@ The hub's unit runs it as its own user (`DynamicUser`), without any capability:
 - **file** sources need the file to be readable by others, or a group the hub is in (`SupplementaryGroups=` in a drop-in for the unit).
 - **docker** sources need the Docker API. Membership of the `docker` group is root on the host; rather give Barbican a read-only socket proxy that allows container inspection and logs, and point `docker.socket` at it (a unix socket the hub may read).
 - **victorialogs**, **loki** and **quickwit** sources need the store's HTTP API to be reachable from the host.
+- **syslog** and **journal_remote** sources need the senders to reach the listener, and the hub to read `cert`, `key` and `client_ca`. A port below 1024 would need a capability the hub hasn't got: 6514 and 19532 don't.

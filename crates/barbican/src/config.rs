@@ -44,6 +44,10 @@ pub struct Config {
     pub docker: Docker,
     #[serde(default)]
     pub exempt: Exempt,
+    /// Syslog over TCP (and TLS), for sources with `syslog`.
+    pub syslog: Option<Receiver>,
+    /// What systemd-journal-upload sends, for sources with `journal_remote`.
+    pub journal_remote: Option<Receiver>,
     #[serde(default, rename = "source")]
     pub sources: Vec<Source>,
 }
@@ -168,6 +172,41 @@ impl Default for Docker {
         Self {
             socket: PathBuf::from("/run/docker.sock"),
         }
+    }
+}
+
+/// A listener log senders push to: `[syslog]`, `[journal_remote]`.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Receiver {
+    pub listen: SocketAddr,
+    /// The TLS certificate (PEM, with its chain) and key; without them the listener is plain TCP.
+    pub cert: Option<PathBuf>,
+    pub key: Option<PathBuf>,
+    /// Senders must present a certificate signed by one of these (PEM).
+    pub client_ca: Option<PathBuf>,
+    /// The addresses senders may connect from; anyone else is hung up on before anything is read.
+    #[serde(default)]
+    pub allow: Vec<Net>,
+}
+
+impl Receiver {
+    fn validate(&self, name: &str) -> Result<(), String> {
+        if self.cert.is_some() != self.key.is_some() {
+            return Err(format!("{name}: set both `cert` and `key`, or neither"));
+        }
+        if self.client_ca.is_some() && self.cert.is_none() {
+            return Err(format!(
+                "{name}: `client_ca` needs TLS: set `cert` and `key` too"
+            ));
+        }
+        if self.allow.is_empty() && self.client_ca.is_none() {
+            return Err(format!(
+                "{name}: say who may send: `allow` (the senders' addresses), `client_ca` (their certificates' \
+                 authority), or both. Whoever can send lines can have addresses banned"
+            ));
+        }
+        Ok(())
     }
 }
 
@@ -311,6 +350,23 @@ pub enum Input {
         #[serde(default = "quickwit_delay")]
         delay_secs: u64,
     },
+    /// Syslog messages received on `[syslog]`, of a host and an app (a message's `APP-NAME` or tag), or of all.
+    Syslog {
+        #[serde(default)]
+        host: Option<String>,
+        #[serde(default)]
+        app: Option<String>,
+    },
+    /// Journal entries received on `[journal_remote]`, of a host, and a unit or a syslog identifier, or of all.
+    #[serde(rename = "journal_remote")]
+    JournalRemote {
+        #[serde(default)]
+        host: Option<String>,
+        #[serde(default)]
+        unit: Option<String>,
+        #[serde(default)]
+        identifier: Option<String>,
+    },
 }
 
 /// HTTP headers sent with every request of a source: `Authorization`, a tenant's (`X-Scope-OrgID`, `AccountID`).
@@ -341,7 +397,11 @@ impl Input {
             Self::VictoriaLogs { headers, .. }
             | Self::Loki { headers, .. }
             | Self::Quickwit { headers, .. } => headers,
-            Self::Docker { .. } | Self::File { .. } | Self::Journald { .. } => {
+            Self::Docker { .. }
+            | Self::File { .. }
+            | Self::Journald { .. }
+            | Self::Syslog { .. }
+            | Self::JournalRemote { .. } => {
                 return Ok(reqwest::header::HeaderMap::new());
             }
         };
@@ -385,6 +445,19 @@ impl Config {
                 .input
                 .headers()
                 .map_err(|e| Error::Invalid(format!("source {:?}: {e}", source.name)))?;
+            let receiver = match source.input {
+                Input::Syslog { .. } => self.syslog.is_none().then_some("[syslog]"),
+                Input::JournalRemote { .. } => {
+                    self.journal_remote.is_none().then_some("[journal_remote]")
+                }
+                _ => None,
+            };
+            if let Some(receiver) = receiver {
+                return Err(Error::Invalid(format!(
+                    "source {:?} reads what {receiver} receives: configure {receiver}",
+                    source.name
+                )));
+            }
             let regex = source.parser == ParserKind::Regex;
             if regex != source.pattern.is_some() || regex != source.kind.is_some() {
                 return Err(Error::Invalid(format!(
@@ -424,6 +497,14 @@ impl Config {
                         client.name
                     )));
                 }
+            }
+        }
+        for (name, receiver) in [
+            ("syslog", &self.syslog),
+            ("journal_remote", &self.journal_remote),
+        ] {
+            if let Some(receiver) = receiver {
+                receiver.validate(name).map_err(Error::Invalid)?;
             }
         }
         if self.firewall.is_some() {
@@ -567,6 +648,67 @@ mod tests {
             };
             assert!(message.starts_with("source \"l\": "), "{message}");
         }
+    }
+
+    #[test]
+    fn receivers_and_their_sources() {
+        let config = parse(
+            r#"
+            [syslog]
+            listen = "0.0.0.0:6514"
+            cert = "/etc/barbican/syslog.pem"
+            key = "/etc/barbican/syslog.key"
+            client_ca = "/etc/barbican/senders.pem"
+
+            [journal_remote]
+            listen = "[::]:19532"
+            allow = ["192.0.2.0/24", "2001:db8::/32"]
+
+            [[source]]
+            name = "ssh"
+            parser = "sshd"
+            syslog = { host = "web1", app = "sshd" }
+
+            [[source]]
+            name = "remote ssh"
+            parser = "sshd"
+            journal_remote = { unit = "ssh" }
+            "#,
+        )
+        .unwrap();
+        assert!(matches!(
+            &config.sources[0].input,
+            Input::Syslog { host: Some(h), app: Some(a) } if h == "web1" && a == "sshd"
+        ));
+        assert!(matches!(
+            &config.sources[1].input,
+            Input::JournalRemote { host: None, unit: Some(u), identifier: None } if u == "ssh"
+        ));
+        assert_eq!(config.journal_remote.unwrap().allow.len(), 2);
+
+        let refused = |text: &str| match parse(text) {
+            Err(Error::Invalid(message)) => message,
+            other => panic!("{text} must be refused: {other:?}"),
+        };
+        // Whoever can send lines can have addresses banned: someone has to be named.
+        assert!(
+            refused("[syslog]\nlisten = \"0.0.0.0:6514\"\n")
+                .starts_with("syslog: say who may send"),
+        );
+        assert_eq!(
+            refused("[journal_remote]\nlisten = \"0.0.0.0:19532\"\nclient_ca = \"/ca.pem\"\n"),
+            "journal_remote: `client_ca` needs TLS: set `cert` and `key` too"
+        );
+        assert_eq!(
+            refused(
+                "[syslog]\nlisten = \"0.0.0.0:6514\"\nallow = [\"192.0.2.1\"]\ncert = \"/c.pem\"\n"
+            ),
+            "syslog: set both `cert` and `key`, or neither"
+        );
+        assert_eq!(
+            refused("[[source]]\nname = \"s\"\nparser = \"sshd\"\nsyslog = {}\n"),
+            "source \"s\" reads what [syslog] receives: configure [syslog]"
+        );
     }
 
     #[test]
