@@ -27,7 +27,6 @@ impl Section {
             .map(|(_, v)| v.as_str())
     }
 
-    #[cfg(test)]
     #[must_use]
     pub fn list(&self, key: &str) -> Vec<&str> {
         self.lists

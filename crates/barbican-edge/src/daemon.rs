@@ -26,6 +26,8 @@ use crate::saved;
 use crate::uci;
 
 pub const VERSION: &str = env!("BARBICAN_VERSION");
+/// How an error about a limit starts: see [`Edge::over_limit`].
+const OVER: &str = "over its limit:";
 /// How often upstreams get a status report when nothing changed.
 const REPORT_EVERY: Duration = Duration::from_secs(60);
 /// The most a change or a list may take while its frames arrive.
@@ -101,9 +103,69 @@ pub struct Config {
     /// applied at once; those that follow within this time are applied together once it has passed, so a burst
     /// costs this hardware a few updates rather than one per change.
     pub apply_interval: Duration,
+    /// Never blocked by this edge, whatever its agents send (`list exempt`): put in its allow set.
+    pub exempt: Vec<Net>,
+    /// The most bans and deny-list entries (and, apart, allows) one agent may have this edge hold: `max_blocks`.
+    pub max_blocks: usize,
+    /// The most list prefixes one agent may have this edge load: `max_listed`.
+    pub max_listed: usize,
     pub upstreams: Vec<Upstream>,
     /// The `barbican` section, for the backend's own options.
     pub main: uci::Section,
+}
+
+/// An `upstream` section: the agent to follow, how it is recognised, and the token to give it.
+fn upstream(i: usize, s: &uci::Section) -> Result<Upstream, String> {
+    let name = s.name.clone().unwrap_or_else(|| format!("upstream{i}"));
+    let url = s
+        .option("url")
+        .ok_or_else(|| format!("upstream {name}: no url"))?
+        .trim_end_matches('/')
+        .to_owned();
+    let trust = if crate::link::unix_path(&url).is_some() {
+        // The agent on this host, without TLS: the kernel says who made the socket.
+        let uid = s
+            .option("uid")
+            .ok_or_else(|| {
+                format!(
+                    "upstream {name}: a unix: URL needs `uid`, the user the agent runs as (only a socket \
+                     made by it is trusted)"
+                )
+            })?
+            .parse()
+            .map_err(|_| format!("upstream {name}: uid is a number"))?;
+        Trust::Uid(uid)
+    } else if url.starts_with("https://") {
+        let fingerprint = s
+            .option("fingerprint")
+            .ok_or_else(|| {
+                format!(
+                    "upstream {name}: no fingerprint (barbican edge-fingerprint prints the agent's)"
+                )
+            })?
+            .to_owned();
+        crate::link::parse_fingerprint(&fingerprint)
+            .map_err(|e| format!("upstream {name}: {e}"))?;
+        Trust::Fingerprint(fingerprint)
+    } else {
+        return Err(format!(
+            "upstream {name}: https:// (an agent's TLS edge API) or unix: (its socket on this host) only"
+        ));
+    };
+    let token = match (s.option("token"), s.option("token_file")) {
+        (Some(t), _) => t.to_owned(),
+        (None, Some(f)) => std::fs::read_to_string(f)
+            .map_err(|e| format!("{f}: {e}"))?
+            .trim()
+            .to_owned(),
+        (None, None) => return Err(format!("upstream {name}: no token")),
+    };
+    Ok(Upstream {
+        name,
+        url,
+        token,
+        trust,
+    })
 }
 
 pub fn load_config(path: &Path, defaults: &Defaults) -> Result<Config, String> {
@@ -114,6 +176,12 @@ pub fn load_config(path: &Path, defaults: &Defaults) -> Result<Config, String> {
         .find(|s| s.kind == "barbican")
         .cloned()
         .unwrap_or_default();
+    let number = |key: &str, default: usize| -> Result<usize, String> {
+        main.option(key).map_or(Ok(default), |v| {
+            v.parse()
+                .map_err(|_| format!("{key}: {v:?} is not a number"))
+        })
+    };
     let flag = |key: &str, default: bool| {
         main.option(key)
             .map_or(default, |v| matches!(v, "1" | "on" | "true" | "yes"))
@@ -123,56 +191,7 @@ pub fn load_config(path: &Path, defaults: &Defaults) -> Result<Config, String> {
         if s.option("enabled").is_some_and(|v| v == "0") {
             continue;
         }
-        let name = s.name.clone().unwrap_or_else(|| format!("upstream{i}"));
-        let url = s
-            .option("url")
-            .ok_or_else(|| format!("upstream {name}: no url"))?
-            .trim_end_matches('/')
-            .to_owned();
-        let trust = if crate::link::unix_path(&url).is_some() {
-            // The agent on this host, without TLS: the kernel says who made the socket.
-            let uid = s
-                .option("uid")
-                .ok_or_else(|| {
-                    format!(
-                        "upstream {name}: a unix: URL needs `uid`, the user the agent runs as (only a socket \
-                         made by it is trusted)"
-                    )
-                })?
-                .parse()
-                .map_err(|_| format!("upstream {name}: uid is a number"))?;
-            Trust::Uid(uid)
-        } else if url.starts_with("https://") {
-            let fingerprint = s
-                .option("fingerprint")
-                .ok_or_else(|| {
-                    format!(
-                        "upstream {name}: no fingerprint (barbican edge-fingerprint prints the agent's)"
-                    )
-                })?
-                .to_owned();
-            crate::link::parse_fingerprint(&fingerprint)
-                .map_err(|e| format!("upstream {name}: {e}"))?;
-            Trust::Fingerprint(fingerprint)
-        } else {
-            return Err(format!(
-                "upstream {name}: https:// (an agent's TLS edge API) or unix: (its socket on this host) only"
-            ));
-        };
-        let token = match (s.option("token"), s.option("token_file")) {
-            (Some(t), _) => t.to_owned(),
-            (None, Some(f)) => std::fs::read_to_string(f)
-                .map_err(|e| format!("{f}: {e}"))?
-                .trim()
-                .to_owned(),
-            (None, None) => return Err(format!("upstream {name}: no token")),
-        };
-        upstreams.push(Upstream {
-            name,
-            url,
-            token,
-            trust,
-        });
+        upstreams.push(upstream(i, s)?);
     }
     Ok(Config {
         program: defaults.name,
@@ -196,6 +215,16 @@ pub fn load_config(path: &Path, defaults: &Defaults) -> Result<Config, String> {
                 .filter(|&s: &u64| s > 0)
                 .unwrap_or(60),
         ),
+        exempt: main
+            .list("exempt")
+            .into_iter()
+            .map(|v| {
+                v.parse::<Net>()
+                    .map_err(|_| format!("exempt: {v:?} is not an address or a prefix"))
+            })
+            .collect::<Result<_, _>>()?,
+        max_blocks: number("max_blocks", 500_000)?,
+        max_listed: number("max_listed", 1_000_000)?,
         apply_interval: Duration::from_millis(
             main.option("apply_interval_ms")
                 .and_then(|p| p.parse().ok())
@@ -220,6 +249,9 @@ struct UpstreamStatus {
     revision: Option<u16>,
     /// While the agent's revision isn't this edge's: what that means and which of the two to update.
     protocol_note: Option<String>,
+    /// It sent more than `max_blocks` or `max_listed` allow: what it holds stays, its changes are ignored until it
+    /// connects again (`error` says why).
+    over_limit: bool,
     seq: u64,
     blocks: usize,
     allows: usize,
@@ -541,13 +573,26 @@ struct Edge {
 }
 
 impl Edge {
+    /// What the firewall should hold: what the agents send, but never an address that is never blocked (loopback,
+    /// link-local, multicast, everything), and with this edge's own exempt networks allowed, whatever the agents
+    /// say.
     fn desired(&mut self) -> Desired {
-        let (block, allow) = merge(self.mirrors.iter());
+        let (mut block, mut allow) = merge(self.mirrors.iter());
+        block.retain(|b| !b.net.is_never_blocked());
+        allow.extend(self.config.exempt.iter().copied());
+        allow.sort();
+        allow.dedup();
         let (lists, version) = if self.config.lists {
             let lists = self
                 .merged
                 .get_or_insert_with(|| {
-                    let all: Vec<Net> = self.lists.iter().flatten().copied().collect();
+                    let all: Vec<Net> = self
+                        .lists
+                        .iter()
+                        .flatten()
+                        .copied()
+                        .filter(|n| !n.is_never_blocked())
+                        .collect();
                     Arc::new(aggregate(&all))
                 })
                 .clone();
@@ -739,6 +784,44 @@ impl Edge {
         }
     }
 
+    /// Whether changes from upstream `i` keep it within `max_blocks`: an error that says so otherwise. Counted
+    /// before they are applied, high rather than low (a removal of what it doesn't hold counts too).
+    fn within_limits(&self, i: usize, frames: &[wire::ChangesFrame<'_>]) -> Result<(), String> {
+        let full = frames.first().is_some_and(|c| c.full);
+        let (mut blocks, mut allows) = match self.mirrors.get(i) {
+            Some(m) if !full => (m.blocks.len(), m.allows.len()),
+            _ => (0, 0),
+        };
+        for c in frames {
+            blocks = (blocks + c.blocks.len()).saturating_sub(c.unblocks.len());
+            allows = (allows + c.allows.len()).saturating_sub(c.unallows.len());
+        }
+        let max = self.config.max_blocks;
+        if blocks.max(allows) > max {
+            return Err(format!(
+                "{OVER} it sent {blocks} blocks and {allows} allows, more than max_blocks ({max}) allows: \
+                 what it sent before stays, its changes are ignored until it connects again"
+            ));
+        }
+        Ok(())
+    }
+
+    /// Whether what upstream `i` sent is to be ignored: it is over a limit, now (`error` says so, see [`OVER`]) or
+    /// since an earlier change. What it holds stays; its changes are ignored until it connects again.
+    fn frozen(&mut self, i: usize, error: Option<&String>) -> bool {
+        let Some(s) = self.status.upstreams.get_mut(i) else {
+            return false;
+        };
+        if let Some(error) = error.filter(|e| e.starts_with(OVER))
+            && !s.over_limit
+        {
+            log("warning", &format!("upstream {}: {error}", s.name));
+            s.over_limit = true;
+            s.error = Some(error.to_owned());
+        }
+        s.over_limit
+    }
+
     /// Takes in what a thread said. Returns whether the firewall has to be reconciled.
     fn handle(&mut self, message: Message) -> bool {
         let now = now();
@@ -758,6 +841,7 @@ impl Edge {
                     s.connected = true;
                     s.last_ok = Some(now);
                     s.error = None;
+                    s.over_limit = false;
                     s.agent = Some(agent);
                     s.revision = Some(revision);
                     s.protocol_note = note;
@@ -774,6 +858,13 @@ impl Edge {
                         Err(e) => Err(e.to_string()),
                     })
                     .collect();
+                let frames = frames.and_then(|f| {
+                    self.within_limits(i, &f)?;
+                    Ok(f)
+                });
+                if self.frozen(i, frames.as_ref().err()) {
+                    return false;
+                }
                 let Some(mirror) = self.mirrors.get_mut(i) else {
                     return false;
                 };
@@ -830,6 +921,18 @@ impl Edge {
                 Err(e) => Err(e.to_string()),
             })
             .collect();
+        let max = self.config.max_listed;
+        let frames = frames.and_then(|f| match f.first() {
+            Some(l) if l.total as usize > max => Err(format!(
+                "{OVER} it sent a list of {} prefixes, more than max_listed ({max}) allows: the list it sent \
+                 before stays, its changes are ignored until it connects again",
+                l.total
+            )),
+            _ => Ok(f),
+        });
+        if self.frozen(i, frames.as_ref().err()) {
+            return false;
+        }
         match frames.and_then(|f| wire::assemble_list(f).map_err(|e| e.to_string())) {
             Ok((version, nets)) => {
                 if let (Some(list), Some(v)) =
@@ -1299,4 +1402,161 @@ mod tests {
         }
         std::fs::remove_dir_all(&dir).unwrap();
     }
+
+    /// A firewall that only records what it was asked to hold.
+    struct Recorder(Arc<Mutex<Option<Desired>>>);
+
+    impl Backend for Recorder {
+        fn describe(&self) -> String {
+            "recorder".to_owned()
+        }
+        fn setup(&mut self) -> Result<(), String> {
+            Ok(())
+        }
+        fn reconcile(&mut self, desired: &Desired, _now: u64) -> Result<(), String> {
+            if let Ok(mut d) = self.0.lock() {
+                *d = Some(desired.clone());
+            }
+            Ok(())
+        }
+        fn counters(&mut self) -> Option<Counters> {
+            None
+        }
+        fn remove(&mut self) -> Result<(), String> {
+            Ok(())
+        }
+    }
+
+    fn net(s: &str) -> Net {
+        s.parse().unwrap()
+    }
+
+    /// An edge following one agent, with `main` added to its `barbican` section.
+    fn edge(name: &str, main: &str) -> (Edge, Arc<Mutex<Option<Desired>>>) {
+        let dir = std::env::temp_dir().join(format!("barbican-edge-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("barbican");
+        std::fs::write(
+            &path,
+            format!(
+                "config barbican 'main'\n\toption state '{0}/state'\n\toption status '{0}/status.json'\n{main}\n\
+                 config upstream 'a'\n\toption url 'https://192.0.2.10:7380'\n\toption fingerprint '{1}'\n\
+                 \toption token 'a-token-of-16-characters'\n",
+                dir.display(),
+                "00".repeat(32)
+            ),
+        )
+        .unwrap();
+        let seen = Arc::new(Mutex::new(None));
+        let config = load_config(&path, &DEFAULTS).unwrap();
+        (
+            Edge::restore(config, Box::new(Recorder(Arc::clone(&seen)))),
+            seen,
+        )
+    }
+
+    /// Changes as their frames arrive (without the length).
+    fn changes(full: bool, seq: u64, block: &[&str], allow: &[&str]) -> Message {
+        let mut buf = Vec::new();
+        wire::encode_changes(
+            &mut buf,
+            &barbican_common::edge::Changes {
+                epoch: "e".to_owned(),
+                seq,
+                now: now(),
+                full,
+                block: block
+                    .iter()
+                    .map(|b| barbican_common::edge::EdgeBlock {
+                        net: net(b),
+                        until: None,
+                    })
+                    .collect(),
+                unblock: Vec::new(),
+                allow: allow.iter().map(|a| net(a)).collect(),
+                unallow: Vec::new(),
+            },
+        );
+        let mut frames = Vec::new();
+        let mut rest = buf.as_slice();
+        while let Some(n) = wire::complete(rest).unwrap() {
+            frames.push(rest[4..n].to_vec());
+            rest = &rest[n..];
+        }
+        Message::Changes(0, frames)
+    }
+
+    fn held(seen: &Arc<Mutex<Option<Desired>>>) -> (Vec<Net>, Vec<Net>) {
+        let d = seen.lock().unwrap().clone().unwrap();
+        let mut block: Vec<Net> = d.block.iter().map(|b| b.net).collect();
+        block.sort();
+        (block, d.allow)
+    }
+
+    #[test]
+    fn the_edges_own_exempt_networks_and_never_blocked_addresses_win() {
+        let (mut edge, seen) = edge("exempt", "\tlist exempt '192.0.2.0/24'\n");
+        assert!(edge.handle(changes(
+            true,
+            1,
+            &["192.0.2.7", "127.0.0.1", "198.51.100.1", "fe80::1"],
+            &["203.0.113.0/24"]
+        )));
+        edge.apply();
+        let (block, allow) = held(&seen);
+        // Allowed, so never dropped: the allow set is matched first.
+        assert_eq!(block, vec![net("192.0.2.7"), net("198.51.100.1")]);
+        assert_eq!(allow, vec![net("192.0.2.0/24"), net("203.0.113.0/24")]);
+    }
+
+    #[test]
+    fn an_agent_over_the_limit_is_frozen_until_it_connects_again() {
+        let (mut edge, seen) = edge("limit", "\toption max_blocks '2'\n");
+        assert!(edge.handle(changes(true, 1, &["198.51.100.1"], &[])));
+        edge.apply();
+        // Three blocks: refused, what it sent before stays.
+        assert!(!edge.handle(changes(false, 2, &["198.51.100.2", "198.51.100.3"], &[])));
+        assert!(edge.status.upstreams[0].over_limit);
+        assert!(
+            edge.status.upstreams[0]
+                .error
+                .as_deref()
+                .is_some_and(|e| e.contains("max_blocks (2)"))
+        );
+        // Changes within the limit are ignored too, until it connects again.
+        assert!(!edge.handle(changes(true, 3, &["198.51.100.4"], &[])));
+        edge.apply();
+        assert_eq!(held(&seen).0, vec![net("198.51.100.1")]);
+        edge.handle(Message::Connected(
+            0,
+            "x".to_owned(),
+            REVISION_FOR_TESTS,
+            None,
+        ));
+        assert!(!edge.status.upstreams[0].over_limit);
+        assert!(edge.handle(changes(true, 4, &["198.51.100.4", "198.51.100.5"], &[])));
+        edge.apply();
+        assert_eq!(
+            held(&seen).0,
+            vec![net("198.51.100.4"), net("198.51.100.5")]
+        );
+    }
+
+    #[test]
+    fn a_list_over_the_limit_is_refused() {
+        let (mut edge, _) = edge("listed", "\toption max_listed '2'\n");
+        let list = |nets: &[&str]| {
+            let mut buf = Vec::new();
+            let nets: Vec<Net> = nets.iter().map(|n| net(n)).collect();
+            wire::encode_list(&mut buf, "v1", &nets);
+            Message::List(0, vec![buf[4..].to_vec()])
+        };
+        assert!(edge.handle(list(&["192.0.2.0/24", "198.51.100.0/24"])));
+        assert!(!edge.handle(list(&["192.0.2.0/24", "198.51.100.0/24", "203.0.113.0/24"])));
+        assert!(edge.status.upstreams[0].over_limit);
+        assert_eq!(edge.lists[0].len(), 2);
+    }
+
+    const REVISION_FOR_TESTS: u16 = barbican_common::edge::REVISION;
 }

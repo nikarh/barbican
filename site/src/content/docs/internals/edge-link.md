@@ -20,6 +20,8 @@ Edges connect out to the agent's edge API. Nothing ever connects to an edge, so 
 
 So the worst a compromised edge can do is lie about its own counters, or stop blocking at the place it runs. It can't change the agent's decisions or see anything beyond the block list. Someone who steals an edge's token can read the block list, and you revoke it by removing that client.
 
+The other way round, an edge takes from its agents only what to block and allow in its own table, within [limits of its own](/edge/configuration/#limits): never its exempt networks or loopback, link-local and multicast addresses, and never more entries than it allows. An allow in its table accepts packets only there: the host's other firewall rules still apply. So the worst a compromised agent can do to an edge is block or unblock addresses that aren't exempt; it can't open the rest of the edge's firewall or run anything on it.
+
 ## The conversation
 
 1. The edge sends a hello: its token, the protocol revisions it speaks (see [Versions](#versions)), where its copy of the agent's state is (an epoch and a sequence number), the version of the lists it holds, whether it enforces or runs dry, and whether it wants the lists and IPv6.
