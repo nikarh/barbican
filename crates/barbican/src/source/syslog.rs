@@ -11,7 +11,7 @@ use tokio::io::{AsyncBufReadExt, AsyncReadExt, BufReader};
 use super::receive::{Connection, Listener, Routes};
 use crate::app::App;
 use crate::config::Receiver;
-use crate::lines::{Ended, MAX, Splitter};
+use crate::lines::{Ended, Splitter};
 
 /// What a source takes: messages of a host and an app, either left out for any.
 pub struct Filter {
@@ -172,12 +172,12 @@ pub fn parse(s: &str) -> Message<'_> {
 enum Frame {
     /// A message, in the buffer.
     Message,
-    /// A message longer than [`MAX`], read past.
+    /// A message longer than the splitter's limit, read past.
     TooLong,
 }
 
 /// Reads one message: `<length> <message>`, or up to a newline. `None` at the end of the connection. A message
-/// longer than [`MAX`] is read past as it arrives, never held.
+/// longer than the splitter's limit is read past as it arrives, never held.
 async fn frame<R: tokio::io::AsyncBufRead + Unpin>(
     reader: &mut R,
     split: &mut Splitter,
@@ -204,7 +204,7 @@ async fn frame<R: tokio::io::AsyncBufRead + Unpin>(
             .ok()
             .and_then(|d| d.parse().ok())
             .ok_or("a frame's length isn't a number")?;
-        if length > MAX as u64 {
+        if length > split.max() as u64 {
             let skipped = tokio::io::copy(&mut (&mut *reader).take(length), &mut tokio::io::sink())
                 .await
                 .map_err(|e| e.to_string())?;
@@ -241,9 +241,14 @@ async fn frame<R: tokio::io::AsyncBufRead + Unpin>(
     Ok(Some(Frame::Message))
 }
 
-async fn connection(routes: Arc<Routes<Filter>>, stream: Connection, peer: SocketAddr) {
+async fn connection(
+    routes: Arc<Routes<Filter>>,
+    stream: Connection,
+    peer: SocketAddr,
+    max_line: usize,
+) {
     let mut reader = BufReader::new(stream);
-    let mut split = Splitter::new(MAX);
+    let mut split = Splitter::new(max_line);
     let mut buffer = Vec::new();
     loop {
         let sent = match frame(&mut reader, &mut split, &mut buffer).await {
@@ -274,14 +279,14 @@ pub async fn run(app: Arc<App>, receiver: Receiver, routes: Routes<Filter>, name
         Err(e) => return super::receive::status(&app, &names, Some(&format!("syslog: {e}"))),
     };
     super::receive::status(&app, &names, None);
-    serve(listener, routes).await;
+    serve(listener, routes, app.config.lines.max()).await;
 }
 
-async fn serve(listener: Listener, routes: Routes<Filter>) {
+async fn serve(listener: Listener, routes: Routes<Filter>, max_line: usize) {
     let routes = Arc::new(routes);
     listener
         .serve("syslog", move |stream, peer| {
-            connection(Arc::clone(&routes), stream, peer)
+            connection(Arc::clone(&routes), stream, peer, max_line)
         })
         .await;
 }
@@ -296,10 +301,13 @@ mod tests {
     use super::super::receive::tests::{Pki, failed_root, hit, hub, receiver};
     use super::*;
 
+    /// A limit below the default, as `lines.max_kib` sets one.
+    const MAX: usize = 1024;
+
     async fn listen(receiver: Receiver, routes: Routes<Filter>) -> SocketAddr {
         let listener = Listener::bind(&receiver, "syslog").await.unwrap();
         let address = listener.address();
-        tokio::spawn(serve(listener, routes));
+        tokio::spawn(serve(listener, routes, MAX));
         address
     }
 

@@ -67,7 +67,7 @@ pub async fn run(mut feeder: Feeder, unit: Option<String>, identifier: Option<St
         feeder.connected();
         let mut reader = BufReader::new(stdout);
         // An entry as JSON: its message (journalctl prints a field longer than 4 KiB as null without --all), escaped.
-        let mut split = crate::lines::Splitter::new(8 * crate::lines::MAX);
+        let mut split = crate::lines::Splitter::new(8 * feeder.max_line());
         loop {
             let ended = {
                 let Ok(buffer) = reader.fill_buf().await else {

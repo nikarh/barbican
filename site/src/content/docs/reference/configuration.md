@@ -102,6 +102,14 @@ DB-IP's databases are licensed under [CC BY 4.0](https://creativecommons.org/lic
 
 Setting `nets` replaces the default list: keep the private ranges in it.
 
+## lines
+
+| Setting | Default | |
+| --- | --- | --- |
+| `max_kib` | `64` | The longest line parsed, in KiB, from 1 to 64. Longer lines are skipped, and counted and warned about; see [Reading and parsing lines](/internals/parsing/#lines) |
+
+A lower limit takes less memory per source and less time for the longest lines, at the cost of skipping more of the requests a client makes long on purpose: probes padded to several KiB are common. `import` uses it too; `parse` and `replay`, which read no configuration, use 64.
+
 ## syslog, journal_remote
 
 Listeners that other machines send their logs to: `[syslog]` takes syslog over TCP (RFC 6587; RFC 5424 or RFC 3164 messages), in TLS with `cert` and `key` (RFC 5425); `[journal_remote]` takes what `systemd-journal-upload` sends, over HTTP, or HTTPS with `cert` and `key`. Sources read them with `syslog` and `journal_remote` inputs; a listener without such sources isn't started. See [Receivers](/guides/sources/#receivers).

@@ -25,7 +25,7 @@ Both install the dependencies first. Node comes from `mise.toml`.
 | `guides/` | Guides | sources, rules and policy, countries and feeds, the UI, reverse proxies, importing logs |
 | `edge/` | Edges | connecting, configuring, on a Linux host, LuCI, the protocol |
 | `reference/` | Reference | configuration, command line, resource use, changelog |
-| `internals/` | How it works | the engine, the firewall, security |
+| `internals/` | How it works | the engine, reading and parsing lines, the firewall, security |
 | `project/` | Project | development, docs, releasing |
 
 The sidebar is generated from the directories; order pages with `sidebar.order` in their frontmatter. A new page needs `title` and `description` frontmatter, and no H1.
@@ -35,7 +35,7 @@ The sidebar is generated from the directories; order pages with `sidebar.order` 
 Every change to behaviour updates the docs in the same commit:
 
 - A new or changed setting: `reference/configuration.md` and `dist/config.toml`.
-- A new or changed source, parser or event: `guides/sources.md`, and `guides/rules.mdx` if rules can match it.
+- A new or changed source, parser or event: `guides/sources.md`, and `guides/rules.mdx` if rules can match it. A new parser, or a change to how an input buffers lines or a parser reads them: `internals/parsing.md`, measured again.
 - A change to the default rules or the policy: `guides/rules.mdx`.
 - A new or changed source of the feed catalog: `guides/feeds.mdx`.
 - A new or changed edge option: `edge/configuration.md`, `dist/openwrt/barbican.config`, `dist/merlin/barbican.conf`, `dist/edge.conf` and the LuCI settings page.

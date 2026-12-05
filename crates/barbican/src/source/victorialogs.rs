@@ -70,7 +70,7 @@ pub async fn run(
         };
         feeder.connected();
         let mut stream = response.bytes_stream();
-        let mut split = crate::lines::Splitter::new(ROW_MAX);
+        let mut split = crate::lines::Splitter::new(row_max(feeder.max_line()));
         while let Some(Ok(chunk)) = stream.next().await {
             backoff.reset();
             let mut chunk = chunk.as_ref();
@@ -85,7 +85,7 @@ pub async fn run(
                 let (Some(time), Some(msg)) = (&line.time, &line.msg) else {
                     continue;
                 };
-                if msg.len() > crate::lines::MAX {
+                if msg.len() > feeder.max_line() {
                     feeder.too_long();
                     continue;
                 }
@@ -113,8 +113,10 @@ pub async fn run(
     }
 }
 
-/// The longest row of an answer read: a line of [`crate::lines::MAX`] as JSON (escaped), and its time.
-const ROW_MAX: usize = 8 * crate::lines::MAX;
+/// The longest row of an answer read: a line of `max_line` as JSON (escaped), and its time.
+fn row_max(max_line: usize) -> usize {
+    8 * max_line
+}
 
 /// A VictoriaLogs query's history (`/select/logsql/query`), for `barbican import` and `barbican history`: a window
 /// is answered whole, unsorted, and sorted here (VictoriaLogs' own sort has a memory limit that a busy hour exceeds).
@@ -122,6 +124,8 @@ pub struct History {
     pub url: String,
     pub query: String,
     pub headers: reqwest::header::HeaderMap,
+    /// The longest line taken.
+    pub max_line: usize,
 }
 
 #[derive(Deserialize)]
@@ -181,11 +185,11 @@ impl Store for History {
         let mut lines = Vec::new();
         let mut too_long = 0u64;
         let mut stream = response.bytes_stream();
-        let mut split = crate::lines::Splitter::new(ROW_MAX);
+        let mut split = crate::lines::Splitter::new(row_max(self.max_line));
         let mut take = |ended: crate::lines::Ended, split: &crate::lines::Splitter| match ended {
             crate::lines::Ended::TooLong => too_long += 1,
             crate::lines::Ended::Line => match row(split.bytes()) {
-                Some(line) if line.text.len() > crate::lines::MAX => too_long += 1,
+                Some(line) if line.text.len() > self.max_line => too_long += 1,
                 Some(line) => lines.push(line),
                 None => {}
             },
@@ -204,7 +208,7 @@ impl Store for History {
             tracing::warn!(
                 too_long,
                 "Skipped lines of VictoriaLogs longer than {} KiB",
-                crate::lines::MAX / 1024
+                self.max_line / 1024
             );
         }
         lines.sort_by_key(|l| l.ns);
@@ -224,6 +228,9 @@ impl Store for History {
 mod tests {
     use super::super::pull::tests::serve;
     use super::*;
+
+    /// A limit below the default, as `lines.max_kib` sets one.
+    const MAX_LINE: usize = 1024;
 
     #[test]
     fn rows_become_lines() {
@@ -251,14 +258,14 @@ mod tests {
                     assert_eq!(form["query"], "app:sshd | fields _time, _msg");
                     assert_eq!(form["start"], "1800000000");
                     assert_eq!(form["end"], "1800000009.999999999");
-                    // A line too long to parse, and a row too long to read, between them.
+                    // A line longer than the source takes, and a row too long to read, between them.
                     format!(
                         "{{\"_time\":\"2027-01-15T08:00:05Z\",\"_msg\":\"later\"}}\n\
                          {{\"_time\":\"2027-01-15T08:00:01Z\",\"_msg\":\"{long}\"}}\n\
                          {{\"_time\":\"2027-01-15T08:00:02Z\",\"_msg\":\"{longer}\"}}\n\
                          {{\"_time\":\"2027-01-15T08:00:00.5Z\",\"_msg\":\"earlier\"}}",
-                        long = "a".repeat(crate::lines::MAX + 1),
-                        longer = "a".repeat(ROW_MAX),
+                        long = "a".repeat(MAX_LINE + 1),
+                        longer = "a".repeat(row_max(MAX_LINE)),
                     )
                 },
             ),
@@ -267,6 +274,7 @@ mod tests {
             url: format!("{}/vl/", serve(router).await),
             query: "app:sshd".to_owned(),
             headers: reqwest::header::HeaderMap::new(),
+            max_line: MAX_LINE,
         };
         let lines = history
             .window(

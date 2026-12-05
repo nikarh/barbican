@@ -2,7 +2,7 @@
 title: Security
 description: What Barbican trusts, how the hub's and the edge's services are sandboxed, and how to report a vulnerability.
 sidebar:
-  order: 5
+  order: 6
 ---
 
 Barbican decides who may reach a server, so what matters is who can change its decisions: users of the UI, whoever writes the logs it reads, and the edge API. The hub, which reads the logs, serves the UI and downloads feeds, has no privilege at all; only `barbican-edge` can change the firewall, and it takes from its hubs only addresses to block and allow, within [limits of its own](/edge/configuration/#limits).

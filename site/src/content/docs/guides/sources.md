@@ -38,7 +38,7 @@ Two sources can't have the same name. After a change to the sources, restart the
 
 Each source runs on its own and reconnects, with a growing pause, when its input goes away. The overview's **Sources** panel shows each one's input, how many lines it read and matched, when the last came, and its error if it has one.
 
-A line longer than 16 KiB is skipped, not parsed, and a line is never held whole before its length is known, so a log can't make the hub take more memory than that per source. The logs the parsers read write lines of a few hundred bytes; the longest are web requests with long URLs or headers, a few KiB. A client can still make its request's line longer than that on purpose (a padded URL or user agent), and that request isn't seen. The hub warns about skipped lines, at most once a minute for each source. Bytes that aren't UTF-8 are replaced (with U+FFFD), and the rest of the line is parsed.
+A line longer than 64 KiB (or [`lines.max_kib`](/reference/configuration/#lines)) is skipped, not parsed, and a line is never held whole before its length is known, so a log can't make the hub take more memory than that per source. The logs the parsers read write lines of a few hundred bytes; the longest are web requests with long URLs or headers, some KiB. A client can still make its request's line longer than that on purpose (a padded URL or user agent), and that request isn't seen. The hub warns about skipped lines, at most once a minute for each source. Bytes that aren't UTF-8 are replaced (with U+FFFD), and the rest of the line is parsed. [Reading and parsing lines](/internals/parsing/) has what each input holds in memory and how long parsing takes.
 
 To read history from before the hub's first start, [import it](/guides/import/).
 
@@ -73,7 +73,7 @@ Sources pick what is theirs. A message goes to every source it matches; a filter
 | `journal_remote` | `unit` | `_SYSTEMD_UNIT`: `ssh` matches `ssh.service` |
 | `journal_remote` | `identifier` | `SYSLOG_IDENTIFIER` |
 
-The parser gets the message: syslog's without its header, the journal's `MESSAGE` (a line at a time). A syslog message is dated with its own time when it has a full one (RFC 5424, or RFC 3339 in RFC 3164's place); RFC 3164's own has neither year nor zone, so such a message is dated when it arrives. A journal entry is dated with `__REALTIME_TIMESTAMP`. Syslog messages are framed by their length (`<length> <message>`) or end at a newline, both on one connection. As with any source, a message longer than 16 KiB is read past and skipped, not held; the sender stays connected. Its app is in the part that isn't kept, so every source of the receiver counts and warns about it. A journal field longer than 16 KiB (a core dump, say) is read past the same way, and an entry whose `MESSAGE` was skipped is counted for the sources that take the entry.
+The parser gets the message: syslog's without its header, the journal's `MESSAGE` (a line at a time). A syslog message is dated with its own time when it has a full one (RFC 5424, or RFC 3339 in RFC 3164's place); RFC 3164's own has neither year nor zone, so such a message is dated when it arrives. A journal entry is dated with `__REALTIME_TIMESTAMP`. Syslog messages are framed by their length (`<length> <message>`) or end at a newline, both on one connection. As with any source, a message longer than 64 KiB is read past and skipped, not held; the sender stays connected. Its app is in the part that isn't kept, so every source of the receiver counts and warns about it. A journal field longer than 64 KiB (a core dump, say) is read past the same way, and an entry whose `MESSAGE` was skipped is counted for the sources that take the entry.
 
 The hub keeps no cursor for these: what a sender sends while the hub is stopped is up to its queue. `systemd-journal-upload` keeps its own cursor and sends what it hasn't yet when it can again; rsyslog keeps messages for as long as its action queue holds them.
 
@@ -143,6 +143,15 @@ accessLog:
 Requests without a route (`RouterName` empty, or `-` in the common log format) were for the server's bare address or for hosts it doesn't serve: only scanners of the whole internet send them. The default rule **No known host** bans them.
 
 Both formats have the user name of basic authentication (`ClientUsername`, the third field of the common format): the one the client sent, which Traefik logs before it checks the password. A request answered 401 had none, or a wrong password. Many clients ask without credentials first and send them only after the 401, for every request: those 401s count towards **Many errors** like any other. A [trust rule of HTTP requests](/guides/rules/#trusting-basic-authentication) trusts the address of a request that passed. On a route without authentication the name is whatever the request's URL says (`GET http://name@host/`), so only a rule that names the host vouches for it.
+
+Traefik takes requests with up to 1 MiB of request line and headers, and logs them whole: a client can pad its request (a long path) past the [longest line the hub reads](/internals/parsing/#lines), and that request is skipped. Have Traefik refuse such requests instead (431, before any service sees them), a little under the hub's limit, since Go allows a few KiB over it:
+
+```yaml title="traefik.yml"
+entryPoints:
+  https:
+    http:
+      maxHeaderBytes: 49152   # with the hub's default lines.max_kib = 64
+```
 
 ### sshd
 
@@ -230,7 +239,7 @@ pattern = 'Failed login for (?P<user>\S+) from (?P<ip>[0-9a-f.:]+)'
 file = { path = "/var/log/app/app.log" }
 ```
 
-`pattern` and `kind` go with `parser = "regex"`, and only with it. The syntax is the common one without look-around or backreferences ([full reference](https://docs.rs/regex/latest/regex/#syntax)), and matching takes time proportional to the line's length whatever the pattern.
+`pattern` and `kind` go with `parser = "regex"`, and only with it. The syntax is the common one without look-around or backreferences ([full reference](https://docs.rs/regex/latest/regex/#syntax)), and matching takes time proportional to the line's length whatever the pattern. That time can still be much longer than a built-in parser's: see [custom patterns](/internals/parsing/#custom-patterns).
 
 ## Permissions
 

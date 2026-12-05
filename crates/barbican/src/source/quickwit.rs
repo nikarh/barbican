@@ -24,6 +24,8 @@ pub struct Quickwit {
     pub message: String,
     pub headers: HeaderMap,
     pub delay: Duration,
+    /// The longest line taken.
+    pub max_line: usize,
 }
 
 #[derive(Deserialize)]
@@ -120,7 +122,7 @@ impl Store for Quickwit {
             let count = response.hits.hits.len();
             lines.extend(response.hits.hits.iter().filter_map(|h| self.line(h)));
             if count < PAGE {
-                super::pull::too_long(&mut lines, "Quickwit");
+                super::pull::too_long(&mut lines, self.max_line, "Quickwit");
                 return Ok(lines);
             }
             from += count;
@@ -190,6 +192,7 @@ mod tests {
             message: message.to_owned(),
             headers: HeaderMap::new(),
             delay: Duration::from_secs(65),
+            max_line: crate::lines::MAX,
         }
     }
 
@@ -267,6 +270,7 @@ mod tests {
             message: String::new(),
             headers: HeaderMap::new(),
             delay: Duration::from_secs(65),
+            max_line: crate::lines::MAX,
         };
         assert_eq!(
             quickwit.url().unwrap().as_str(),

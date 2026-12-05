@@ -2,7 +2,7 @@
 title: How the UI is protected
 description: Why the UI answers only an authenticating reverse proxy, why the hub runs in a container on a network of its own, and what local processes, LAN hosts and internet attackers can and cannot do.
 sidebar:
-  order: 4
+  order: 5
 ---
 
 The UI is full control over Barbican: whoever can use it can ban anyone, lift any ban, allow any address and rewrite every rule. It has no login of its own, because your reverse proxy already authenticates users better than a second password prompt would. So the work goes into making sure nothing but an authenticated user, through your reverse proxy, can reach it.

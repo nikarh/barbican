@@ -19,6 +19,8 @@ pub struct Loki {
     pub query: String,
     pub headers: HeaderMap,
     pub delay: Duration,
+    /// The longest line taken.
+    pub max_line: usize,
 }
 
 #[derive(Deserialize)]
@@ -153,7 +155,7 @@ impl Store for Loki {
             }
             // The next page starts at the last time, where it returns the lines of that time read here again.
             let Some(last) = last.filter(|_| count == LIMIT) else {
-                super::pull::too_long(&mut lines, "Loki");
+                super::pull::too_long(&mut lines, self.max_line, "Loki");
                 return Ok(lines);
             };
             if last == from {
@@ -244,6 +246,7 @@ pub mod tests {
             query: "{job=\"sshd\"}".to_owned(),
             headers: HeaderMap::new(),
             delay: Duration::from_secs(5),
+            max_line: crate::lines::MAX,
         }
     }
 
@@ -324,6 +327,7 @@ pub mod tests {
             query: "sshd".to_owned(),
             headers: HeaderMap::new(),
             delay: Duration::from_secs(5),
+            max_line: crate::lines::MAX,
         };
         let error = loki
             .window(&crate::app::http_client(), T, T + SECOND)
@@ -354,6 +358,7 @@ pub mod tests {
             query: "{}".to_owned(),
             headers,
             delay: Duration::from_secs(5),
+            max_line: crate::lines::MAX,
         };
         assert_eq!(
             loki.window(&crate::app::http_client(), T, T + SECOND).await,

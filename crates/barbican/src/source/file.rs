@@ -1,5 +1,5 @@
 //! A log file, followed across rotation (renamed or truncated). On its own thread with blocking reads, a line at a
-//! time (at most [`crate::lines::MAX`] of it held). The cursor is `<inode>:<offset>`: after a restart reading goes on there if the file is the same,
+//! time (at most `lines.max_kib` of it held). The cursor is `<inode>:<offset>`: after a restart reading goes on there if the file is the same,
 //! and starts at its end otherwise (lines without times can't be put in order with what was already read).
 
 use std::fs::File;
@@ -47,7 +47,7 @@ pub fn run(mut feeder: Feeder, path: &Path, handle: &tokio::runtime::Handle) {
         if file.seek(SeekFrom::Start(offset)).is_err() {
             continue;
         }
-        let mut reader = crate::lines::Reader::new(BufReader::new(file), crate::lines::MAX);
+        let mut reader = crate::lines::Reader::new(BufReader::new(file), feeder.max_line());
         feeder.connected();
         loop {
             match reader.next() {

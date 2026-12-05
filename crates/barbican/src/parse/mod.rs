@@ -204,8 +204,8 @@ mod tests {
         }
         // Parsing takes time in proportion to the line's length (sshd and Traefik's common log format are read by
         // hand, the regex crate never backtracks, serde_json stops at 128 levels of nesting): the worst of these
-        // takes some tens of microseconds in a release build. The bound leaves a wide margin for debug builds and
-        // slow machines; a parser that went quadratic would take a good part of a second.
+        // takes about a tenth of a millisecond in a release build. The bound leaves a wide margin for debug builds
+        // and slow machines; a parser that went quadratic would take seconds.
         assert!(
             worst.0 < std::time::Duration::from_millis(50),
             "{} took {:?} on hostile line {}",

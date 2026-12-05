@@ -42,6 +42,8 @@ pub struct Feeder {
     cursor_at: Instant,
     /// When a line too long to parse was last warned about.
     too_long_at: Option<Instant>,
+    /// The longest line parsed (`lines.max_kib`).
+    max_line: usize,
 }
 
 impl Feeder {
@@ -63,6 +65,7 @@ impl Feeder {
             all.insert(source.name.clone(), Arc::clone(&cursor));
         }
         Self {
+            max_line: app.config.lines.max(),
             app,
             name: source.name.clone(),
             prefilter,
@@ -87,7 +90,13 @@ impl Feeder {
         true
     }
 
-    /// Counts a line longer than [`crate::lines::MAX`], which isn't parsed; warns at most once a minute.
+    /// The longest line parsed: longer ones are skipped, with [`Self::too_long`].
+    #[must_use]
+    pub fn max_line(&self) -> usize {
+        self.max_line
+    }
+
+    /// Counts a line longer than [`Self::max_line`], which isn't parsed; warns at most once a minute.
     pub fn too_long(&mut self) {
         self.counters.lines.fetch_add(1, Ordering::Relaxed);
         if self
@@ -98,7 +107,7 @@ impl Feeder {
             tracing::warn!(
                 source = %self.name,
                 "Skipped a line longer than {} KiB (and any more within a minute)",
-                crate::lines::MAX / 1024
+                self.max_line / 1024
             );
         }
     }
@@ -292,7 +301,7 @@ pub fn start(app: &Arc<App>, tx: &mpsc::Sender<Hit>) -> Result<(), crate::parse:
                 tokio::spawn(victorialogs::run(feeder, url, query, headers));
             }
             input @ (Input::Loki { .. } | Input::Quickwit { .. }) => {
-                if let Some(store) = stores::LogStore::of(&input) {
+                if let Some(store) = stores::LogStore::of(&input, app.config.lines.max()) {
                     tokio::spawn(pull::run(feeder, store));
                 }
             }
