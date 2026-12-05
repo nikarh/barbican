@@ -129,6 +129,8 @@ socket_group = "barbican-ui"
 
 [edge]
 listen = "0.0.0.0:7380"
+# For an edge on this host. The service may write there (ReadWritePaths).
+socket = "/run/barbican-ui/edge.sock"
 [[edge.client]]
 name = "router"
 token = "e2e-router-token-0123456789"
@@ -379,6 +381,38 @@ pkill -f "edge-stranger.conf" || true
 pkill -f "edge-follower.conf" || true
 edge_gone() { ${RPC} edges.list | python3 -c 'import json,sys; sys.exit({x["name"]: x for x in json.load(sys.stdin)}["router"]["connected"])'; }
 if wait_until 10 edge_gone; then pass "and sees it go"; else fail "the edge still shows as connected"; fi
+# An edge on this host, through the agent's unix socket: only one made by the agent's user is spoken to.
+local_conf() { # <name> <uid>
+  cat <<EOF2
+config barbican 'main'
+	option dry_run '1'
+	option state '/tmp/edge-$1-state.json'
+	option status '/tmp/edge-$1-status.json'
+
+config upstream 'local'
+	option url 'unix:/run/barbican-ui/edge.sock'
+	option uid '$2'
+	option token 'e2e-router-token-0123456789'
+EOF2
+}
+agent_uid=$(stat -c %u /run/barbican-ui/edge.sock)
+local_conf local "${agent_uid}" >/tmp/edge-local.conf
+local_conf impostor 0 >/tmp/edge-impostor.conf
+rm -f /tmp/edge-local-* /tmp/edge-impostor-*
+for name in local impostor; do
+  setsid -f sh -c "exec ${DIR}/barbican-edge-ipset --config /tmp/edge-${name}.conf >/tmp/edge-${name}.log 2>&1" </dev/null
+done
+local_follows() { grep -q '"203.0.113.10"' /tmp/edge-local-status.json 2>/dev/null; }
+if wait_until 10 local_follows && wait_until 10 edge_seen; then
+  pass "an edge on this host follows through the unix socket"
+else
+  fail "the local edge: $(cat /tmp/edge-local.log)"
+fi
+mistrusted() { grep -q "not the agent's (0): not speaking to it" /tmp/edge-impostor.log 2>/dev/null; }
+if wait_until 10 mistrusted; then pass "a socket of another user than the configured one isn't spoken to"; else fail "the impostor check: $(cat /tmp/edge-impostor.log)"; fi
+pkill -f "edge-local.conf" || true
+pkill -f "edge-impostor.conf" || true
+wait_until 10 edge_gone || true
 lift 203.0.113.10
 
 say "downloads and blocklists (internet)"

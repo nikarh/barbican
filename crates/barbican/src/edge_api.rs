@@ -359,13 +359,13 @@ fn report(edge: &Edge, client: &str, connection: u64, status: &wire::Status<'_>)
 async fn connection<S: AsyncRead + AsyncWrite + Unpin + Send + 'static>(
     edge: Arc<Edge>,
     stream: S,
-    peer: SocketAddr,
+    peer: String,
 ) {
     let (mut r, mut w) = tokio::io::split(stream);
     let mut buf = Vec::new();
     // To an edge whose revision isn't known, or is 2, without what only later revisions read.
     let refuse = async |w: &mut tokio::io::WriteHalf<S>, reason: &str, edge: Option<Speaks>| {
-        tracing::warn!(address = %peer.ip(), reason, "Refused an edge");
+        tracing::warn!(address = %peer, reason, "Refused an edge");
         let mut out = Vec::new();
         wire::Refuse {
             reason,
@@ -416,11 +416,11 @@ async fn connection<S: AsyncRead + AsyncWrite + Unpin + Send + 'static>(
         lists: hello.lists,
         ipv6: hello.ipv6,
     };
-    tracing::info!(edge = %client, address = %peer.ip(), version = hello.version, revision = speaks.revision, "Edge connected");
+    tracing::info!(edge = %client, address = %peer, version = hello.version, revision = speaks.revision, "Edge connected");
     edge.update(&client, connection, |e| {
         e.connected = true;
         e.since = Some(now());
-        e.address = Some(peer.ip().to_string());
+        e.address = Some(peer.clone());
         e.seq = hello.seq;
         e.version = Some(hello.version.to_owned());
         e.backend = Some(hello.backend.to_owned());
@@ -455,7 +455,7 @@ async fn connection<S: AsyncRead + AsyncWrite + Unpin + Send + 'static>(
         }
     };
     pusher.abort();
-    tracing::info!(edge = %client, address = %peer.ip(), reason, "Edge disconnected");
+    tracing::info!(edge = %client, address = %peer, reason, "Edge disconnected");
     edge.update(&client, connection, |e| {
         e.connected = false;
         e.since = Some(now());
@@ -517,9 +517,71 @@ pub async fn serve(app: Arc<App>, config: &crate::config::Edge) -> Result<(), St
         }
         tokens.insert(token, client.name.clone());
     }
-    let identity = identity(&app.config, config, true)?;
+    let edge = Arc::new(Edge {
+        app,
+        tokens,
+        connections: AtomicU64::new(0),
+        current: std::sync::Mutex::new(HashMap::new()),
+        list: std::sync::Mutex::new(Vec::new()),
+    });
+    let local = match &config.socket {
+        Some(path) => {
+            let listener = bind_socket(path)?;
+            tracing::info!(socket = %path.display(), "Edge API listening");
+            Some(tokio::spawn(serve_local(Arc::clone(&edge), listener)))
+        }
+        None => None,
+    };
+    let Some(listen) = config.listen else {
+        // Only the socket: it serves until the process ends.
+        return match local {
+            Some(task) => task.await.map_err(|e| e.to_string()),
+            None => Ok(()),
+        };
+    };
+    serve_tls(edge, config, listen).await
+}
+
+/// The unix socket the edge API is served on for an edge on this host, replacing one left by an earlier run.
+/// Anyone who can reach it may connect (mode 0666): the directory it is in decides who can, the token who may
+/// follow. The edge checks that the socket belongs to the agent's user before it sends its token.
+fn bind_socket(path: &Path) -> Result<tokio::net::UnixListener, String> {
+    use std::os::unix::fs::PermissionsExt;
+    let at = |e: std::io::Error| format!("edge.socket {}: {e}", path.display());
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir).map_err(at)?;
+    }
+    match std::fs::remove_file(path) {
+        Ok(()) => {}
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        Err(e) => return Err(at(e)),
+    }
+    let listener = tokio::net::UnixListener::bind(path).map_err(at)?;
+    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o666)).map_err(at)?;
+    Ok(listener)
+}
+
+async fn serve_local(edge: Arc<Edge>, listener: tokio::net::UnixListener) {
+    loop {
+        let Ok((stream, _)) = listener.accept().await else {
+            tokio::time::sleep(Duration::from_millis(100)).await;
+            continue;
+        };
+        let edge = Arc::clone(&edge);
+        tokio::spawn(async move {
+            connection(edge, stream, "this host (unix socket)".to_owned()).await;
+        });
+    }
+}
+
+async fn serve_tls(
+    edge: Arc<Edge>,
+    config: &crate::config::Edge,
+    listen: SocketAddr,
+) -> Result<(), String> {
+    let identity = identity(&edge.app.config, config, true)?;
     tracing::info!(fingerprint = %identity.fingerprint, "Edge API certificate");
-    let _ = app.edge_fingerprint.set(identity.fingerprint.clone());
+    let _ = edge.app.edge_fingerprint.set(identity.fingerprint.clone());
     let tls = rustls::ServerConfig::builder_with_provider(Arc::new(
         rustls::crypto::aws_lc_rs::default_provider(),
     ))
@@ -529,14 +591,7 @@ pub async fn serve(app: Arc<App>, config: &crate::config::Edge) -> Result<(), St
     .with_single_cert(identity.certs, identity.key)
     .map_err(|e| format!("the edge API's certificate: {e}"))?;
     let acceptor = tokio_rustls::TlsAcceptor::from(Arc::new(tls));
-    let edge = Arc::new(Edge {
-        app,
-        tokens,
-        connections: AtomicU64::new(0),
-        current: std::sync::Mutex::new(HashMap::new()),
-        list: std::sync::Mutex::new(Vec::new()),
-    });
-    let listener = crate::run::bind(config.listen, "Edge API (TLS)").await;
+    let listener = crate::run::bind(listen, "Edge API (TLS)").await;
     loop {
         let Ok((tcp, peer)) = listener.accept().await else {
             tokio::time::sleep(Duration::from_millis(100)).await;
@@ -550,7 +605,7 @@ pub async fn serve(app: Arc<App>, config: &crate::config::Edge) -> Result<(), St
             else {
                 return;
             };
-            connection(edge, stream, peer).await;
+            connection(edge, stream, peer.ip().to_string()).await;
         });
     }
 }

@@ -70,8 +70,16 @@ pub struct Upstream {
     pub name: String,
     pub url: String,
     pub token: String,
-    /// SHA-256 of the agent's TLS certificate.
-    pub fingerprint: String,
+    /// How the agent is recognised: by its certificate over TLS, by its user over a unix socket.
+    pub trust: Trust,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Trust {
+    /// SHA-256 of the agent's TLS certificate (`https://`).
+    Fingerprint(String),
+    /// The user the agent runs as, who made its socket (`unix:`).
+    Uid(u32),
 }
 
 #[derive(Debug, Clone)]
@@ -121,21 +129,36 @@ pub fn load_config(path: &Path, defaults: &Defaults) -> Result<Config, String> {
             .ok_or_else(|| format!("upstream {name}: no url"))?
             .trim_end_matches('/')
             .to_owned();
-        if !url.starts_with("https://") {
+        let trust = if crate::link::unix_path(&url).is_some() {
+            // The agent on this host, without TLS: the kernel says who made the socket.
+            let uid = s
+                .option("uid")
+                .ok_or_else(|| {
+                    format!(
+                        "upstream {name}: a unix: URL needs `uid`, the user the agent runs as (only a socket \
+                         made by it is trusted)"
+                    )
+                })?
+                .parse()
+                .map_err(|_| format!("upstream {name}: uid is a number"))?;
+            Trust::Uid(uid)
+        } else if url.starts_with("https://") {
+            let fingerprint = s
+                .option("fingerprint")
+                .ok_or_else(|| {
+                    format!(
+                        "upstream {name}: no fingerprint (barbican edge-fingerprint prints the agent's)"
+                    )
+                })?
+                .to_owned();
+            crate::link::parse_fingerprint(&fingerprint)
+                .map_err(|e| format!("upstream {name}: {e}"))?;
+            Trust::Fingerprint(fingerprint)
+        } else {
             return Err(format!(
-                "upstream {name}: only https:// URLs (the edge API is TLS only)"
+                "upstream {name}: https:// (an agent's TLS edge API) or unix: (its socket on this host) only"
             ));
-        }
-        let fingerprint = s
-            .option("fingerprint")
-            .ok_or_else(|| {
-                format!(
-                    "upstream {name}: no fingerprint (barbican edge-fingerprint prints the agent's)"
-                )
-            })?
-            .to_owned();
-        crate::link::parse_fingerprint(&fingerprint)
-            .map_err(|e| format!("upstream {name}: {e}"))?;
+        };
         let token = match (s.option("token"), s.option("token_file")) {
             (Some(t), _) => t.to_owned(),
             (None, Some(f)) => std::fs::read_to_string(f)
@@ -148,7 +171,7 @@ pub fn load_config(path: &Path, defaults: &Defaults) -> Result<Config, String> {
             name,
             url,
             token,
-            fingerprint,
+            trust,
         });
     }
     Ok(Config {
@@ -308,7 +331,11 @@ struct Follow {
 /// Follows one upstream: stays connected, passes on what the agent pushes, and sends what the daemon has for it.
 /// Connects again when the connection fails, backing off while it keeps failing.
 fn follow(f: &Follow) {
-    let client = match crate::link::Client::new(&f.upstream.url, &f.upstream.fingerprint) {
+    let client = match &f.upstream.trust {
+        Trust::Fingerprint(fp) => crate::link::Client::new(&f.upstream.url, fp),
+        Trust::Uid(uid) => crate::link::Client::unix(&f.upstream.url, *uid),
+    };
+    let client = match client {
         Ok(c) => c,
         Err(e) => {
             let _ = f.tx.send(Message::Failed(f.index, e));
@@ -1250,6 +1277,26 @@ mod tests {
         )
         .unwrap();
         assert!(load_config(&path, &DEFAULTS).is_err());
+
+        // The agent on this host, over its socket: recognised by its user, not a certificate.
+        std::fs::write(
+            &path,
+            "config upstream 'local'\n\toption url 'unix:///run/barbican/edge.sock'\n\toption uid '65534'\n\toption token 'a'\n",
+        )
+        .unwrap();
+        let c = load_config(&path, &DEFAULTS).unwrap();
+        assert_eq!(c.upstreams[0].trust, Trust::Uid(65_534));
+        assert_eq!(c.apply_interval, Duration::from_millis(300));
+        for broken in [
+            // No uid.
+            "config upstream\n\toption url 'unix:/run/barbican/edge.sock'\n\toption token 'a'\n",
+            "config upstream\n\toption url 'unix:/run/barbican/edge.sock'\n\toption uid 'nobody'\n\toption token 'a'\n",
+            // Plain HTTP.
+            "config upstream\n\toption url 'http://192.0.2.10:7380'\n\toption token 'a'\n",
+        ] {
+            std::fs::write(&path, broken).unwrap();
+            assert!(load_config(&path, &DEFAULTS).is_err(), "{broken}");
+        }
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }

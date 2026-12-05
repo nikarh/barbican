@@ -47,7 +47,8 @@ container's log. It checks that:
 - after a reboot (the table deleted), the blocks are back by the time the agent reports ready;
 - the edge API is TLS only, serves the certificate `edge-fingerprint` names, refuses an edge with an unknown token,
   gives an edge the whole state, and the agent sees that edge (connected, in dry run, with its blocks) through the
-  RPC, and sees it go;
+  RPC, and sees it go; an edge on the same host follows through the agent's unix socket, and one configured with
+  another user than the socket's owner doesn't send it its token;
 - with the UI on a unix socket, the image's UI proxy, run read-only, without capabilities, as nobody with the
   `barbican-ui` group, serves the UI and reaches the agent (bans and lifts through it, also after the agent
   restarts), the Origin check still holds, and a container without the group is refused.

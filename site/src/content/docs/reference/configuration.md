@@ -58,8 +58,9 @@ Without `[edge]` no edge can follow this agent. See [Edge agents](/edge/overview
 
 | Setting | Default | |
 | --- | --- | --- |
-| `listen` | | The address of the edge API, TLS only, such as `0.0.0.0:7380` |
-| `cert`, `key` | made on the first start | Its TLS certificate and key (PEM), both or neither. Without them, a self-signed pair is made next to the database (`edge-cert.pem`, `edge-key.pem`); edges pin it by its fingerprint (`barbican edge-fingerprint`) |
+| `listen` | | The address of the edge API for edges on other machines, TLS only, such as `0.0.0.0:7380` |
+| `socket` | | A unix socket the edge API is served on too, without TLS, for an edge on the same host, such as `/run/barbican/edge.sock`. Anyone who can reach the socket may connect (mode 0666): its directory decides who can, a client's token who may follow. The edge checks that the socket belongs to the agent's user. At least one of `listen` and `socket` |
+| `cert`, `key` | made on the first start | With `listen`: its TLS certificate and key (PEM), both or neither. Without them, a self-signed pair is made next to the database (`edge-cert.pem`, `edge-key.pem`); edges pin it by its fingerprint (`barbican edge-fingerprint`) |
 | `client` | | `[[edge.client]]` tables, one per edge |
 
 Each `[[edge.client]]`:
