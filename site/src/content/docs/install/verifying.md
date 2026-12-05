@@ -2,7 +2,7 @@
 title: Verifying downloads
 description: Checking release files against their signed checksums, and what each release file is.
 sidebar:
-  order: 7
+  order: 8
 ---
 
 Every release (and the `latest` pre-release built from `main`) has `SHA256SUMS`, the checksums of all its files, and `SHA256SUMS.asc`, their detached GPG signature. The signing key is "barbican releases", fingerprint `2DED94B14E12F49939656D6611E3B0A85A53607A` (ed25519), published in the repository as [`docs/signing-key.asc`](https://github.com/nikarh/barbican/blob/main/docs/signing-key.asc).

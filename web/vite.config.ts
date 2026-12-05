@@ -4,8 +4,8 @@ import { brotliCompressSync, constants, gzipSync } from 'node:zlib'
 import { defineConfig, type Plugin } from 'vite'
 import react from '@vitejs/plugin-react'
 
-/** Writes a brotli (`.br`) and a gzip (`.gz`) copy next to each text file of the build, for the agent and the UI
- * proxy to send instead of the file to browsers that accept them. Only where it saves something worth a request. */
+/** Writes a brotli (`.br`) and a gzip (`.gz`) copy next to each text file of the build, for the hub to send
+ * instead of the file to browsers that accept them. Only where it saves something worth a request. */
 function precompress(): Plugin {
   const text = /\.(html|js|mjs|css|svg|json|webmanifest|txt)$/u
   let outDir = ''
@@ -38,12 +38,8 @@ function precompress(): Plugin {
   }
 }
 
-// The agent serves the UI only on a unix socket (ui.socket): dev/ui.sock by default, as dev/config.toml sets it.
-const socketPath = resolve(
-  import.meta.dirname,
-  '..',
-  process.env.BARBICAN_UI_SOCKET ?? 'dev/ui.sock',
-)
+// The hub's UI address in development (dev/config.toml: listen = "127.0.0.1:8080", trusted_proxies = ["127.0.0.1"]).
+const hub = process.env.BARBICAN_UI ?? 'http://127.0.0.1:8080'
 
 // https://vite.dev/config/
 export default defineConfig({
@@ -61,8 +57,8 @@ export default defineConfig({
     chunkSizeWarningLimit: 2500,
   },
   server: {
-    // The agent checks that a WebSocket's Origin matches its Host, so the Host isn't rewritten.
-    // host and port only fill the type: a socketPath is what the connection uses.
-    proxy: { '/api': { target: { socketPath, host: 'localhost', port: 80 }, ws: true } },
+    // The hub checks that a WebSocket's Origin matches its Host, so the Host isn't rewritten. It answers only its
+    // trusted proxies: this server connects from 127.0.0.1.
+    proxy: { '/api': { target: hub, ws: true }, '/healthz': { target: hub } },
   },
 })

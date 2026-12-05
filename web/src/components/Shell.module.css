@@ -84,7 +84,7 @@
   border: 1px solid color-mix(in srgb, var(--status-warn) 45%, transparent);
 }
 
-/* The version: a chip that opens the versions of the agent and the UI proxy. */
+/* The version: a chip that opens the full version. */
 .version {
   position: relative;
   display: inline-flex;
@@ -124,11 +124,6 @@
   outline-offset: 2px;
 }
 
-.version[data-mismatch] {
-  color: var(--status-warn);
-  border-color: color-mix(in srgb, var(--status-warn) 60%, transparent);
-}
-
 .versionPopover {
   max-width: calc(100vw - 24px);
   font-size: 12.5px;
@@ -152,11 +147,6 @@
   color: var(--ink);
   font-family: var(--mantine-font-family-monospace);
   white-space: nowrap;
-}
-
-.versionWarning {
-  margin: 8px 0 0;
-  color: var(--status-warn);
 }
 
 .connection {

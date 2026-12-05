@@ -2,7 +2,7 @@
 title: Routers without nftables
 description: barbican-edge-ipset, for Asuswrt-Merlin and other firmware with iptables and ipset instead of nftables.
 sidebar:
-  order: 6
+  order: 7
 ---
 
 Some router firmware runs kernels without nftables: Asuswrt-Merlin, and firmware based on older Linux kernels. `barbican-edge-ipset` does what [barbican-edge](/install/openwrt/) does with iptables and ipset instead: a chain in the mangle table, jumped to first in PREROUTING (before NAT), and ipsets with what is blocked. It needs `iptables` with the `conntrack` and `set` matches, and `ipset`.

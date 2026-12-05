@@ -4,8 +4,9 @@
 # Attackers live in network namespaces routed from the VM: `att` has 203.0.113.10 and 1.0.1.10 (an address the
 # geolocation database puts in China), `by` (a bystander) has 198.51.100.10. The VM serves HTTP on 203.0.113.1:8080
 # and 198.51.100.1:8080; `att` serves HTTP on 203.0.113.10:9000. barbican runs as the systemd service, reading a
-# Traefik access log (a file), the journal and a container's log; at the end its UI moves to a unix socket, for the
-# image's UI proxy in a container.
+# Traefik access log (a file), the journal and a container's log; it serves its UI on 127.0.0.1:7381, which trusts
+# 127.0.0.1 as its proxy (rpc.py's default). At the end the hub runs in a container from the image, and barbican-edge
+# on the host applies its blocks.
 set -euo pipefail
 
 DIR=/opt/barbican
@@ -124,13 +125,13 @@ setup_barbican() {
   chmod 0644 "${LOG}"
   cat >/etc/barbican/config.toml <<'EOF'
 [ui]
-socket = "/run/barbican-ui/ui.sock"
-socket_group = "barbican-ui"
+listen = "127.0.0.1:7381"
+trusted_proxies = ["127.0.0.1"]
 
 [edge]
 listen = "0.0.0.0:7380"
-# For an edge on this host. The service may write there (ReadWritePaths).
-socket = "/run/barbican-ui/edge.sock"
+# For an edge on this host, in the service's RuntimeDirectory.
+socket = "/run/barbican/edge.sock"
 [[edge.client]]
 name = "router"
 token = "e2e-router-token-0123456789"
@@ -158,10 +159,6 @@ name = "container"
 parser = "sshd"
 docker = { container = "e2e-logger" }
 EOF
-  install -D -m 0644 "${DIR}/barbican.sysusers" /etc/sysusers.d/barbican.conf
-  systemd-sysusers
-  install -D -m 0644 "${DIR}/barbican.tmpfiles" /etc/tmpfiles.d/barbican.conf
-  systemd-tmpfiles --create barbican.conf
   sed "s#^ExecStart=.*#ExecStart=${DIR}/barbican#" "${DIR}/barbican.service" >/etc/systemd/system/barbican.service
   mkdir -p /etc/systemd/system/barbican.service.d
   printf '[Service]\nSupplementaryGroups=systemd-journal docker\nEnvironment=RUST_LOG=barbican=debug\n' \
@@ -390,12 +387,12 @@ config barbican 'main'
 	option status '/tmp/edge-$1-status.json'
 
 config upstream 'local'
-	option url 'unix:/run/barbican-ui/edge.sock'
+	option url 'unix:/run/barbican/edge.sock'
 	option uid '$2'
 	option token 'e2e-router-token-0123456789'
 EOF2
 }
-agent_uid=$(stat -c %u /run/barbican-ui/edge.sock)
+agent_uid=$(stat -c %u /run/barbican/edge.sock)
 local_conf local "${agent_uid}" >/tmp/edge-local.conf
 local_conf impostor 0 >/tmp/edge-impostor.conf
 rm -f /tmp/edge-local-* /tmp/edge-impostor-*
@@ -417,15 +414,12 @@ wait_until 10 edge_gone || true
 say "the edge's unit (barbican-edge.service)"
 # As packaged, with a table of its own beside the agent's.
 sed "s#/usr/bin/barbican-edge#${DIR}/barbican-edge#" "${DIR}/barbican-edge.service" >/etc/systemd/system/barbican-edge.service
-# The agent's socket is in the UI's directory, which only barbican-ui may enter: a drop-in, as in the docs.
-mkdir -p /etc/systemd/system/barbican-edge.service.d
-printf '[Service]\nSupplementaryGroups=barbican-ui\n' >/etc/systemd/system/barbican-edge.service.d/group.conf
 host_conf() { # <url>
   sed "s/option table 'barbican'/option table 'barbican_host'/" "${DIR}/edge.conf"
   printf "\nconfig upstream 'local'\n\toption url '%s'\n\toption uid '%s'\n\toption token 'e2e-router-token-0123456789'\n" \
     "$1" "${agent_uid}"
 }
-host_conf unix:/run/barbican-ui/edge.sock >/etc/barbican/edge.conf
+host_conf unix:/run/barbican/edge.sock >/etc/barbican/edge.conf
 chmod 0600 /etc/barbican/edge.conf
 systemctl daemon-reload
 host_blocks() { nft get element inet barbican_host host4 '{ 203.0.113.10 }' >/dev/null 2>&1; }
@@ -448,7 +442,7 @@ else
 fi
 # No agent to reach: the blocks come back from the saved state as the unit starts, before it is up.
 nft delete table inet barbican_host
-host_conf unix:/run/barbican-ui/missing.sock >/etc/barbican/edge.conf
+host_conf unix:/run/barbican/missing.sock >/etc/barbican/edge.conf
 if systemctl start barbican-edge && host_blocks; then pass "starting puts the saved blocks back first"; else fail "not restored: $(journalctl -u barbican-edge -n 20 --no-pager)"; fi
 systemctl stop barbican-edge
 if "${DIR}/barbican-edge" --config /etc/barbican/edge.conf remove && ! nft list table inet barbican_host >/dev/null 2>&1; then
@@ -456,7 +450,7 @@ if "${DIR}/barbican-edge" --config /etc/barbican/edge.conf remove && ! nft list 
 else
   fail "the table is still there"
 fi
-rm -rf /etc/systemd/system/barbican-edge.service /etc/systemd/system/barbican-edge.service.d /etc/barbican/edge.conf
+rm -f /etc/systemd/system/barbican-edge.service /etc/barbican/edge.conf
 systemctl daemon-reload
 lift 203.0.113.10
 
@@ -574,117 +568,154 @@ rm -f /etc/systemd/system/barbican.service.d/dry-run.conf
 systemctl daemon-reload
 systemctl restart barbican
 
-say "the UI's socket"
-# Ready (sd_notify) comes before the UI's socket is bound.
-socket_ready() { [[ $(stat -c '%a %G' /run/barbican-ui/ui.sock 2>/dev/null) == "660 barbican-ui" ]]; }
-if wait_until 10 socket_ready; then
-  pass "the UI's socket is barbican-ui's alone (0660)"
-else
-  fail "the socket: $(ls -la /run/barbican-ui 2>&1)"
-fi
-if ! sudo -u nobody test -x /run/barbican-ui; then pass "others can't enter its directory"; else fail "/run/barbican-ui is open to others"; fi
-if ! ss -Hltn | grep -q ':7381 '; then pass "no UI port"; else fail "the UI listens on a TCP port"; fi
-# A member through a supplementary group (as a container with group_add): let in.
-id e2e-ui-member >/dev/null 2>&1 || useradd -M -s /usr/sbin/nologin -G barbican-ui e2e-ui-member
-if sudo -u e2e-ui-member python3 "${DIR}/rpc.py" meta.get >/dev/null 2>&1; then
-  pass "a member of barbican-ui (supplementary group) may use the socket"
-else
-  fail "a member of barbican-ui was refused"
-fi
-# Someone else, even when the file's mode would let them: the agent checks the peer's credentials itself.
-since=$(date '+%F %T')
-chmod 0711 /run/barbican-ui
-chmod 0666 /run/barbican-ui/ui.sock
-if ! sudo -u nobody python3 "${DIR}/rpc.py" meta.get >/dev/null 2>&1 \
-  && journalctl -u barbican --since "${since}" | grep -q "Refused a connection to the UI socket"; then
-  pass "anyone else is refused on their credentials, whatever the socket's mode"
-else
-  fail "a stranger got through the socket ($(journalctl -u barbican --since "${since}" | tail -3))"
-fi
-chmod 2770 /run/barbican-ui
-chmod 0660 /run/barbican-ui/ui.sock
-if ${RPC} meta.get >/dev/null; then pass "root may use it"; else fail "root was refused"; fi
-printf '[ui]\nlisten = "127.0.0.1:7381"\n' >/tmp/ui-listen.toml
-# It exits with an error: the output first, then what it says (pipefail would fail a pipeline on that exit).
-refused=$(timeout 10 "${DIR}/barbican" --dry-run --config /tmp/ui-listen.toml 2>&1 || true)
-if grep -q 'ui.listen is no longer supported' <<<"${refused}"; then
-  pass "a configuration with ui.listen is refused, and says why"
-else
-  fail "ui.listen wasn't refused"
-fi
-rm -f /tmp/ui-listen.toml
+say "the hub in a container, an edge on the host"
+# The host's hub stops: the one in the container decides, without any privilege, and barbican-edge applies.
+systemctl stop barbican
+nft delete table inet barbican 2>/dev/null || true
+image=/tmp/hub-image
+rm -rf "${image}"
+mkdir -p "${image}/ci-rootfs/amd64" "${image}/ci-rootfs/state/var/lib/barbican" "${image}/ci-rootfs/state/run/barbican"
+install -m 0755 "${DIR}/barbican" "${image}/ci-rootfs/amd64/barbican"
+install -D -m 0644 /etc/ssl/certs/ca-certificates.crt "${image}/ci-rootfs/amd64/etc/ssl/certs/ca-certificates.crt"
+docker build -q -f "${DIR}/Dockerfile.ci" -t barbican-e2e "${image}" >/dev/null
+hub=/srv/e2e-hub
+rm -rf "${hub}"
+mkdir -p "${hub}/data" "${hub}/run"
+chown 65534:65534 "${hub}/data" "${hub}/run"
+# A trusted proxy is required; here every address is one (the checks reach the container through a published port).
+cat >"${hub}/config.toml" <<'EOF'
+[ui]
+trusted_proxies = ["0.0.0.0/0", "::/0"]
 
-say "the UI in a container"
-mkdir -p /tmp/ui-image/ci-rootfs/amd64
-install -m 0755 "${DIR}/barbican" /tmp/ui-image/ci-rootfs/amd64/barbican
-docker build -q -f "${DIR}/Dockerfile.ci" -t barbican-e2e-ui /tmp/ui-image >/dev/null
-gid=$(getent group barbican-ui | cut -d: -f3)
-ui_container() { # <name> <port> [docker run options]
-  local name=$1 port=$2
-  shift 2
+[edge]
+socket = "/run/barbican/edge.sock"
+[[edge.client]]
+name = "host"
+token = "e2e-host-token-0123456789"
+
+[firewall]
+enabled = false
+
+[geoip]
+country = "/opt/barbican/dbip-country-lite.mmdb"
+download = false
+
+[[source]]
+name = "web"
+parser = "traefik"
+file = { path = "/var/log/e2e/access.log" }
+EOF
+hub_container() { # <name> <port> <config> <data dir> [docker run options]
+  local name=$1 port=$2 config=$3 data=$4
+  shift 4
   docker rm -f "${name}" >/dev/null 2>&1 || true
-  docker run -d --name "${name}" --read-only --cap-drop=ALL --security-opt no-new-privileges --user 65534:65534 \
-    -v /run/barbican-ui:/run/barbican-ui:ro -p "127.0.0.1:${port}:8080" "$@" barbican-e2e-ui >/dev/null
+  docker run -d --name "${name}" --read-only --cap-drop=ALL --security-opt no-new-privileges \
+    -v "${config}:/etc/barbican/config.toml:ro" -v "${data}:/var/lib/barbican" \
+    -v /var/log/e2e:/var/log/e2e:ro -v "${DIR}/dbip-country-lite.mmdb:/opt/barbican/dbip-country-lite.mmdb:ro" \
+    -p "127.0.0.1:${port}:8080" "$@" barbican-e2e >/dev/null
 }
-# A trusted proxy is required; here every address is one (the tests reach the containers through published ports).
-any_proxy=(-e BARBICAN_TRUSTED_PROXIES=0.0.0.0/0,::/0)
-ui_container e2e-ui 7382 --group-add "${gid}" "${any_proxy[@]}"
-ui_container e2e-ui-stranger 7383 "${any_proxy[@]}"
-# Only what an authenticating proxy forwarded: from its address, with the user it authenticated.
-ui_container e2e-ui-gated 7384 --group-add "${gid}" "${any_proxy[@]}" -e BARBICAN_USER_HEADER=Remote-User
-ui_container e2e-ui-elsewhere 7385 --group-add "${gid}" -e BARBICAN_TRUSTED_PROXIES=192.0.2.1/32 -e BARBICAN_USER_HEADER=Remote-User
-UI="python3 ${DIR}/rpc.py --url ws://127.0.0.1:7382/api/ws"
-healthy() { docker exec e2e-ui /barbican healthcheck; }
-if wait_until 10 healthy; then pass "the container is healthy (read-only, no capabilities, nobody)"; else fail "unhealthy: $(docker logs e2e-ui 2>&1 | tail -5)"; fi
+hub_container e2e-hub 7382 "${hub}/config.toml" "${hub}/data" -v "${hub}/run:/run/barbican"
+HUB="python3 ${DIR}/rpc.py --url ws://127.0.0.1:7382/api/ws"
+healthy() { docker exec e2e-hub /barbican healthcheck; }
+if wait_until 15 healthy; then pass "the container is healthy (read-only, no capabilities, nobody)"; else fail "unhealthy: $(docker logs e2e-hub 2>&1 | tail -5)"; fi
 if [[ $(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:7382/) == 200 ]]; then pass "it serves the UI"; else fail "no UI page"; fi
-${UI} ban.create '{"net": "203.0.113.10", "secs": 3600, "reason": "e2e ui container"}' >/dev/null || true
-if wait_until 5 att_blocked; then pass "a ban made through the container blocks"; else fail "the container's API doesn't reach the agent"; fi
+
+# The edge's unit, as packaged, following the hub through the socket the container makes.
+sed "s#/usr/bin/barbican-edge#${DIR}/barbican-edge#" "${DIR}/barbican-edge.service" >/etc/systemd/system/barbican-edge.service
+{
+  cat "${DIR}/edge.conf"
+  printf "\nconfig upstream 'hub'\n\toption url 'unix:%s/run/edge.sock'\n\toption uid '65534'\n\toption token 'e2e-host-token-0123456789'\n" "${hub}"
+} >/etc/barbican/edge.conf
+chmod 0600 /etc/barbican/edge.conf
+systemctl daemon-reload
+systemctl start barbican-edge
+hub_edge() {
+  ${HUB} edges.list | python3 -c 'import json,sys
+e = {x["name"]: x for x in json.load(sys.stdin)}["host"]
+sys.exit(not e["connected"])' 2>/dev/null
+}
+if wait_until 15 hub_edge; then pass "the edge on the host follows the hub in the container"; else fail "the edge: $(journalctl -u barbican-edge -n 10 --no-pager)"; fi
+probe 203.0.113.10
+if wait_until 5 att_blocked; then pass "a probe the hub reads in the log is blocked by the edge"; else fail "the prober still gets through"; fi
+if by; then pass "others still get through"; else fail "a bystander is blocked"; fi
+hub_ban_id() {
+  ${HUB} bans.list '{"active": true}' | python3 -c 'import json,sys
+print(next(b["id"] for b in json.load(sys.stdin)["rows"] if b["net"] == "203.0.113.10"))'
+}
+${HUB} ban.lift "{\"id\": $(hub_ban_id)}" >/dev/null
+if wait_until 5 att; then pass "a lift through the hub's UI reaches the host's firewall"; else fail "still blocked after the lift"; fi
+${HUB} ban.create '{"net": "203.0.113.10", "secs": 3600, "reason": "e2e hub container"}' >/dev/null
+if wait_until 5 att_blocked; then pass "and so does a ban"; else fail "a ban through the hub's UI doesn't block"; fi
 ws() { # <port> [curl options]: the status of a WebSocket handshake
   local port=$1
   shift
   curl -s -o /dev/null -w '%{http_code}' -m 3 "$@" -H 'Connection: Upgrade' -H 'Upgrade: websocket' \
     -H 'Sec-WebSocket-Version: 13' -H 'Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==' "http://127.0.0.1:${port}/api/ws" || true
 }
-if [[ $(ws 7382 -H 'Origin: https://elsewhere.example') == 403 ]]; then pass "the agent still refuses another site's WebSocket"; else fail "a cross-site WebSocket got through the proxy"; fi
-if [[ $(ws 7383) == 502 ]]; then pass "a container without the group can't use the socket"; else fail "a container without barbican-ui reached the agent"; fi
-code() { curl -s -o /dev/null -w '%{http_code}' -m 3 "$@" || true; }
-gated_up() { [[ $(code http://127.0.0.1:7384/healthz) == 200 ]]; }
-wait_until 10 gated_up || true
-if [[ $(code http://127.0.0.1:7384/) == 403 && $(ws 7384) == 403 && $(code http://127.0.0.1:7384/api/proxy) == 403 ]]; then
-  pass "with a trusted proxy set, a request without a user is refused (page, WebSocket, status)"
+if [[ $(ws 7382 -H 'Origin: https://elsewhere.example') == 403 ]]; then pass "the hub refuses another site's WebSocket"; else fail "a cross-site WebSocket got through"; fi
+docker restart e2e-hub >/dev/null
+reconnects() { ${HUB} bans.list '{"active": true}' >/dev/null 2>&1 && hub_edge; }
+if wait_until 20 reconnects && att_blocked; then
+  pass "after the hub restarts, the UI and the edge are back, and the block held meanwhile"
 else
-  fail "the gated proxy let a request without a user through"
+  fail "after the restart: $(journalctl -u barbican-edge -n 5 --no-pager)"
+fi
+
+# The gate, on hubs of their own: only what an authenticating proxy forwarded, from its address, naming its user.
+mkdir -p "${hub}/gated" "${hub}/elsewhere"
+chown 65534:65534 "${hub}/gated" "${hub}/elsewhere"
+gated_config() { # <trusted proxy>
+  printf '[ui]\ntrusted_proxies = [%s]\nuser_header = "Remote-User"\n[firewall]\nenabled = false\n[geoip]\ndownload = false\n' "$1"
+}
+gated_config '"0.0.0.0/0", "::/0"' >"${hub}/gated.toml"
+gated_config '"192.0.2.1"' >"${hub}/elsewhere.toml"
+hub_container e2e-hub-gated 7384 "${hub}/gated.toml" "${hub}/gated"
+hub_container e2e-hub-elsewhere 7385 "${hub}/elsewhere.toml" "${hub}/elsewhere"
+code() { curl -s -o /dev/null -w '%{http_code}' -m 3 "$@" || true; }
+gated_up() { [[ $(code http://127.0.0.1:7384/healthz) == 200 && $(code http://127.0.0.1:7385/healthz) == 200 ]]; }
+wait_until 15 gated_up || true
+if [[ $(code http://127.0.0.1:7384/) == 403 && $(ws 7384) == 403 ]]; then
+  pass "a request without a user is refused (page, WebSocket)"
+else
+  fail "a request without a user got through"
 fi
 if [[ $(code -H 'Remote-User: alice' http://127.0.0.1:7384/) == 200 ]] \
   && python3 "${DIR}/rpc.py" --url ws://127.0.0.1:7384/api/ws -H 'Remote-User: alice' meta.get >/dev/null; then
   pass "a request a trusted proxy forwarded with its user passes, the WebSocket too"
 else
-  fail "the gated proxy refused a forwarded request"
+  fail "a forwarded request was refused"
 fi
 if [[ $(code -H 'Remote-User: alice' http://127.0.0.1:7385/) == 403 && $(code http://127.0.0.1:7385/healthz) == 200 ]]; then
   pass "from an address that isn't the trusted proxy: refused, but the healthcheck answers"
 else
-  fail "an untrusted address got through the gated proxy"
+  fail "an untrusted address got through"
 fi
-docker rm -f e2e-ui-unguarded >/dev/null 2>&1 || true
-unguarded=$(timeout 10 docker run --rm --name e2e-ui-unguarded --read-only --cap-drop=ALL --user 65534:65534 barbican-e2e-ui 2>&1 || true)
-if grep -q -- '--trusted-proxy is required' <<<"${unguarded}"; then
-  pass "without a trusted proxy the UI proxy refuses to start"
+# What the UI asks when its WebSocket fails, to say why: the gate's refusal, or the hub past it.
+refusal=$(curl -s -m 3 -H 'Remote-User: alice' http://127.0.0.1:7385/api/ws || true)
+if [[ ${refusal} == forbidden && $(code -H 'Remote-User: alice' http://127.0.0.1:7384/api/ws) == 400 ]]; then
+  pass "a plain GET of the WebSocket's path tells the gate's refusal from the hub past it"
 else
-  fail "the UI proxy started without a trusted proxy"
+  fail "api/ws answers ${refusal:-nothing} and $(code -H 'Remote-User: alice' http://127.0.0.1:7384/api/ws)"
 fi
-systemctl restart barbican
-reconnects() { ${UI} bans.list '{"active": true}' >/dev/null 2>&1; }
-if wait_until 10 reconnects; then pass "the container reaches the agent again after it restarted"; else fail "lost the agent after its restart"; fi
-id=$(${UI} bans.list '{"active": true}' | python3 -c 'import json,sys; print([b["id"] for b in json.load(sys.stdin)["rows"] if b["net"]=="203.0.113.10"][0])')
-${UI} ban.lift "{\"id\": ${id}}" >/dev/null
-if wait_until 5 att; then pass "a lift through the container"; else fail "still blocked after lifting through the container"; fi
+printf '[ui]\n[firewall]\nenabled = false\n' >"${hub}/unguarded.toml"
+unguarded=$(timeout 10 docker run --rm --read-only --cap-drop=ALL \
+  -v "${hub}/unguarded.toml:/etc/barbican/config.toml:ro" barbican-e2e 2>&1 || true)
+if grep -q 'ui.trusted_proxies is required' <<<"${unguarded}"; then
+  pass "without a trusted proxy the hub refuses to start, and says why"
+else
+  fail "the hub started without a trusted proxy: ${unguarded}"
+fi
 start=${SECONDS}
-docker stop e2e-ui >/dev/null
+docker stop e2e-hub >/dev/null
 if ((SECONDS - start < 5)); then pass "it stops at once"; else fail "docker stop took $((SECONDS - start)) s"; fi
-docker rm -f e2e-ui e2e-ui-stranger e2e-ui-gated e2e-ui-elsewhere >/dev/null
-docker rmi barbican-e2e-ui >/dev/null
-userdel e2e-ui-member 2>/dev/null || true
+systemctl stop barbican-edge
+"${DIR}/barbican-edge" --config /etc/barbican/edge.conf remove || true
+rm -f /etc/systemd/system/barbican-edge.service /etc/barbican/edge.conf
+systemctl daemon-reload
+docker rm -f e2e-hub e2e-hub-gated e2e-hub-elsewhere >/dev/null
+docker rmi barbican-e2e >/dev/null
+# The router suite follows the host's hub next.
+systemctl start barbican
 
 say "done"
 if ((failures > 0)); then

@@ -2,7 +2,7 @@
 title: OpenWrt
 description: Installing barbican-edge and its LuCI pages on an OpenWrt router, with apk or opkg, or by hand.
 sidebar:
-  order: 5
+  order: 6
 ---
 
 `barbican-edge` blocks what Barbican agents ban, for everything the router forwards and for the router itself. It needs nftables with JSON support (`nftables-json`, which OpenWrt's images have).

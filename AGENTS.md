@@ -20,7 +20,8 @@ development machine. `mise run e2e` boots throwaway VMs and runs everything ther
   (`nft`: the table, its sets, reconciling them). No async, few dependencies: it is built for routers too.
 - `crates/barbican` - the agent: log sources (`source/`), parsers (`parse/`), the rule engine (`engine`), storage
   (`db`), geolocation (`geo`), blocklists (`feeds`), the firewall (`firewall`), the edge API (`edge_api`), the
-  WebSocket RPC for the UI (`api.rs` holds every type of it, `rpc.rs` runs it) and the embedded UI (`web.rs`).
+  WebSocket RPC for the UI (`api.rs` holds every type of it, `rpc.rs` runs it), the embedded UI (`web.rs`) and the gate
+  in front of it (`gate.rs`).
 - `crates/barbican-edge` - the router agent: follows agents' edge APIs and applies the result. Plain threads and
   blocking I/O, no tokio, configured from a UCI file.
 - `web/` - the React UI. `web/src/api/generated/` is generated from `crates/barbican/src/api.rs` by

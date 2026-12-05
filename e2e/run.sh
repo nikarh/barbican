@@ -79,7 +79,7 @@ wait "${server_up}"
 log "copying into the server VM"
 # In one stream, flat (each file under its own name).
 tar -c --transform 's#.*/##' "${bin}/barbican" "${bin}/barbican-edge" "${bin}/barbican-edge-ipset" e2e/rpc.py e2e/server.sh \
-  dist/barbican.service dist/barbican.sysusers dist/barbican.tmpfiles dist/barbican-edge.service dist/edge.conf Dockerfile.ci -C "$(dirname "${geo}")" "$(basename "${geo}")" |
+  dist/barbican.service dist/barbican-edge.service dist/edge.conf Dockerfile.ci -C "$(dirname "${geo}")" "$(basename "${geo}")" |
   "${vm}" server ssh 'sudo mkdir -p /opt/barbican && sudo chown debian /opt/barbican && tar -x -C /opt/barbican'
 
 status=0
