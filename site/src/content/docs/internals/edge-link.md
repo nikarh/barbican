@@ -2,7 +2,7 @@
 title: How hubs and edges talk
 description: The connection between hubs and edges, why it is safe on an untrusted network, what an edge can and cannot learn or do, resync after restarts, offline behaviour, and the cost on a router.
 sidebar:
-  order: 3
+  order: 4
 ---
 
 An edge keeps one connection open to each hub it follows. The hub pushes every change down it the moment it happens, and the edge reports back what it applied and what its firewall dropped.

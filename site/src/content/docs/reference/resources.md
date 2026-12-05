@@ -27,6 +27,6 @@ The kernel's sets don't slow packets down with their size: a lookup costs about 
 ## Work done
 
 - How much a choice of countries covers (Settings) is answered in about a millisecond (two with IPv6) from a summary of the country database made once it is opened: each country's and continent's extent, and the database as runs of one country, about 2 MB (6 MB once IPv6 is counted).
-- Only lines that match a rule, or are logins, reach the engine: parsing and matching happen in each source without allocating.
+- Only lines that match a rule, or are logins, reach the engine: parsing and matching happen in each source without allocating. A line takes a fraction of a microsecond to parse, a 64 KiB one at most about a tenth of a millisecond; [Reading and parsing lines](/internals/parsing/) has the measurements, and what each input holds in memory.
 - Firewall changes go straight over netlink, one small transaction each whatever the sets hold; only what changed is written. Once a minute (`check_interval`) an edge asks the kernel for the ruleset's generation, one small request, to notice changes made by other programs.
 - An edge's full state (25 000 bans and 100 000 list prefixes) is 2.4 MB on the wire and decodes in under a millisecond.

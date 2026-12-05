@@ -2,7 +2,7 @@
 title: The firewall
 description: barbican-edge's nftables table, its chain and sets, how they are kept up to date over netlink, and what happens when something else changes them.
 sidebar:
-  order: 2
+  order: 3
 ---
 
 The hub never changes a firewall: `barbican-edge` does, on the hub's own host and on routers. It owns one table, `inet barbican` (its [`table` option](/edge/configuration/)); nothing else on the host is changed. Its one chain hooks prerouting at priority -190 (`priority`): after connection tracking (-200) and before destination NAT (-100), so it sees what arrives for the host itself, for its containers (before Docker's DNAT), and, on a router, everything forwarded.
