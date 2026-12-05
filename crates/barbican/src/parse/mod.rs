@@ -42,7 +42,7 @@ impl Parser {
     pub fn builtin(kind: ParserKind) -> Option<Self> {
         match kind {
             ParserKind::Traefik => Some(Self::Traefik(traefik::Traefik::default())),
-            ParserKind::Sshd => Some(Self::Sshd(sshd::Sshd::default())),
+            ParserKind::Sshd => Some(Self::Sshd(sshd::Sshd)),
             ParserKind::Authelia => Some(Self::Authelia(authelia::Authelia::default())),
             ParserKind::Keycloak => Some(Self::Keycloak(keycloak::Keycloak::default())),
             ParserKind::Authentik => Some(Self::Authentik(authentik::Authentik::default())),
