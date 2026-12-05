@@ -119,17 +119,17 @@
 <tr>
 <td>Known host</td>
 <td>HTTP</td>
-<td>whether the proxy had a route for the request (with Traefik: a router)</td>
+<td>whether the proxy had a route for the request (Traefik’s log says, as a router; the others’ don’t)</td>
 </tr>
 <tr>
 <td>Host</td>
 <td>HTTP</td>
-<td>the host the request was for; when the log has no host, the proxy’s route (Traefik’s router, <code dir="auto">app@docker</code>)</td>
+<td>the host the request was for; when the log has no host, the proxy’s route (Traefik’s router, <code dir="auto">app@docker</code>; HAProxy’s backend)</td>
 </tr>
 <tr>
 <td>User agent</td>
 <td>HTTP</td>
-<td>the user agent (Traefik’s JSON log, or a regex source with <code dir="auto">agent</code>)</td>
+<td>the user agent (nginx, Caddy, Traefik’s JSON log, or a regex source with <code dir="auto">agent</code>)</td>
 </tr>
 <tr>
 <td>User agent in list</td>
@@ -139,7 +139,7 @@
 <tr>
 <td>User</td>
 <td>logins, HTTP</td>
-<td>the user name; of a request, the one the proxy logged (Traefik: basic authentication’s)</td>
+<td>the user name; of a request, the one the proxy logged (Traefik and nginx: the one sent for basic authentication; Caddy: the one it accepted)</td>
 </tr>
 <tr>
 <td>What happened</td>
@@ -254,7 +254,7 @@
 <p>What trusts an address is a rule: one whose action is <strong>Trust</strong>, of successful logins. The default <strong>Trusted logins</strong> trusts every successful login of every source: SSH, and the identity providers of <a href="/main/guides/sources/">sources</a>. Limit it to some sources, or to some users (<strong>User</strong>), or turn it off to trust no login. Sources that log the requests of signed-in users (Authelia, at the <code dir="auto">debug</code> level) keep the address trusted while it is used: those requests aren’t events, and only trust rules of successful logins match them. Databases created before trust was a rule get <strong>Trusted logins</strong> added when the hub is upgraded.</p>
 <p>The Addresses screen lists trusted addresses (<strong>Trusted</strong>), with the user who logged in; <strong>Stop trusting</strong> on an address’s page ends it.</p>
 <div class="sl-heading-wrapper level-h3"><h3 id="trusting-basic-authentication">Trusting basic authentication</h3><a class="sl-anchor-link" href="#trusting-basic-authentication"><span aria-hidden="true" class="sl-anchor-icon"><svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor"><path d="m12.11 15.39-3.88 3.88a2.52 2.52 0 0 1-3.5 0 2.47 2.47 0 0 1 0-3.5l3.88-3.88a1 1 0 1 0-1.42-1.42l-3.88 3.89a4.48 4.48 0 0 0 6.33 6.33l3.89-3.88a1 1 0 0 0-1.42-1.42m8.58-12.08a4.49 4.49 0 0 0-6.33 0l-3.89 3.88a1 1 0 1 0 1.42 1.42l3.88-3.88a2.52 2.52 0 0 1 3.5 0 2.47 2.47 0 0 1 0 3.5l-3.88 3.88a1 1 0 0 0 0 1.42 1 1 0 0 0 1.42 0l3.88-3.89a4.49 4.49 0 0 0 0-6.33M8.83 15.17a1 1 0 0 0 .71.29 1 1 0 0 0 .71-.29l4.92-4.92a1 1 0 1 0-1.42-1.42l-4.92 4.92a1 1 0 0 0 0 1.42"></path></svg></span><span class="sr-only" data-pagefind-ignore>Section titled “Trusting basic authentication”</span></a></div>
-<p>A service behind the proxy’s basic authentication logs no logins of its own; the proxy logs the user name with each request (Traefik: see <a href="/main/guides/sources/#traefik">sources</a>). Many clients ask without credentials first and send them only after the 401, for every request: a download in chunks or a long directory listing makes as many 401s, and enough of them make <strong>Many errors</strong> ban. A trust rule of HTTP requests trusts the address of a request that passed instead:</p>
+<p>A service behind the proxy’s basic authentication logs no logins of its own; the proxy logs the user name with each request (see <a href="/main/guides/sources/#traefik">Traefik</a>, <a href="/main/guides/sources/#nginx">nginx</a> and <a href="/main/guides/sources/#caddy">Caddy</a>). Many clients ask without credentials first and send them only after the 401, for every request: a download in chunks or a long directory listing makes as many 401s, and enough of them make <strong>Many errors</strong> ban. A trust rule of HTTP requests trusts the address of a request that passed instead:</p>
 <table>
 <thead>
 <tr>
@@ -281,7 +281,7 @@
 </tr>
 </tbody>
 </table>
-<p>The rule must name the host: the user name only means something where the route enforces authentication. Elsewhere the client writes it (Traefik logs the name in the request’s URL, <code dir="auto">GET http://name@host/</code>), and a rule without a host would let anyone trust their own address. Requests answered 401 never trust: they had no user name, or the wrong password. Requests that only trust rules match are handled like the requests of signed-in users: they keep the address trusted, and aren’t recorded as events.</p>
+<p>The rule must name the host: the user name only means something where the route enforces authentication. Elsewhere the client writes it (Traefik logs the name in the request’s URL, <code dir="auto">GET http://name@host/</code>), and a rule without a host would let anyone trust their own address. Requests answered 401 never trust: they had no user name, or the wrong password. nginx’s log has no host, so with nginx such a rule never matches; HAProxy’s has no user name. Requests that only trust rules match are handled like the requests of signed-in users: they keep the address trusted, and aren’t recorded as events.</p>
 <div class="sl-heading-wrapper level-h2"><h2 id="the-policy">The policy</h2><a class="sl-anchor-link" href="#the-policy"><span aria-hidden="true" class="sl-anchor-icon"><svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor"><path d="m12.11 15.39-3.88 3.88a2.52 2.52 0 0 1-3.5 0 2.47 2.47 0 0 1 0-3.5l3.88-3.88a1 1 0 1 0-1.42-1.42l-3.88 3.89a4.48 4.48 0 0 0 6.33 6.33l3.89-3.88a1 1 0 0 0-1.42-1.42m8.58-12.08a4.49 4.49 0 0 0-6.33 0l-3.89 3.88a1 1 0 1 0 1.42 1.42l3.88-3.88a2.52 2.52 0 0 1 3.5 0 2.47 2.47 0 0 1 0 3.5l-3.88 3.88a1 1 0 0 0 0 1.42 1 1 0 0 0 1.42 0l3.88-3.89a4.49 4.49 0 0 0 0-6.33M8.83 15.17a1 1 0 0 0 .71.29 1 1 0 0 0 .71-.29l4.92-4.92a1 1 0 1 0-1.42-1.42l-4.92 4.92a1 1 0 0 0 0 1.42"></path></svg></span><span class="sr-only" data-pagefind-ignore>Section titled “The policy”</span></a></div>
 <p><strong>Settings → Lengths and countries</strong> holds the policy:</p>
 <table>

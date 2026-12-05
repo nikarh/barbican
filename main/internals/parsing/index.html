@@ -138,14 +138,35 @@
 <tr>
 <td>Traefik</td>
 <td>the common log format by hand; JSON with <code dir="auto">serde_json</code></td>
-<td>0.17 µs (223 B)</td>
+<td>0.16 µs (223 B)</td>
 <td>0.02 µs</td>
-<td>119 µs</td>
+<td>127 µs</td>
+</tr>
+<tr>
+<td>nginx</td>
+<td>by hand</td>
+<td>0.14 µs (185 B)</td>
+<td>0.01 µs</td>
+<td>2.9 µs</td>
+</tr>
+<tr>
+<td>Caddy</td>
+<td><code dir="auto">serde_json</code></td>
+<td>0.69 µs (717 B)</td>
+<td>0.01 µs</td>
+<td>155 µs</td>
+</tr>
+<tr>
+<td>HAProxy</td>
+<td>by hand</td>
+<td>0.18 µs (219 B)</td>
+<td>0.03 µs</td>
+<td>6.7 µs</td>
 </tr>
 <tr>
 <td>sshd</td>
 <td>by hand</td>
-<td>0.16 µs (112 B)</td>
+<td>0.17 µs (112 B)</td>
 <td>0.10 µs</td>
 <td>32 µs</td>
 </tr>
@@ -154,41 +175,44 @@
 <td>logfmt by hand; JSON with <code dir="auto">serde_json</code></td>
 <td>0.16 µs (171 B)</td>
 <td>0.02 µs</td>
-<td>3.3 µs</td>
+<td>3.7 µs</td>
 </tr>
 <tr>
 <td>Keycloak</td>
 <td>its <code dir="auto">key="value"</code> fields by hand, from the JSON <code dir="auto">message</code> when it logs JSON</td>
-<td>0.19 µs (415 B)</td>
+<td>0.22 µs (415 B)</td>
 <td>0.04 µs</td>
-<td>55 µs</td>
+<td>50 µs</td>
 </tr>
 <tr>
 <td>authentik</td>
 <td><code dir="auto">serde_json</code></td>
-<td>0.60 µs (709 B)</td>
+<td>0.57 µs (709 B)</td>
 <td>0.04 µs</td>
-<td>135 µs</td>
+<td>123 µs</td>
 </tr>
 <tr>
 <td>SuperTokens</td>
 <td><code dir="auto">serde_json</code></td>
 <td>0.13 µs (141 B)</td>
 <td>0.01 µs</td>
-<td>106 µs</td>
+<td>104 µs</td>
 </tr>
 </tbody>
 </table>
-<p>Measured on one core of an Intel Core Ultra 9 185H, in a release build, the best of five runs. The middle columns are typical lines of the program’s log: one the parser makes an event of, and one it doesn’t, such as a request that isn’t a login or a message about something else, which is what most of a log is. “Worst 64 KiB line” is the slowest of 21 lines at the length limit made to be hard: each parser’s own fields repeated over and over, lines of quotes, brackets and spaces, JSON nested as deep as it goes or dense with escaped quotes, a 64 KiB path, a 64 KiB user name. The slowest are JSON lines of escaped quotes, which <code dir="auto">serde_json</code> reads at about 0.5 GB/s. Rules matched against what was parsed add little: the default rules on a 64 KiB path, where the probe pattern scans all of it, bring Traefik’s line to 83 µs, parsing included.</p>
+<p>Measured on one core of an Intel Core Ultra 9 185H, in a release build, the best of five runs. The middle columns are typical lines of the program’s log: one the parser makes an event of, and one it doesn’t, such as a request that isn’t a login or a message about something else, which is what most of a log is. “Worst 64 KiB line” is the slowest of 30 lines at the length limit made to be hard: each parser’s own fields repeated over and over, lines of quotes, brackets and spaces, JSON nested as deep as it goes or dense with escaped quotes, a 64 KiB path, a 64 KiB user name. The slowest are JSON lines of escaped quotes, which <code dir="auto">serde_json</code> reads at about 0.5 GB/s. Rules matched against what was parsed add little: the default rules on a 64 KiB path, where the probe pattern scans all of it, bring Traefik’s line to 83 µs, parsing included.</p>
 <p>No built-in parser uses a regular expression. Each reads its fields in one pass, in the order the program writes them, and the parts a client writes are read around rather than through:</p>
 <ul>
 <li><strong>Traefik</strong>: the fields before the request (client, user, time, method, path) are read from the start of the line, and those Traefik writes after the headers (request count, router, backend, duration) from its end. The user agent is what is left between them. A quote in a path, referer or user agent changes neither the address, the status nor the router; a client can’t move its request out of the parser’s sight with one either. A client can make the line longer than the hub reads, with a long path: Traefik takes up to 1 MiB unless <a href="/main/guides/sources/#traefik">told otherwise</a>.</li>
 <li><strong>sshd</strong>: the address and port are read from the end of the message, the user name is everything before them. sshd writes at most 100 characters of a user name (about 180 in the messages that end a connection), escapes control characters, and cuts any message at 1 KiB, always after the address: its lines are never long, but 100 characters is room enough for a user name that reads like the rest of a line. A syslog prefix is taken off only when it has the shape of one (a timestamp and host, or neither, then the <code dir="auto">sshd</code> tag), so a user name that reads like a log line is still a user name.</li>
 <li><strong>Authelia</strong>: a line that mentions no login nor authorization, most of its log, is passed over after a search for those words, much faster than reading it (15 ns for a typical one). The others are read a field at a time, a quoted value whole with its escapes, so a value can’t pass for a field after it, and only up to the message and its <code dir="auto">remote_ip</code>. A line of thousands of fields, which Authelia doesn’t write, takes up to 0.1 ms.</li>
 <li><strong>Keycloak</strong>: fields are read in turn, a quoted value whole with its escapes, so a value can’t pass for a field after it, and in one pass: an event that isn’t a login is passed over at its <code dir="auto">type</code>, its first field.</li>
-<li><strong>JSON</strong> (Traefik, Authelia, authentik, SuperTokens, Keycloak’s JSON): <code dir="auto">serde_json</code> reads it, with its limit of 128 levels of nesting.</li>
+<li><strong>nginx</strong>: every field is read from the start of the line. nginx escapes the quotes a client writes (<code dir="auto">\x22</code>), so each quoted field ends at the first quote; the user name, the only field before the request that may hold spaces, ends at the time, found by the <code dir="auto">] "</code> that ends it. Fields after the user agent (<code dir="auto">main</code>’s X-Forwarded-For, or any other a format adds) aren’t read.</li>
+<li><strong>HAProxy</strong>: the fields HAProxy writes itself (address, time, frontend, backend, timers, status, state, counters) are read from the start of the line; captured headers and the request, where HAProxy encodes the quotes a client writes (<code dir="auto">#22</code>), come after them, and the request is the first quoted field. A syslog prefix is taken off only when it ends before the line’s <code dir="auto"> [</code>, the time.</li>
+<li><strong>Caddy</strong>: a line that doesn’t name the access logger (<code dir="auto">"http.log.access</code>) is passed over after a search for it; the others are JSON.</li>
+<li><strong>JSON</strong> (Traefik, Caddy, Authelia, authentik, SuperTokens, Keycloak’s JSON): <code dir="auto">serde_json</code> reads it, with its limit of 128 levels of nesting.</li>
 </ul>
-<p>Time is in proportion to a line’s length at worst (a limit of 32 KiB about halves the worst cases above), and often less: Traefik doesn’t read through a user agent, nor sshd through a user name, so a 64 KiB one costs them what a short one does.</p>
+<p>Time is in proportion to a line’s length at worst (a limit of 32 KiB about halves the worst cases above), and often less: Traefik doesn’t read through a user agent, nor sshd through a user name, nor nginx and HAProxy through anything after the request, so a 64 KiB one costs them what a short one does.</p>
 <div class="sl-heading-wrapper level-h2"><h2 id="custom-patterns">Custom patterns</h2><a class="sl-anchor-link" href="#custom-patterns"><span aria-hidden="true" class="sl-anchor-icon"><svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor"><path d="m12.11 15.39-3.88 3.88a2.52 2.52 0 0 1-3.5 0 2.47 2.47 0 0 1 0-3.5l3.88-3.88a1 1 0 1 0-1.42-1.42l-3.88 3.89a4.48 4.48 0 0 0 6.33 6.33l3.89-3.88a1 1 0 0 0-1.42-1.42m8.58-12.08a4.49 4.49 0 0 0-6.33 0l-3.89 3.88a1 1 0 1 0 1.42 1.42l3.88-3.88a2.52 2.52 0 0 1 3.5 0 2.47 2.47 0 0 1 0 3.5l-3.88 3.88a1 1 0 0 0 0 1.42 1 1 0 0 0 1.42 0l3.88-3.89a4.49 4.49 0 0 0 0-6.33M8.83 15.17a1 1 0 0 0 .71.29 1 1 0 0 0 .71-.29l4.92-4.92a1 1 0 1 0-1.42-1.42l-4.92 4.92a1 1 0 0 0 0 1.42"></path></svg></span><span class="sr-only" data-pagefind-ignore>Section titled “Custom patterns”</span></a></div>
 <p>A <a href="/main/guides/sources/#a-log-without-a-parser"><code dir="auto">regex</code> source</a> is parsed by the <code dir="auto">regex</code> crate. It never backtracks: matching takes time in proportion to the line’s length whatever the pattern, so no pattern can hang the hub or make it run out of memory. But the constant varies a lot with the pattern, and the line:</p>
 <table>
