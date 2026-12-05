@@ -274,7 +274,7 @@
 </tr>
 <tr>
 <td>one input</td>
-<td><code dir="auto">docker = { container = "..." }</code>, <code dir="auto">file = { path = "..." }</code>, <code dir="auto">journald = { unit = "..." }</code> (or <code dir="auto">identifier = "..."</code>), or <code dir="auto">victorialogs = { url = "...", query = "..." }</code></td>
+<td><code dir="auto">docker = { container = "..." }</code>, <code dir="auto">file = { path = "..." }</code>, <code dir="auto">journald = { unit = "..." }</code> (or <code dir="auto">identifier = "..."</code>), <code dir="auto">victorialogs = { url = "...", query = "..." }</code>, <code dir="auto">loki = { url = "...", query = "..." }</code> or <code dir="auto">quickwit = { url = "...", index = "...", query = "..." }</code>; the log stores’ other settings (<code dir="auto">headers</code>, <code dir="auto">delay_secs</code>, <code dir="auto">timestamp</code>, <code dir="auto">message</code>) are in <a href="/main/guides/sources/#log-stores">Log stores</a></td>
 </tr>
 </tbody>
 </table>
