@@ -136,7 +136,7 @@
 <ul>
 <li>Commits follow <a href="https://www.conventionalcommits.org">Conventional Commits</a>: the changelog is made from them.</li>
 <li>A change to the UI’s protocol changes <code dir="auto">api.rs</code>, then the bindings, then the frontend, in the same commit.</li>
-<li>A change to the edge protocol keeps older edge agents working, or bumps the protocol version.</li>
+<li>A change to the edge protocol bumps <code dir="auto">edge::REVISION</code> and adds to <code dir="auto">edge::ADDED</code> what older peers go without. A change that removes something or changes what it means also raises <code dir="auto">edge::OLDEST</code> past the revisions it breaks. Older revisions’ frames stay readable while <code dir="auto">OLDEST</code> allows them: they are kept as test fixtures. See <a href="/main/internals/edge-link/#versions">Versions</a>.</li>
 <li>A change to the configuration updates <code dir="auto">dist/config.toml</code> and the <a href="/main/reference/configuration/">configuration reference</a> in the same commit.</li>
 <li>Never ban what can’t be unbanned from the UI, and never let a rule ban an allow-listed address.</li>
 <li>Tests, commit messages and docs use documentation addresses (<code dir="auto">192.0.2.0/24</code>, <code dir="auto">198.51.100.0/24</code>, <code dir="auto">203.0.113.0/24</code>, <code dir="auto">2001:db8::/32</code>) and example domains.</li>

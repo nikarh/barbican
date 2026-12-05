@@ -76,7 +76,7 @@
 <p>What the edge agent last wrote to its status file (<code dir="auto">/var/run/barbican-edge.json</code>), refreshed every 5 seconds:</p>
 <ul>
 <li><strong>Overview</strong>: the mode (enforcing, or dry run: following the agents with the firewall left alone), how many addresses and prefixes are blocked (or would be), how many country and blocklist prefixes are listed, the packets dropped for each, whether the firewall was applied (and when) or its error, and the version.</li>
-<li><strong>Agents</strong>: each upstream, whether the edge follows it or why not (its error), how many blocks, allowed and listed prefixes it sent, and when it was last heard from.</li>
+<li><strong>Agents</strong>: each upstream, whether the edge follows it or why not (its error), a warning when its protocol revision differs from the edge’s (and which of the two to update), how many blocks, allowed and listed prefixes it sent, and when it was last heard from.</li>
 <li><strong>Blocks</strong>: the first blocks, with how long each lasts and which agent it came from.</li>
 </ul>
 <p>Bans and lifts are made on the agents, not here.</p>
