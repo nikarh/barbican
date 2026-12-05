@@ -17,7 +17,7 @@ Three commands work on logs you already have: `barbican parse` shows what a pars
 docker logs --timestamps traefik > traefik.log 2>&1
 ```
 
-Lines without a time, and lines longer than 16 KiB, are counted and skipped; bytes that aren't UTF-8 are replaced (with U+FFFD).
+Lines without a time, and lines longer than 64 KiB, are counted and skipped; bytes that aren't UTF-8 are replaced (with U+FFFD).
 
 ## Checking a parser
 

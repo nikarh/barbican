@@ -4,9 +4,9 @@
 
 use std::borrow::Cow;
 
-/// The longest line parsed. The logs the parsers read write lines of a few hundred bytes; the longest are web
-/// requests with long URLs or headers, of a few KiB.
-pub const MAX: usize = 16 * 1024;
+/// The longest line parsed. Log lines are a few hundred bytes, web requests with long URLs or headers some KiB; the
+/// built-in parsers read a line this long in about a tenth of a millisecond.
+pub const MAX: usize = 64 * 1024;
 
 /// How the line [`Splitter::next`] found ended.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
