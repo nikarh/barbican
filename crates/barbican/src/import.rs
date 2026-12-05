@@ -42,7 +42,8 @@ pub struct Range {
 #[derive(Debug, Default)]
 pub struct Summary {
     pub lines: u64,
-    pub untimed: u64,
+    /// Without a time, or longer than [`crate::lines::MAX`].
+    pub skipped: u64,
     pub hits: u64,
     pub bans: u64,
     pub active: u64,
@@ -52,44 +53,49 @@ pub struct Summary {
 
 /// A file's lines: its next timed line, read ahead.
 struct Lines<R> {
-    reader: R,
-    buffer: String,
+    reader: crate::lines::Reader<R>,
     next: Option<(i64, String)>,
     spare: String,
+    ended: bool,
 }
 
 impl<R: std::io::BufRead> Lines<R> {
     fn new(reader: R) -> Self {
         Self {
-            reader,
-            buffer: String::new(),
+            reader: crate::lines::Reader::new(reader, crate::lines::MAX),
             next: None,
             spare: String::new(),
+            ended: false,
         }
     }
 
-    /// Reads up to the next line with a time (lines without one are counted and skipped).
+    /// Reads up to the next line with a time (lines without one, or too long, are counted and skipped).
     fn advance(&mut self, summary: &mut Summary) -> Result<(), String> {
         loop {
-            self.buffer.clear();
-            if self
-                .reader
-                .read_line(&mut self.buffer)
-                .map_err(|e| e.to_string())?
-                == 0
-            {
+            if self.ended {
                 return Ok(());
             }
+            let next = self.reader.next().map_err(|e| e.to_string())?;
+            let Some(ended) = next.or_else(|| {
+                self.ended = true;
+                self.reader.finish()
+            }) else {
+                return Ok(());
+            };
             summary.lines += 1;
-            let line = self.buffer.trim_end_matches(['\n', '\r']);
-            if let Some((at, rest)) = crate::time::split_timestamped(line) {
+            if ended == crate::lines::Ended::TooLong {
+                summary.skipped += 1;
+                continue;
+            }
+            let line = self.reader.line();
+            if let Some((at, rest)) = crate::time::split_timestamped(&line) {
                 let mut owned = std::mem::take(&mut self.spare);
                 owned.clear();
                 owned.push_str(rest);
                 self.next = Some((at, owned));
                 return Ok(());
             }
-            summary.untimed += 1;
+            summary.skipped += 1;
         }
     }
 }
@@ -531,6 +537,48 @@ mod tests {
         assert_eq!((summary.lines, summary.bans), (1, 1));
         assert_eq!(summary.cursors, Vec::<String>::new());
         assert_eq!(db::cursor(&app.db.pool, "ssh").await.unwrap(), Some(cursor));
+    }
+
+    #[tokio::test]
+    async fn broken_lines_in_a_file_are_skipped_and_the_rest_imported() {
+        let app = hub(&loki_source("http://127.0.0.1:9")).await;
+        let time = |at: i64| barbican_common::time::format_rfc3339_nanos(i128::from(at) * SECOND);
+        let root = |at: i64, ip: &str| {
+            format!(
+                "{} Failed password for root from {ip} port 1 ssh2",
+                time(at)
+            )
+        };
+        let mut file = Vec::new();
+        file.extend(root(NOW - 4 * DAY, "198.51.100.40").into_bytes());
+        file.extend(b"\r\n\xff\xfe not text\n\0\0\0\n");
+        file.extend(format!("{} ", time(NOW - 3 * DAY)).into_bytes());
+        file.extend(vec![b'a'; crate::lines::MAX + 1]);
+        file.push(b'\n');
+        // The last line without its newline.
+        file.extend(root(NOW - 2 * DAY, "198.51.100.41").into_bytes());
+        let path = std::env::temp_dir().join(format!("barbican-import-{}.log", std::process::id()));
+        std::fs::write(&path, file).unwrap();
+        let input = ImportInput {
+            source: "ssh".to_owned(),
+            path: Some(path.clone()),
+        };
+        let range = Range {
+            since: NOW - 10 * DAY,
+            until: None,
+        };
+        let summary = import(&app, &[input], range, NOW).await;
+        std::fs::remove_file(&path).unwrap();
+        let summary = summary.unwrap();
+        assert_eq!((summary.lines, summary.skipped), (5, 3));
+        let mut banned: Vec<String> = db::bans_active(&app.db.pool, NOW)
+            .await
+            .unwrap()
+            .iter()
+            .map(|b| b.net.to_string())
+            .collect();
+        banned.sort();
+        assert_eq!(banned, ["198.51.100.40", "198.51.100.41"]);
     }
 
     #[tokio::test]

@@ -2,7 +2,7 @@
 //! For trying rules on old logs before letting them ban anything.
 
 use std::collections::BTreeMap;
-use std::io::{BufRead, Write};
+use std::io::Write;
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -24,7 +24,8 @@ pub struct ReplayInput {
 #[derive(Debug, Default)]
 pub struct Summary {
     pub lines: u64,
-    pub untimed: u64,
+    /// Without a time, or longer than [`crate::lines::MAX`].
+    pub skipped: u64,
     pub hits: u64,
     /// `(net, reason, country)`.
     pub bans: Vec<(String, String, Option<String>)>,
@@ -92,7 +93,7 @@ pub async fn run(inputs: &[ReplayInput], geo: Option<PathBuf>) -> Result<Summary
         .enumerate()
         .map(|(i, input)| (u16::try_from(i).unwrap_or(u16::MAX), input.path.as_path()))
         .collect();
-    let lines = read(&files, &mut summary.lines, &mut summary.untimed)?;
+    let lines = read(&files, &mut summary.lines, &mut summary.skipped)?;
 
     let mut prefilters: Vec<Prefilter> = inputs
         .iter()
@@ -140,22 +141,29 @@ pub async fn run(inputs: &[ReplayInput], geo: Option<PathBuf>) -> Result<Summary
     Ok(summary)
 }
 
-/// Every line of the files (each with its source), with its time, merged in time order. Lines without a time are
-/// counted in `untimed` and skipped.
+/// Every line of the files (each with its source), with its time, merged in time order. Lines without a time, or
+/// too long, are counted in `skipped`.
 pub fn read(
     files: &[(u16, &std::path::Path)],
     lines_read: &mut u64,
-    untimed: &mut u64,
+    skipped: &mut u64,
 ) -> Result<Vec<(i64, u16, String)>, String> {
     let mut lines: Vec<(i64, u16, String)> = Vec::new();
     for (source, path) in files {
         let file = std::fs::File::open(path).map_err(|e| format!("{}: {e}", path.display()))?;
-        for line in std::io::BufReader::new(file).lines() {
-            let line = line.map_err(|e| e.to_string())?;
+        let mut reader =
+            crate::lines::Reader::new(std::io::BufReader::new(file), crate::lines::MAX);
+        while let Some(ended) = match reader.next().map_err(|e| e.to_string())? {
+            Some(ended) => Some(ended),
+            None => reader.finish(),
+        } {
             *lines_read += 1;
+            let line = reader.line();
             match crate::time::split_timestamped(&line) {
-                Some((at, rest)) => lines.push((at, *source, rest.to_owned())),
-                None => *untimed += 1,
+                Some((at, rest)) if ended == crate::lines::Ended::Line => {
+                    lines.push((at, *source, rest.to_owned()));
+                }
+                _ => *skipped += 1,
             }
         }
     }
@@ -167,9 +175,9 @@ pub fn print(summary: &Summary, list: bool) {
     let mut out = std::io::stdout().lock();
     let _ = writeln!(
         out,
-        "{} lines ({} without a time, skipped), {} hits, {} bans",
+        "{} lines ({} skipped: without a time, or too long), {} hits, {} bans",
         summary.lines,
-        summary.untimed,
+        summary.skipped,
         summary.hits,
         summary.bans.len()
     );

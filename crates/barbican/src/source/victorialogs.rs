@@ -70,26 +70,25 @@ pub async fn run(
         };
         feeder.connected();
         let mut stream = response.bytes_stream();
-        let mut buffer: Vec<u8> = Vec::new();
+        let mut split = crate::lines::Splitter::new(ROW_MAX);
         while let Some(Ok(chunk)) = stream.next().await {
             backoff.reset();
-            buffer.extend_from_slice(&chunk);
-            let mut start = 0;
-            while let Some(end) = buffer
-                .get(start..)
-                .and_then(|b| b.iter().position(|c| *c == b'\n'))
-            {
-                let raw = buffer.get(start..start + end).unwrap_or(&[]);
-                start += end + 1;
-                let Ok(text) = std::str::from_utf8(raw) else {
+            let mut chunk = chunk.as_ref();
+            while let Some(ended) = split.next(&mut chunk) {
+                if ended == crate::lines::Ended::TooLong {
+                    feeder.too_long();
                     continue;
-                };
-                let Ok(line) = serde_json::from_str::<Tailed<'_>>(text) else {
+                }
+                let Ok(line) = serde_json::from_slice::<Tailed<'_>>(split.bytes()) else {
                     continue;
                 };
                 let (Some(time), Some(msg)) = (&line.time, &line.msg) else {
                     continue;
                 };
+                if msg.len() > crate::lines::MAX {
+                    feeder.too_long();
+                    continue;
+                }
                 let nanos = barbican_common::time::rfc3339_nanos(time);
                 if let (Some(n), Some(l)) = (nanos, last)
                     && n <= l
@@ -107,13 +106,15 @@ pub async fn run(
                     feeder.cursor(n.to_string()).await;
                 }
             }
-            buffer.drain(..start);
         }
         feeder.flush_cursor().await;
         feeder.failed("the tail ended");
         backoff.wait().await;
     }
 }
+
+/// The longest row of an answer read: a line of [`crate::lines::MAX`] as JSON (escaped), and its time.
+const ROW_MAX: usize = 8 * crate::lines::MAX;
 
 /// A VictoriaLogs query's history (`/select/logsql/query`), for `barbican import` and `barbican history`: a window
 /// is answered whole, unsorted, and sorted here (VictoriaLogs' own sort has a memory limit that a busy hour exceeds).
@@ -178,21 +179,34 @@ impl Store for History {
             return Err(body(response).await.err().unwrap_or_default());
         }
         let mut lines = Vec::new();
+        let mut too_long = 0u64;
         let mut stream = response.bytes_stream();
-        let mut buffer: Vec<u8> = Vec::with_capacity(1 << 16);
+        let mut split = crate::lines::Splitter::new(ROW_MAX);
+        let mut take = |ended: crate::lines::Ended, split: &crate::lines::Splitter| match ended {
+            crate::lines::Ended::TooLong => too_long += 1,
+            crate::lines::Ended::Line => match row(split.bytes()) {
+                Some(line) if line.text.len() > crate::lines::MAX => too_long += 1,
+                Some(line) => lines.push(line),
+                None => {}
+            },
+        };
         while let Some(chunk) = stream.next().await {
-            buffer.extend_from_slice(&chunk.map_err(|e| e.to_string())?);
-            let mut start = 0;
-            while let Some(len) = buffer
-                .get(start..)
-                .and_then(|b| b.iter().position(|c| *c == b'\n'))
-            {
-                lines.extend(buffer.get(start..start + len).and_then(row));
-                start += len + 1;
+            let chunk = chunk.map_err(|e| e.to_string())?;
+            let mut chunk = chunk.as_ref();
+            while let Some(ended) = split.next(&mut chunk) {
+                take(ended, &split);
             }
-            buffer.drain(..start);
         }
-        lines.extend(row(&buffer));
+        if let Some(ended) = split.finish() {
+            take(ended, &split);
+        }
+        if too_long > 0 {
+            tracing::warn!(
+                too_long,
+                "Skipped lines of VictoriaLogs longer than {} KiB",
+                crate::lines::MAX / 1024
+            );
+        }
         lines.sort_by_key(|l| l.ns);
         Ok(lines)
     }
@@ -237,8 +251,15 @@ mod tests {
                     assert_eq!(form["query"], "app:sshd | fields _time, _msg");
                     assert_eq!(form["start"], "1800000000");
                     assert_eq!(form["end"], "1800000009.999999999");
-                    "{\"_time\":\"2027-01-15T08:00:05Z\",\"_msg\":\"later\"}\n\
-                     {\"_time\":\"2027-01-15T08:00:00.5Z\",\"_msg\":\"earlier\"}"
+                    // A line too long to parse, and a row too long to read, between them.
+                    format!(
+                        "{{\"_time\":\"2027-01-15T08:00:05Z\",\"_msg\":\"later\"}}\n\
+                         {{\"_time\":\"2027-01-15T08:00:01Z\",\"_msg\":\"{long}\"}}\n\
+                         {{\"_time\":\"2027-01-15T08:00:02Z\",\"_msg\":\"{longer}\"}}\n\
+                         {{\"_time\":\"2027-01-15T08:00:00.5Z\",\"_msg\":\"earlier\"}}",
+                        long = "a".repeat(crate::lines::MAX + 1),
+                        longer = "a".repeat(ROW_MAX),
+                    )
                 },
             ),
         );

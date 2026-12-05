@@ -66,15 +66,32 @@ pub async fn run(mut feeder: Feeder, unit: Option<String>, identifier: Option<St
         };
         feeder.connected();
         let mut reader = BufReader::new(stdout);
-        let mut line = String::new();
+        // An entry as JSON: its message (journalctl prints a field longer than 4 KiB as null without --all), escaped.
+        let mut split = crate::lines::Splitter::new(8 * crate::lines::MAX);
         loop {
-            line.clear();
-            match reader.read_line(&mut line).await {
-                Ok(0) | Err(_) => break,
-                Ok(_) => {}
+            let ended = {
+                let Ok(buffer) = reader.fill_buf().await else {
+                    break;
+                };
+                if buffer.is_empty() {
+                    break;
+                }
+                let mut rest = buffer;
+                let ended = split.next(&mut rest);
+                let used = buffer.len() - rest.len();
+                reader.consume(used);
+                ended
+            };
+            match ended {
+                None => continue,
+                Some(crate::lines::Ended::TooLong) => {
+                    feeder.too_long();
+                    continue;
+                }
+                Some(crate::lines::Ended::Line) => {}
             }
             backoff.reset();
-            let Ok(entry) = serde_json::from_str::<Entry<'_>>(&line) else {
+            let Ok(entry) = serde_json::from_slice::<Entry<'_>>(split.bytes()) else {
                 // MESSAGE as an array of bytes (not UTF-8): skipped.
                 continue;
             };

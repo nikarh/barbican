@@ -143,6 +143,77 @@ pub(crate) fn group<'t>(
 mod tests {
     use super::*;
 
+    /// The worst lines the parsers can be given: as long as a line can be, made of what their patterns look for,
+    /// repeated (the material of slow regexes, and of deep JSON).
+    fn hostile() -> Vec<String> {
+        let fill = |prefix: &str, unit: &str| {
+            let mut s = prefix.to_owned();
+            while s.len() + unit.len() <= crate::lines::MAX {
+                s.push_str(unit);
+            }
+            s
+        };
+        vec![
+            fill("", "a"),
+            fill("", " "),
+            fill("", "\""),
+            fill("", "["),
+            fill("", "{\"a\":"),
+            fill("Failed password for ", "x from 192.0.2.1 port 1 "),
+            fill("Invalid user ", "a from 192.0.2.1 port 1 "),
+            fill(
+                "Connection closed by authenticating user ",
+                "a 192.0.2.1 port 1 ",
+            ),
+            fill("PAM: Authentication failure for ", "a from 192.0.2.1 "),
+            fill("192.0.2.1 - - [", "]\" \"GET / "),
+            fill("192.0.2.1", ", 192.0.2.1"),
+            fill(
+                "{\"ClientHost\":\"192.0.2.1\",",
+                "\"RequestPath\":\"\\\"\",",
+            ),
+            fill(
+                "level=error msg=\"Unsuccessful 1FA authentication attempt by user '",
+                "' remote_ip=192.0.2.1 ",
+            ),
+            fill(
+                "type=\"LOGIN_ERROR\", ",
+                "ipAddress=\"192.0.2.1\", username=\"\\\", ",
+            ),
+            fill(
+                "{\"event\": \"invalid_login\", ",
+                "\"client_ip\": \"192.0.2.1\", ",
+            ),
+        ]
+    }
+
+    #[test]
+    fn the_longest_hostile_lines_are_parsed_in_time_in_proportion_to_their_length() {
+        let lines = hostile();
+        let mut worst = (std::time::Duration::ZERO, "", 0);
+        for (name, kind) in ParserKind::BUILTIN {
+            let mut parser = Parser::builtin(kind).unwrap();
+            for (i, line) in lines.iter().enumerate() {
+                let started = std::time::Instant::now();
+                let _ = parser.parse(line);
+                let took = started.elapsed();
+                if took > worst.0 {
+                    worst = (took, name, i);
+                }
+            }
+        }
+        // Searches take time in proportion to the line's length (the regex crate never backtracks; serde_json stops
+        // at 128 levels of nesting): the worst of these takes a few milliseconds in a release build. The bound leaves
+        // a wide margin for debug builds and slow machines; a pattern that went quadratic would take seconds.
+        assert!(
+            worst.0 < std::time::Duration::from_millis(250),
+            "{} took {:?} on hostile line {}",
+            worst.1,
+            worst.0,
+            worst.2
+        );
+    }
+
     #[test]
     fn text_borrows_without_escapes() {
         #[derive(serde::Deserialize)]

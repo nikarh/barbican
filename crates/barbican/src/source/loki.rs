@@ -153,6 +153,7 @@ impl Store for Loki {
             }
             // The next page starts at the last time, where it returns the lines of that time read here again.
             let Some(last) = last.filter(|_| count == LIMIT) else {
+                super::pull::too_long(&mut lines, "Loki");
                 return Ok(lines);
             };
             if last == from {
@@ -264,8 +265,10 @@ pub mod tests {
             logged("a", T + 3, "a3"),
             logged("a", T - 1, "before"),
             logged("b", T + SECOND, "after"),
+            logged("a", T + 4, &"x".repeat(crate::lines::MAX + 1)),
         ];
-        let lines: Vec<Line> = all.iter().map(|l| l.line.clone()).collect();
+        // Not the line too long to parse.
+        let lines: Vec<Line> = all.iter().map(|l| l.line.clone()).take(5).collect();
         let loki = loki(&all).await;
         let read = loki
             .window(&crate::app::http_client(), T, T + SECOND)

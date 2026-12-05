@@ -15,6 +15,7 @@ mod engine;
 mod feeds;
 mod geo;
 mod import;
+mod lines;
 mod parse;
 mod publish;
 mod replay;
@@ -134,10 +135,26 @@ fn parse_command(mut args: pico_args::Arguments) -> ExitCode {
     let mut out = std::io::stdout().lock();
     let mut what = String::new();
     let (mut lines, mut matched) = (0u64, 0u64);
-    for line in input.lines() {
-        let Ok(line) = line else { break };
+    let mut reader = lines::Reader::new(input, lines::MAX);
+    let mut too_long = 0u64;
+    loop {
+        let ended = match reader.next() {
+            Ok(Some(ended)) => ended,
+            Ok(None) => match reader.finish() {
+                Some(ended) => ended,
+                None => break,
+            },
+            Err(e) => {
+                let _ = writeln!(err, "parse: {e}");
+                return ExitCode::FAILURE;
+            }
+        };
         lines += 1;
-        if let Some((ip, event)) = parser.parse(&line) {
+        if ended == lines::Ended::TooLong {
+            too_long += 1;
+            continue;
+        }
+        if let Some((ip, event)) = parser.parse(&reader.line()) {
             matched += 1;
             event.write_what(&mut what);
             let kind = event.kind().map_or("session", signal::Kind::name);
@@ -145,6 +162,13 @@ fn parse_command(mut args: pico_args::Arguments) -> ExitCode {
         }
     }
     let _ = writeln!(err, "{matched} of {lines} lines matched");
+    if too_long > 0 {
+        let _ = writeln!(
+            err,
+            "{too_long} lines longer than {} KiB skipped",
+            lines::MAX / 1024
+        );
+    }
     ExitCode::SUCCESS
 }
 
@@ -347,8 +371,8 @@ fn import_command(mut args: pico_args::Arguments) -> ExitCode {
         Ok(s) => {
             let _ = writeln!(
                 err,
-                "{} lines ({} without a time, skipped), {} hits, {} new bans ({} active now)",
-                s.lines, s.untimed, s.hits, s.bans, s.active
+                "{} lines ({} skipped: without a time, or too long), {} hits, {} new bans ({} active now)",
+                s.lines, s.skipped, s.hits, s.bans, s.active
             );
             for source in &s.cursors {
                 let _ = writeln!(err, "{source}: the hub goes on from the end of the import");
