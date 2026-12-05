@@ -34,7 +34,7 @@ Two sources can't have the same name. After a change to the sources, restart the
 
 Each source runs on its own and reconnects, with a growing pause, when its input goes away. The overview's **Sources** panel shows each one's input, how many lines it read and matched, when the last came, and its error if it has one.
 
-A line longer than 64 KiB is skipped, not parsed: none of the parsers' logs writes one, and a line is never held whole before its length is known, so a log can't make the hub take more memory than that per source. The hub warns about skipped lines, at most once a minute for each source. Bytes that aren't UTF-8 are replaced (with U+FFFD), and the rest of the line is parsed.
+A line longer than 16 KiB is skipped, not parsed, and a line is never held whole before its length is known, so a log can't make the hub take more memory than that per source. The logs the parsers read write lines of a few hundred bytes; the longest are web requests with long URLs or headers, a few KiB. A client can still make its request's line longer than that on purpose (a padded URL or user agent), and that request isn't seen. The hub warns about skipped lines, at most once a minute for each source. Bytes that aren't UTF-8 are replaced (with U+FFFD), and the rest of the line is parsed.
 
 To read history from before the hub's first start, [import it](/guides/import/).
 
