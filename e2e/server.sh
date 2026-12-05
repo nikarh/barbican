@@ -413,6 +413,51 @@ if wait_until 10 mistrusted; then pass "a socket of another user than the config
 pkill -f "edge-local.conf" || true
 pkill -f "edge-impostor.conf" || true
 wait_until 10 edge_gone || true
+
+say "the edge's unit (barbican-edge.service)"
+# As packaged, with a table of its own beside the agent's.
+sed "s#/usr/bin/barbican-edge#${DIR}/barbican-edge#" "${DIR}/barbican-edge.service" >/etc/systemd/system/barbican-edge.service
+# The agent's socket is in the UI's directory, which only barbican-ui may enter: a drop-in, as in the docs.
+mkdir -p /etc/systemd/system/barbican-edge.service.d
+printf '[Service]\nSupplementaryGroups=barbican-ui\n' >/etc/systemd/system/barbican-edge.service.d/group.conf
+host_conf() { # <url>
+  sed "s/option table 'barbican'/option table 'barbican_host'/" "${DIR}/edge.conf"
+  printf "\nconfig upstream 'local'\n\toption url '%s'\n\toption uid '%s'\n\toption token 'e2e-router-token-0123456789'\n" \
+    "$1" "${agent_uid}"
+}
+host_conf unix:/run/barbican-ui/edge.sock >/etc/barbican/edge.conf
+chmod 0600 /etc/barbican/edge.conf
+systemctl daemon-reload
+host_blocks() { nft get element inet barbican_host host4 '{ 203.0.113.10 }' >/dev/null 2>&1; }
+if systemctl start barbican-edge && wait_until 10 host_blocks; then
+  pass "follows the agent through its socket and applies its blocks"
+else
+  fail "the unit: $(journalctl -u barbican-edge -n 20 --no-pager)"
+fi
+host_status() {
+  "${DIR}/barbican-edge" --config /etc/barbican/edge.conf status | python3 -c 'import json,sys
+u = json.load(sys.stdin)["upstreams"][0]
+sys.exit(not u["connected"])'
+}
+if wait_until 10 host_status; then pass "status reads the running edge's status"; else fail "status: $("${DIR}/barbican-edge" --config /etc/barbican/edge.conf status 2>&1)"; fi
+systemctl stop barbican-edge
+if host_blocks && test -s /var/lib/barbican-edge/state; then
+  pass "stopping saves the state and leaves the blocks in place"
+else
+  fail "after stopping: $(ls -la /var/lib/barbican-edge/ 2>&1)"
+fi
+# No agent to reach: the blocks come back from the saved state as the unit starts, before it is up.
+nft delete table inet barbican_host
+host_conf unix:/run/barbican-ui/missing.sock >/etc/barbican/edge.conf
+if systemctl start barbican-edge && host_blocks; then pass "starting puts the saved blocks back first"; else fail "not restored: $(journalctl -u barbican-edge -n 20 --no-pager)"; fi
+systemctl stop barbican-edge
+if "${DIR}/barbican-edge" --config /etc/barbican/edge.conf remove && ! nft list table inet barbican_host >/dev/null 2>&1; then
+  pass "remove takes its table away"
+else
+  fail "the table is still there"
+fi
+rm -rf /etc/systemd/system/barbican-edge.service /etc/systemd/system/barbican-edge.service.d /etc/barbican/edge.conf
+systemctl daemon-reload
 lift 203.0.113.10
 
 say "downloads and blocklists (internet)"

@@ -5,7 +5,7 @@ sidebar:
   order: 2
 ---
 
-Both edge agents read a file in UCI syntax: `/etc/config/barbican` for `barbican-edge` on OpenWrt (edited in LuCI too, see [LuCI pages](/edge/luci/)), `/jffs/barbican/barbican.conf` for `barbican-edge-ipset` on Asuswrt-Merlin, or any file with `--config <path>`. It has one `barbican` section and one `upstream` section per agent to follow. After a change, restart the agent (`/etc/init.d/barbican-edge restart`; on OpenWrt a change made in LuCI restarts it).
+Both edge agents read a file in UCI syntax: `/etc/config/barbican` for `barbican-edge` on OpenWrt (edited in LuCI too, see [LuCI pages](/edge/luci/)), `/etc/barbican/edge.conf` on a [Linux host](/edge/linux/) (`systemctl restart barbican-edge` after a change), `/jffs/barbican/barbican.conf` for `barbican-edge-ipset` on Asuswrt-Merlin, or any file with `--config <path>`. It has one `barbican` section and one `upstream` section per agent to follow. After a change, restart the agent (`/etc/init.d/barbican-edge restart`; on OpenWrt a change made in LuCI restarts it).
 
 ```text title="/etc/config/barbican"
 config barbican 'main'
@@ -73,13 +73,13 @@ One per agent to follow; the section's name (`server` above) is how the edge cal
 | `token` or `token_file` | The token of an `[[edge.client]]` of the agent, or a file holding it |
 | `enabled` | `0` leaves the agent out |
 
-An agent on the same host, through its socket (TLS would add nothing there):
+An agent on the same host, through its socket (TLS would add nothing there; see [On a Linux host](/edge/linux/)):
 
 ```text
 config upstream 'local'
 	option url 'unix:/run/barbican/edge.sock'
 	option uid '65534'
-	option token_file '/etc/barbican/local.token'
+	option token '...'
 ```
 
 ## Limits

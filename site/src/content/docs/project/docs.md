@@ -23,7 +23,7 @@ Both install the dependencies first. Node comes from `mise.toml`.
 | `start/` | Getting started | introduction, quick start |
 | `install/` | Install | one page per system, verifying downloads |
 | `guides/` | Guides | sources, rules and policy, countries and feeds, the UI, reverse proxies, importing logs |
-| `edge/` | Edge agents | connecting, configuring, LuCI, the protocol |
+| `edge/` | Edge agents | connecting, configuring, on a Linux host, LuCI, the protocol |
 | `reference/` | Reference | configuration, command line, resource use, changelog |
 | `internals/` | How it works | the engine, the firewall, security |
 | `project/` | Project | development, docs, releasing |
@@ -38,7 +38,7 @@ Every change to behaviour updates the docs in the same commit:
 - A new or changed source, parser or event: `guides/sources.md`, and `guides/rules.mdx` if rules can match it.
 - A change to the default rules or the policy: `guides/rules.mdx`.
 - A new or changed source of the feed catalog: `guides/feeds.mdx`.
-- A new or changed edge option: `edge/configuration.md`, `dist/openwrt/barbican.config`, `dist/merlin/barbican.conf` and the LuCI settings page.
+- A new or changed edge option: `edge/configuration.md`, `dist/openwrt/barbican.config`, `dist/merlin/barbican.conf`, `dist/edge.conf` and the LuCI settings page.
 - A change to the edge protocol: `internals/edge-link.md`.
 - A new command or option: `reference/cli.md`.
 - A visible change to the UI: `guides/ui.mdx`, and the screenshots.

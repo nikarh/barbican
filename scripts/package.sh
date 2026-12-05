@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Builds the agent's .deb and Arch Linux packages from a static release binary, with nfpm (see mise.toml).
+# Builds the .deb and Arch Linux packages of the agent and of the edge agent (for a Linux host whose firewall it
+# applies) from static release binaries, with nfpm (see mise.toml).
 #
 #   scripts/package.sh <x86_64|aarch64> <binary> <output dir>
 #
@@ -8,7 +9,9 @@
 # number of commits up to it, so each build of main is newer than the one before, and after the release of its base
 # version if that is out already, or before (deb: 0.1.0+dev205.abc1234 or 0.1.0~dev205.abc1234; Arch:
 # 0.1.0.dev205.abc1234 or 0.1.0dev205.abc1234). Counting the commits needs the whole history.
-# Outputs barbican_<amd64|arm64>.deb and barbican-<arch>.pkg.tar.zst.
+# barbican-vlogs and barbican-edge are taken from next to <binary>.
+# Outputs barbican_<amd64|arm64>.deb, barbican-<arch>.pkg.tar.zst, barbican-edge_<amd64|arm64>.deb and
+# barbican-edge-<arch>.pkg.tar.zst.
 set -euo pipefail
 
 if [[ $# -ne 3 ]]; then
@@ -29,15 +32,19 @@ mkdir -p "${stage}"
 install -m 0755 "${binary}" "${stage}/barbican"
 # barbican-vlogs, built next to it.
 install -m 0755 "${binary}-vlogs" "${stage}/barbican-vlogs"
+install -m 0755 "${binary}-edge" "${stage}/barbican-edge"
 grep -q '^ExecStart=/usr/bin/barbican$' dist/barbican.service
+grep -q '^ExecStart=/usr/bin/barbican-edge ' dist/barbican-edge.service
 
 version="$(cargo pkgid -p barbican | sed 's/.*[#@]//')${BARBICAN_VERSION_SUFFIX:-}"
 if [[ "${arch}" == "$(uname -m)" ]]; then
-  reported=$("${stage}/barbican" --version | awk '{print $2}')
-  if [[ "${reported}" != "${version}" ]]; then
-    echo "the binary is ${reported}, expected ${version}" >&2
-    exit 1
-  fi
+  for bin in barbican barbican-edge; do
+    reported=$("${stage}/${bin}" --version | awk '{print $2}')
+    if [[ "${reported}" != "${version}" ]]; then
+      echo "${bin} is ${reported}, expected ${version}" >&2
+      exit 1
+    fi
+  done
 fi
 if [[ "${version}" =~ ^([0-9]+\.[0-9]+\.[0-9]+)-dev\+([0-9a-f]+)$ ]]; then
   base=${BASH_REMATCH[1]} commit=${BASH_REMATCH[2]}
@@ -65,3 +72,7 @@ BARBICAN_PKG_VERSION=${deb_version} nfpm package --config dist/packaging/nfpm.ya
   --packager deb --target "${out}/barbican_${goarch}.deb"
 BARBICAN_PKG_VERSION=${arch_version} nfpm package --config dist/packaging/nfpm.yaml \
   --packager archlinux --target "${out}/barbican-${arch}.pkg.tar.zst"
+BARBICAN_PKG_VERSION=${deb_version} nfpm package --config dist/packaging/edge/nfpm.yaml \
+  --packager deb --target "${out}/barbican-edge_${goarch}.deb"
+BARBICAN_PKG_VERSION=${arch_version} nfpm package --config dist/packaging/edge/nfpm.yaml \
+  --packager archlinux --target "${out}/barbican-edge-${arch}.pkg.tar.zst"

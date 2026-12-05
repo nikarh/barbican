@@ -1,14 +1,14 @@
 #!/usr/bin/env bash
-# Adds an Arch Linux package of barbican to a pacman repository kept in a GitHub release,
+# Adds Arch Linux packages of barbican (the agent, the edge agent) to a pacman repository kept in a GitHub release,
 # whose assets pacman reads as Server = https://github.com/<repo>/releases/download/<tag>.
 #
-#   scripts/pacman-repo.sh <release tag> <builds to keep, 0 for all> <package.pkg.tar.zst>
+#   scripts/pacman-repo.sh <release tag> <builds to keep, 0 for all> <package.pkg.tar.zst>...
 #
 # The release holds the repository database (barbican.db, barbican.files) and the
 # packages under the names pacman expects (barbican-0.1.0-1-x86_64.pkg.tar.zst), all
 # signed. Older packages stay in the release, so they can be installed with pacman -U,
-# unless <builds to keep> is set. A version that is in the release already is left as it
-# is: a package must not change under a name pacman may have cached.
+# unless <builds to keep> is set: then the newest that many of each package are kept. A version that is in the
+# release already is left as it is: a package must not change under a name pacman may have cached.
 #
 # With BUILT_FROM (the tag or commit the package was built from), the release's tag is moved there.
 #
@@ -16,16 +16,13 @@
 # gpg's keyring, with its passphrase in GPG_PASSPHRASE.
 set -euo pipefail
 
-if [[ $# -ne 3 ]]; then
-  echo "usage: $0 <release tag> <builds to keep, 0 for all> <package.pkg.tar.zst>" >&2
+if [[ $# -lt 3 ]]; then
+  echo "usage: $0 <release tag> <builds to keep, 0 for all> <package.pkg.tar.zst>..." >&2
   exit 2
 fi
-tag=$1 keep=$2 pkg=$(realpath "$3")
+tag=$1 keep=$2
+shift 2
 repo=barbican
-
-info=$(bsdtar -xOf "${pkg}" .PKGINFO)
-field() { sed -n "s/^$1 = //p" <<<"${info}"; }
-file="$(field pkgname)-$(field pkgver)-$(field arch).pkg.tar.zst"
 
 sign() {
   gpg --batch --yes --pinentry-mode loopback --passphrase-fd 0 \
@@ -38,40 +35,57 @@ if ! gh release view "${tag}" >/dev/null 2>&1; then
     --notes "The \`${repo}\` pacman repository, see https://barbican.arhipov.net/install/overview/. Updated by the Publish workflow."
 fi
 assets=$(gh release view "${tag}" --json assets --jq '.assets | sort_by(.createdAt) | .[].name')
-if grep -qxF "${file}" <<<"${assets}"; then
-  echo "${file} is in ${tag} already, leaving it as it is"
-  exit 0
-fi
 
 work=$(mktemp -d)
 trap 'rm -rf "${work}"' EXIT
 mkdir "${work}/repo" "${work}/upload"
-cp "${pkg}" "${work}/repo/${file}"
-sign "${work}/repo/${file}"
+added=() names=()
+for pkg in "$@"; do
+  info=$(bsdtar -xOf "${pkg}" .PKGINFO)
+  field() { sed -n "s/^$1 = //p" <<<"${info}"; }
+  name=$(field pkgname)
+  file="${name}-$(field pkgver)-$(field arch).pkg.tar.zst"
+  if grep -qxF "${file}" <<<"${assets}"; then
+    echo "${file} is in ${tag} already, leaving it as it is"
+    continue
+  fi
+  cp "${pkg}" "${work}/repo/${file}"
+  sign "${work}/repo/${file}"
+  added+=("${work}/repo/${file}") names+=("${name}")
+done
+if ((${#added[@]} == 0)); then
+  exit 0
+fi
 if grep -qxF "${repo}.db" <<<"${assets}"; then
   gh release download "${tag}" --dir "${work}" --pattern "${repo}.db" --pattern "${repo}.files"
   mv "${work}/${repo}.db" "${work}/repo/${repo}.db.tar.gz"
   mv "${work}/${repo}.files" "${work}/repo/${repo}.files.tar.gz"
 fi
-# Picks up the signature next to the package. A republished older release isn't put back.
-repo-add --prevent-downgrade "${work}/repo/${repo}.db.tar.gz" "${work}/repo/${file}"
+# Picks up the signatures next to the packages. A republished older release isn't put back.
+repo-add --prevent-downgrade "${work}/repo/${repo}.db.tar.gz" "${added[@]}"
 
 for name in "${repo}.db" "${repo}.files"; do
   cp "${work}/repo/${name}.tar.gz" "${work}/upload/${name}"
   sign "${work}/upload/${name}"
 done
-# The package first, so the database never lists a file that isn't there.
-gh release upload "${tag}" "${work}/repo/${file}" "${work}/repo/${file}.sig"
+# The packages first, so the database never lists a file that isn't there.
+for file in "${added[@]}"; do
+  gh release upload "${tag}" "${file}" "${file}.sig"
+done
 gh release upload "${tag}" --clobber "${work}/upload/"*
 
 if ((keep > 0)); then
-  mapfile -t old < <(grep -E '\.pkg\.tar\.zst$' <<<"${assets}" | head -n "-$((keep - 1))")
-  for name in "${old[@]}"; do
-    echo "removing ${name}, more than ${keep} builds old"
-    gh release delete-asset "${tag}" "${name}" --yes
-    if grep -qxF "${name}.sig" <<<"${assets}"; then
-      gh release delete-asset "${tag}" "${name}.sig" --yes
-    fi
+  for name in $(printf '%s\n' "${names[@]}" | sort -u); do
+    # <name>-<pkgver>-<pkgrel>-<arch>: no other package's (barbican-edge-… isn't barbican's).
+    pattern="^${name//./\\.}-[^-]+-[^-]+-[^-]+\\.pkg\\.tar\\.zst\$"
+    mapfile -t old < <(grep -E "${pattern}" <<<"${assets}" | head -n "-$((keep - 1))")
+    for file in "${old[@]}"; do
+      echo "removing ${file}, more than ${keep} builds old"
+      gh release delete-asset "${tag}" "${file}" --yes
+      if grep -qxF "${file}.sig" <<<"${assets}"; then
+        gh release delete-asset "${tag}" "${file}.sig" --yes
+      fi
+    done
   done
 fi
 

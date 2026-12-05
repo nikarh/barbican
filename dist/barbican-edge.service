@@ -1,0 +1,56 @@
+[Unit]
+Description=barbican-edge: applies the blocks of barbican agents with nftables
+Documentation=https://barbican.arhipov.net/edge/linux/
+# The saved blocks are put back in place (restore) before the network is configured (network-pre.target) and before
+# Docker starts: nothing reaches a service unfiltered at boot, even before an agent is reachable.
+DefaultDependencies=no
+After=local-fs.target systemd-tmpfiles-setup.service
+Before=network-pre.target docker.service shutdown.target
+Wants=network-pre.target
+Conflicts=shutdown.target
+# A failed edge leaves its blocks in place (and the kernel lifts them on time). Keep trying.
+StartLimitIntervalSec=0
+
+[Service]
+Type=exec
+# Settings are in /etc/barbican/edge.conf: change them there, then restart. The service gets a copy of it (%d is
+# where systemd puts that), so the file, which holds the agents' tokens, can stay readable by root only.
+LoadCredential=edge.conf:/etc/barbican/edge.conf
+ExecStartPre=/usr/bin/barbican-edge --config %d/edge.conf restore
+ExecStart=/usr/bin/barbican-edge --config %d/edge.conf
+Restart=always
+RestartSec=2s
+
+# Its own user, made up by systemd, with one capability: changing the firewall (nftables).
+DynamicUser=yes
+StateDirectory=barbican-edge
+StateDirectoryMode=0700
+RuntimeDirectory=barbican-edge
+AmbientCapabilities=CAP_NET_ADMIN
+CapabilityBoundingSet=CAP_NET_ADMIN
+
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+ProtectProc=invisible
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallErrorNumber=EPERM
+RestrictAddressFamilies=AF_UNIX AF_NETLINK AF_INET AF_INET6
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target
