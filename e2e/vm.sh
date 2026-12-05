@@ -119,8 +119,11 @@ packages:
 runcmd:
   - curl -fsSL https://get.docker.com | sh
   - usermod -aG docker debian
-  # The image of the server suite's container.
+  # The image of the server suite's container, and the log stores it reads (e2e/server.sh).
   - docker pull alpine:3
+  - docker pull victoriametrics/victoria-logs:v1.55.0
+  - docker pull grafana/loki:3.6.2
+  - docker pull quickwit/quickwit:0.9.0
   - apt-get clean
   - touch /var/lib/barbican-e2e-ready
 EOF

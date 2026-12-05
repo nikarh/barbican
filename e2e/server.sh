@@ -13,6 +13,10 @@ set -euo pipefail
 DIR=/opt/barbican
 RPC="python3 ${DIR}/rpc.py"
 LOG=/var/log/e2e/access.log
+# The log stores of their section, pulled as the VM is provisioned (e2e/vm.sh).
+VLOGS_IMAGE=victoriametrics/victoria-logs:v1.55.0
+LOKI_IMAGE=grafana/loki:3.6.2
+QUICKWIT_IMAGE=quickwit/quickwit:0.9.0
 failures=0
 
 # Each section says how long it took, so that the slow ones stand out.
@@ -523,6 +527,101 @@ for id in $(${RPC} feeds.list | python3 -c 'import json,sys; print(" ".join(str(
   ${RPC} feed.delete "{\"id\": ${id}}" >/dev/null
 done
 pkill -f 'http.server 8099' || true
+
+say "log stores (VictoriaLogs, Loki, Quickwit)"
+# The stores in containers, as provisioned (e2e/vm.sh), each with a failed root login from an address of its own.
+docker rm -f e2e-vlogs e2e-loki e2e-quickwit >/dev/null 2>&1 || true
+for image in "${VLOGS_IMAGE}" "${LOKI_IMAGE}" "${QUICKWIT_IMAGE}"; do
+  docker image inspect "${image}" >/dev/null 2>&1 || docker pull -q "${image}" >/dev/null
+done
+docker run -d --name e2e-vlogs -p 127.0.0.1:9428:9428 "${VLOGS_IMAGE}" >/dev/null
+docker run -d --name e2e-loki -p 127.0.0.1:3100:3100 "${LOKI_IMAGE}" >/dev/null
+docker run -d --name e2e-quickwit -p 127.0.0.1:7280:7280 "${QUICKWIT_IMAGE}" run >/dev/null
+stores_up() {
+  curl -fs -o /dev/null http://127.0.0.1:9428/health && curl -fs -o /dev/null http://127.0.0.1:3100/ready &&
+    curl -fs -o /dev/null http://127.0.0.1:7280/health/readyz
+}
+wait_until 90 stores_up || fail "the log stores didn't start: $(docker logs e2e-loki 2>&1 | tail -3)"
+# An index as Quickwit's OpenTelemetry one has it: times kept to the millisecond, returned in nanoseconds, the line
+# in a field of an object; committed every second.
+curl -fs -o /dev/null -X POST http://127.0.0.1:7280/api/v1/indexes -H 'Content-Type: application/yaml' --data-binary @- <<'EOF2'
+version: 0.9
+index_id: e2e
+doc_mapping:
+  mode: dynamic
+  field_mappings:
+    - {name: timestamp_nanos, type: datetime, input_formats: [unix_timestamp], output_format: unix_timestamp_nanos, indexed: false, fast: true, fast_precision: milliseconds}
+    - {name: service_name, type: text, tokenizer: raw}
+    - {name: body, type: json}
+  timestamp_field: timestamp_nanos
+indexing_settings:
+  commit_timeout_secs: 1
+EOF2
+# A new index's first commit takes longer than the next ones (its indexing pipeline starts): wait for one, so that the
+# test's lines are searchable within the source's delay.
+curl -fs -o /dev/null -X POST http://127.0.0.1:7280/api/v1/e2e/ingest --data-binary @- <<EOF2
+{"timestamp_nanos": $(date +%s), "service_name": "warmup", "body": {"message": "warmup"}}
+EOF2
+qw_warm() { curl -fs 'http://127.0.0.1:7280/api/v1/e2e/search?query=service_name:warmup' | grep -Eq '"num_hits": ?1\b'; }
+wait_until 60 qw_warm || fail "Quickwit doesn't index: $(docker logs e2e-quickwit 2>&1 | tail -3)"
+failed_root() { echo "Failed password for root from $1 port 4242 ssh2"; }
+log_to_stores() { # <VictoriaLogs' address> <Loki's> <Quickwit's>: a failed root login in each, now (VictoriaLogs
+  # answers 200 to lines sent as a form, and drops them)
+  local now
+  now=$(date +%s%N)
+  printf '{"_msg": "%s", "app": "sshd"}\n' "$(failed_root "$1")" |
+    curl -fs -X POST 'http://127.0.0.1:9428/insert/jsonline?_stream_fields=app' -H 'Content-Type: application/stream+json' \
+      --data-binary @-
+  printf '{"streams": [{"stream": {"job": "sshd"}, "values": [["%s", "%s"]]}]}' "${now}" "$(failed_root "$2")" |
+    curl -fs -X POST http://127.0.0.1:3100/loki/api/v1/push -H 'Content-Type: application/json' --data-binary @-
+  printf '{"timestamp_nanos": %s, "service_name": "sshd", "body": {"message": "%s"}}\n' "$((now / 1000000000))" "$(failed_root "$3")" |
+    curl -fs -o /dev/null -X POST http://127.0.0.1:7280/api/v1/e2e/ingest --data-binary @-
+}
+cp /etc/barbican/config.toml /tmp/config-before-stores.toml
+cat >>/etc/barbican/config.toml <<'EOF2'
+
+[[source]]
+name = "vlogs"
+parser = "sshd"
+victorialogs = { url = "http://127.0.0.1:9428", query = "app:sshd" }
+
+[[source]]
+name = "loki"
+parser = "sshd"
+loki = { url = "http://127.0.0.1:3100", query = '{job="sshd"}', delay_secs = 2 }
+
+[[source]]
+name = "quickwit"
+parser = "sshd"
+quickwit = { url = "http://127.0.0.1:7280", index = "e2e", query = "service_name:sshd", timestamp = "timestamp_nanos", message = "body.message", delay_secs = 4 }
+EOF2
+systemctl restart barbican
+stores_read() { # <python condition on s, the sources by name>
+  ${RPC} overview.get | python3 -c 'import json,sys; s={x["name"]: x for x in json.load(sys.stdin)["sources"]}; sys.exit(not eval(sys.argv[1]))' "$1"
+}
+wait_until 20 stores_read 'all(s[n]["connected"] for n in ("vlogs", "loki", "quickwit"))' || true
+log_to_stores 192.0.2.31 192.0.2.32 192.0.2.33
+for store in "VictoriaLogs 192.0.2.31" "Loki 192.0.2.32" "Quickwit 192.0.2.33"; do
+  if wait_until 30 banned "${store#* }"; then pass "a line in ${store% *} bans its address"; else fail "${store% *}: $(${RPC} overview.get)"; fi
+done
+# Logged while the hub is stopped: read after it starts again, once (each source counts its lines since the start).
+systemctl stop barbican
+log_to_stores 192.0.2.34 192.0.2.35 192.0.2.36
+systemctl start barbican
+if wait_until 30 stores_read 's["loki"]["lines"] == 1 and s["quickwit"]["lines"] == 1'; then
+  pass "lines logged to Loki and Quickwit while the hub was stopped are read when it starts, and nothing twice"
+else
+  fail "after the restart: $(${RPC} overview.get)"
+fi
+if wait_until 30 banned 192.0.2.35 && banned 192.0.2.36; then pass "and ban their addresses"; else fail "not banned after the restart"; fi
+if wait_until 30 stores_read 's["vlogs"]["lines"] == 1'; then
+  pass "VictoriaLogs too"
+else
+  fail "VictoriaLogs after the restart: $(${RPC} overview.get)"
+fi
+cp /tmp/config-before-stores.toml /etc/barbican/config.toml
+systemctl restart barbican
+docker rm -f e2e-vlogs e2e-loki e2e-quickwit >/dev/null
 
 say "an ipset edge (iptables, as on Asuswrt-Merlin)"
 # The edge on this host steps aside: what blocks now is barbican-edge-ipset, through iptables-legacy and ipset.

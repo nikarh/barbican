@@ -18,6 +18,9 @@ use crate::signal::Hit;
 mod docker;
 mod file;
 mod journald;
+mod loki;
+pub mod pull;
+mod quickwit;
 mod victorialogs;
 
 /// Cursors are saved at most this often.
@@ -197,7 +200,11 @@ fn describe(input: &Input) -> String {
             "journald: {}",
             unit.as_deref().or(identifier.as_deref()).unwrap_or("all")
         ),
-        Input::VictoriaLogs { url, query } => format!("victorialogs: {url} {query}"),
+        Input::VictoriaLogs { url, query, .. } => format!("victorialogs: {url} {query}"),
+        Input::Loki { url, query, .. } => format!("loki: {url} {query}"),
+        Input::Quickwit {
+            url, index, query, ..
+        } => format!("quickwit: {url} {index} {query}"),
     }
 }
 
@@ -219,6 +226,8 @@ pub fn start(app: &Arc<App>, tx: &mpsc::Sender<Hit>) -> Result<(), crate::parse:
         }
         let index = u16::try_from(index).unwrap_or(u16::MAX);
         let feeder = Feeder::new(Arc::clone(app), index, source, parser, tx.clone());
+        // Checked as the configuration was loaded.
+        let headers = source.input.headers().unwrap_or_default();
         match source.input.clone() {
             Input::Docker { container } => {
                 tokio::spawn(docker::run(
@@ -240,8 +249,42 @@ pub fn start(app: &Arc<App>, tx: &mpsc::Sender<Hit>) -> Result<(), crate::parse:
             Input::Journald { unit, identifier } => {
                 tokio::spawn(journald::run(feeder, unit, identifier));
             }
-            Input::VictoriaLogs { url, query } => {
-                tokio::spawn(victorialogs::run(feeder, url, query));
+            Input::VictoriaLogs { url, query, .. } => {
+                tokio::spawn(victorialogs::run(feeder, url, query, headers));
+            }
+            Input::Loki {
+                url,
+                query,
+                delay_secs,
+                ..
+            } => {
+                let store = loki::Loki {
+                    url,
+                    query,
+                    headers,
+                    delay: Duration::from_secs(delay_secs),
+                };
+                tokio::spawn(pull::run(feeder, store));
+            }
+            Input::Quickwit {
+                url,
+                index,
+                query,
+                timestamp,
+                message,
+                delay_secs,
+                ..
+            } => {
+                let store = quickwit::Quickwit {
+                    url,
+                    index,
+                    query,
+                    timestamp,
+                    message,
+                    headers,
+                    delay: Duration::from_secs(delay_secs),
+                };
+                tokio::spawn(pull::run(feeder, store));
             }
         }
     }

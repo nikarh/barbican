@@ -24,7 +24,7 @@ An edge on the router covers every port the router forwards, for every server be
 
 ## One hub, many hosts
 
-Run one hub. It holds the rules, the policy, the lists, the trusted logins and the counters, and it is the only UI. If your services run on several machines, ship their logs to the hub's host and read them there, for example with a log collector into VictoriaLogs and a [VictoriaLogs source](/guides/sources/#inputs) on the hub. Every machine that needs to block runs an edge following that one hub, the hub's own host among them.
+Run one hub. It holds the rules, the policy, the lists, the trusted logins and the counters, and it is the only UI. If your services run on several machines, ship their logs to the hub's host and read them there, for example with a log collector into VictoriaLogs, Loki or Quickwit and a [source](/guides/sources/#log-stores) reading it on the hub. Every machine that needs to block runs an edge following that one hub, the hub's own host among them.
 
 Several independent hubs work, but each counts only what it sees. A scanner that tries three paths on one server and three on another reaches no threshold anywhere. Each has its own allow list, countries and feeds, and an edge following several hubs merges what they block, so a conflict between two allow lists ends up decided by whichever applies first.
 

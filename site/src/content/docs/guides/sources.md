@@ -1,6 +1,6 @@
 ---
 title: Sources and parsers
-description: Where Barbican reads logs from (Docker, files, the journal, VictoriaLogs), the parsers for Traefik, sshd, Authelia, Keycloak, authentik and SuperTokens, and a regular expression for any other log.
+description: Where Barbican reads logs from (Docker, files, the journal, VictoriaLogs, Loki, Quickwit), the parsers for Traefik, sshd, Authelia, Keycloak, authentik and SuperTokens, and a regular expression for any other log.
 sidebar:
   order: 1
 ---
@@ -15,6 +15,8 @@ docker = { container = "traefik" }
 # or: file = { path = "/var/log/nginx/access.log" }
 # or: journald = { unit = "sshd.service" }        (or identifier = "sshd")
 # or: victorialogs = { url = "http://127.0.0.1:9428", query = "container_name:traefik" }
+# or: loki = { url = "http://127.0.0.1:3100", query = '{container="traefik"}' }
+# or: quickwit = { url = "http://127.0.0.1:7280", index = "otel-logs-v0_7", query = "service_name:traefik", timestamp = "timestamp_nanos", message = "body.message" }
 ```
 
 Two sources can't have the same name. After a change to the sources, restart the hub.
@@ -27,10 +29,29 @@ Two sources can't have the same name. After a change to the sources, restart the
 | `file = { path = "..." }` | A file, followed across rotation (renamed or truncated) | From where it stopped, if it is the same file; otherwise from its end | From its end |
 | `journald = { unit = "..." }` or `{ identifier = "..." }` | The systemd journal, through `journalctl --follow`, for one unit or syslog identifier | From the journal's cursor | The last hour |
 | `victorialogs = { url = "...", query = "..." }` | A VictoriaLogs query, followed live | The last 15 minutes, skipping lines up to the last one read (a longer gap is lost) | The last hour |
+| `loki = { url = "...", query = "..." }` | A Loki query ([LogQL](https://grafana.com/docs/loki/latest/query/), a log query: no metrics), `delay_secs` behind now | From where it stopped, at most a day back | The last hour |
+| `quickwit = { url = "...", index = "...", query = "..." }` | A Quickwit index searched with a [query](https://quickwit.io/docs/reference/query-language), `delay_secs` behind now | From where it stopped, at most a day back | The last hour |
 
 Each source runs on its own and reconnects, with a growing pause, when its input goes away. The overview's **Sources** panel shows each one's input, how many lines it read and matched, when the last came, and its error if it has one.
 
 To read history from before the hub's first start, [import it](/guides/import/).
+
+### Log stores
+
+VictoriaLogs, Loki and Quickwit hold the logs of other machines, shipped there by a collector (Vector, Alloy, Fluent Bit, an OpenTelemetry collector). The hub reads them over HTTP; `url` is where the store's API is (a path after the host is kept, for a store behind a reverse proxy).
+
+VictoriaLogs streams new lines as they arrive. Loki and Quickwit are asked for a window of time at a time: the hub reads every line up to `delay_secs` ago, and asks again every two seconds. The delay is for lines that reach the store late: shippers send in batches, and Quickwit makes lines searchable only when it commits them. A line older than the delay when it arrives is missed, and a ban comes at most the delay after the line was logged.
+
+| Setting | Of | Default | |
+| --- | --- | --- | --- |
+| `headers` | all three | none | Headers sent with each request: `{ Authorization = "Basic ...", X-Scope-OrgID = "..." }` for a store behind authentication, or a tenant (Loki's `X-Scope-OrgID`, VictoriaLogs' `AccountID` and `ProjectID`) |
+| `delay_secs` | Loki | `5` | How far behind now reading stays |
+| `delay_secs` | Quickwit | `65` | The same; Quickwit commits a minute after lines arrive unless the index's `commit_timeout_secs` says otherwise: set it a few seconds above that |
+| `index` | Quickwit | | The index's ID |
+| `timestamp` | Quickwit | `timestamp` | The index's timestamp field: `timestamp_nanos` in the OpenTelemetry index |
+| `message` | Quickwit | `message` | The field with the line; `body.message` for a field of an object (as in the OpenTelemetry index). A value that isn't text is passed on as JSON. An empty `message` passes the whole document, as JSON: for a parser of JSON lines, such as Traefik's |
+
+Loki and Quickwit go on after a restart from the end of the last window read, so nothing is read twice or skipped, as long as the store still has it.
 
 ## Parsers
 
@@ -162,4 +183,4 @@ The hub's unit runs it as its own user (`DynamicUser`), without any capability:
 - **journald** sources work as they are: the unit puts the hub in the `systemd-journal` group.
 - **file** sources need the file to be readable by others, or a group the hub is in (`SupplementaryGroups=` in a drop-in for the unit).
 - **docker** sources need the Docker API. Membership of the `docker` group is root on the host; rather give Barbican a read-only socket proxy that allows container inspection and logs, and point `docker.socket` at it (a unix socket the hub may read).
-- **victorialogs** sources need the VictoriaLogs HTTP API to be reachable from the host.
+- **victorialogs**, **loki** and **quickwit** sources need the store's HTTP API to be reachable from the host.

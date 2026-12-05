@@ -280,7 +280,82 @@ pub enum Input {
     },
     /// A VictoriaLogs query, followed live.
     #[serde(rename = "victorialogs")]
-    VictoriaLogs { url: String, query: String },
+    VictoriaLogs {
+        url: String,
+        query: String,
+        #[serde(default)]
+        headers: Headers,
+    },
+    /// A Loki query, read a window of time at a time, `delay_secs` behind now.
+    Loki {
+        url: String,
+        query: String,
+        #[serde(default)]
+        headers: Headers,
+        #[serde(default = "loki_delay")]
+        delay_secs: u64,
+    },
+    /// A Quickwit index, searched a window of time at a time, `delay_secs` behind now.
+    Quickwit {
+        url: String,
+        index: String,
+        query: String,
+        /// The index's timestamp field: what the windows are of, and what lines are sorted by.
+        #[serde(default = "quickwit_timestamp")]
+        timestamp: String,
+        /// The field holding the line (`body.message`: a field of an object); empty for the whole document, as JSON.
+        #[serde(default = "quickwit_message")]
+        message: String,
+        #[serde(default)]
+        headers: Headers,
+        #[serde(default = "quickwit_delay")]
+        delay_secs: u64,
+    },
+}
+
+/// HTTP headers sent with every request of a source: `Authorization`, a tenant's (`X-Scope-OrgID`, `AccountID`).
+pub type Headers = std::collections::BTreeMap<String, String>;
+
+/// Loki has a line as soon as its shipper sends it; shippers send every second or so.
+const fn loki_delay() -> u64 {
+    5
+}
+
+/// Quickwit makes lines searchable when it commits them: by default a minute after they arrive.
+const fn quickwit_delay() -> u64 {
+    65
+}
+
+fn quickwit_timestamp() -> String {
+    "timestamp".to_owned()
+}
+
+fn quickwit_message() -> String {
+    "message".to_owned()
+}
+
+impl Input {
+    /// The headers sent with the source's requests, checked.
+    pub fn headers(&self) -> Result<reqwest::header::HeaderMap, String> {
+        let headers = match self {
+            Self::VictoriaLogs { headers, .. }
+            | Self::Loki { headers, .. }
+            | Self::Quickwit { headers, .. } => headers,
+            Self::Docker { .. } | Self::File { .. } | Self::Journald { .. } => {
+                return Ok(reqwest::header::HeaderMap::new());
+            }
+        };
+        let mut map = reqwest::header::HeaderMap::new();
+        for (name, value) in headers {
+            let name = reqwest::header::HeaderName::from_bytes(name.as_bytes())
+                .map_err(|_| format!("{name:?} isn't a header name"))?;
+            let mut value = reqwest::header::HeaderValue::from_str(value)
+                .map_err(|_| format!("the value of {name} isn't a header value"))?;
+            value.set_sensitive(true);
+            map.insert(name, value);
+        }
+        Ok(map)
+    }
 }
 
 impl Config {
@@ -306,6 +381,10 @@ impl Config {
                     source.name
                 )));
             }
+            source
+                .input
+                .headers()
+                .map_err(|e| Error::Invalid(format!("source {:?}: {e}", source.name)))?;
             let regex = source.parser == ParserKind::Regex;
             if regex != source.pattern.is_some() || regex != source.kind.is_some() {
                 return Err(Error::Invalid(format!(
@@ -427,6 +506,16 @@ mod tests {
             name = "vl"
             parser = "authelia"
             victorialogs = { url = "http://127.0.0.1:9428", query = "container_name:authelia" }
+
+            [[source]]
+            name = "loki"
+            parser = "sshd"
+            loki = { url = "http://loki:3100", query = '{unit="ssh.service"}', headers = { X-Scope-OrgID = "home" } }
+
+            [[source]]
+            name = "qw"
+            parser = "sshd"
+            quickwit = { url = "http://quickwit:7280", index = "otel-logs-v0_7", query = "service_name:sshd", timestamp = "timestamp_nanos", message = "body.message", delay_secs = 15 }
             "#,
         )
         .unwrap();
@@ -439,9 +528,45 @@ mod tests {
         assert_eq!(config.sources[2].kind, Some(RegexKind::AuthFailure));
         assert!(matches!(
             &config.sources[3].input,
-            Input::VictoriaLogs { .. }
+            Input::VictoriaLogs { headers, .. } if headers.is_empty()
+        ));
+        let Input::Loki {
+            delay_secs,
+            headers,
+            ..
+        } = &config.sources[4].input
+        else {
+            panic!("not loki: {:?}", config.sources[4].input);
+        };
+        assert_eq!(*delay_secs, 5);
+        assert_eq!(
+            config.sources[4].input.headers().unwrap()["x-scope-orgid"],
+            "home"
+        );
+        assert_eq!(headers.len(), 1);
+        assert!(matches!(
+            &config.sources[5].input,
+            Input::Quickwit { timestamp, message, delay_secs: 15, .. }
+                if timestamp == "timestamp_nanos" && message == "body.message"
         ));
         assert_eq!(config.exempt.nets.len(), 5);
+    }
+
+    #[test]
+    fn a_header_that_cant_be_sent_is_refused_at_start() {
+        let source = |headers: &str| {
+            parse(&format!(
+                "[[source]]\nname = \"l\"\nparser = \"sshd\"\n\
+                 loki = {{ url = \"http://loki:3100\", query = \"{{}}\", headers = {headers} }}\n"
+            ))
+        };
+        assert!(source(r#"{ Authorization = "Basic dTpw" }"#).is_ok());
+        for bad in [r#"{ "two words" = "x" }"#, r#"{ X-Token = "a\nb" }"#] {
+            let Err(Error::Invalid(message)) = source(bad) else {
+                panic!("{bad} must be refused");
+            };
+            assert!(message.starts_with("source \"l\": "), "{message}");
+        }
     }
 
     #[test]
