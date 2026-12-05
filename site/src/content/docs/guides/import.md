@@ -1,6 +1,6 @@
 ---
 title: Importing old logs
-description: Checking what a parser makes of a log, trying the rules on old logs, and importing history into the hub's database, from files or from VictoriaLogs.
+description: Checking what a parser makes of a log, trying the rules on old logs, and importing history into the hub's database, from files or from log stores.
 sidebar:
   order: 6
 ---
@@ -40,7 +40,7 @@ runs the logs, each `<parser>:<file>`, through the [default rules](/guides/rules
 
 `barbican import` puts old logs into the hub's database, through its rules, as though they had been read live at their times: events count in their hours, and bans start when their lines happened and end as they would have (most are long over; a year-long one from a month ago is still on). The database's own rules and policy are used, with the trust and bans as they were at each line's time.
 
-Each file is `<source>:<file>`, where `<source>` is a source of the configuration: its parser reads the file and its events are counted under it. Stop the hub first: a running hub wouldn't see the new bans until it restarts. A docker source the hub hasn't read yet then goes on from the end of the import, not an hour back.
+Each file is `<source>:<file>`, where `<source>` is a source of the configuration: its parser reads the file and its events are counted under it. Stop the hub first: a running hub wouldn't see the new bans until it restarts. A docker or log store source the hub hasn't read yet then goes on from the end of the import, not an hour back.
 
 The unit runs the hub as a dynamic user with a private state directory: run `import` as that user, so that the database stays its own.
 
@@ -54,26 +54,27 @@ sudo systemctl start barbican
 
 It prints how many lines it read, how many matched, how many bans it made and how many of them are still on.
 
-## From VictoriaLogs
+## From a log store
 
-`barbican-vlogs` (in the same packages and archives) streams a VictoriaLogs query's history as timestamped lines, oldest first: the time range in windows, several fetched at a time, each parsed as it arrives (about 400 000 lines a second on a small server). Fed to `import` as the hub's user:
+A source that reads a [log store](/guides/sources/#log-stores) (VictoriaLogs, Loki or Quickwit) imports its history from there: give the source alone, without a file. Its query is asked for the time range in windows, four at a time, each parsed as it arrives; a window that fails is tried again, five times at most.
 
 ```bash
 sudo systemctl stop barbican
-sudo systemd-run --wait --pipe -p DynamicUser=yes -p User=barbican -p StateDirectory=barbican bash -c '
-  vlogs() { barbican-vlogs --url http://127.0.0.1:9428 --since 2026-02-12 "$1"; }
-  barbican import traefik:<(vlogs container_name:traefik) sftp:<(vlogs container_name:sftpd)'
+sudo systemd-run --wait --pipe -p DynamicUser=yes -p User=barbican -p StateDirectory=barbican \
+  barbican import --since 2026-02-12 traefik sftp
 sudo systemctl start barbican
 ```
 
-Its options:
-
 | Option | Default | |
 | --- | --- | --- |
-| `--url <url>` | `http://127.0.0.1:9428` | The VictoriaLogs |
 | `--since <time>` | `365d` | From: an RFC 3339 time, a date (`2026-02-12`) or an age (`30d`, `12h`) |
 | `--until <time>` | now | To, the same way |
-| `--window <hours>` | `6` | The time range of one request |
-| `--parallel <n>` | `4` | Requests at a time |
 
-A window that fails is tried again, five times at most.
+A source the hub hasn't read yet goes on, once the hub starts, from where the import ended: nothing is read twice, and nothing in between is missed. A source the hub reads already would import again what it has read, so `import` refuses it without `--until`: give the time the hub started reading it (the error says up to when it has read), and the import fills in what came before.
+
+`barbican history` prints what `import` would read of a source, as timestamped lines, for `replay` or a look:
+
+```bash
+barbican history --since 30d traefik > traefik.log
+barbican replay --list traefik:traefik.log
+```

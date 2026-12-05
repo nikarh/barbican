@@ -72,9 +72,9 @@ dir = "web"
 run = "npm run build"
 
 [tasks.build]
-description = "Release build of the hub (with the frontend embedded), barbican-vlogs and the edge"
+description = "Release build of the hub (with the frontend embedded) and the edge"
 depends = ["web:build"]
-run = "cargo build --locked --release -p barbican -p barbican-vlogs -p barbican-edge"
+run = "cargo build --locked --release -p barbican -p barbican-edge"
 
 [tasks."build:edge"]
 description = "Small static builds of the edges for routers: mise run build:edge [target...]"

@@ -565,18 +565,20 @@ EOF2
 qw_warm() { curl -fs 'http://127.0.0.1:7280/api/v1/e2e/search?query=service_name:warmup' | grep -Eq '"num_hits": ?1\b'; }
 wait_until 60 qw_warm || fail "Quickwit doesn't index: $(docker logs e2e-quickwit 2>&1 | tail -3)"
 failed_root() { echo "Failed password for root from $1 port 4242 ssh2"; }
-log_to_stores() { # <VictoriaLogs' address> <Loki's> <Quickwit's>: a failed root login in each, now (VictoriaLogs
-  # answers 200 to lines sent as a form, and drops them)
-  local now
-  now=$(date +%s%N)
-  printf '{"_msg": "%s", "app": "sshd"}\n' "$(failed_root "$1")" |
+log_to_stores_at() { # <unix nanoseconds> <VictoriaLogs' address> <Loki's> <Quickwit's>: a failed root login in each,
+  # at that time (VictoriaLogs answers 200 to lines sent as a form, and drops them; Loki takes lines older than a
+  # stream's last only within an hour of it, so each address has a stream of its own)
+  local ns=$1 time
+  time=$(date -u -d "@$((ns / 1000000000)).$(printf %09d $((ns % 1000000000)))" +%Y-%m-%dT%H:%M:%S.%NZ)
+  printf '{"_time": "%s", "_msg": "%s", "app": "sshd"}\n' "${time}" "$(failed_root "$2")" |
     curl -fs -X POST 'http://127.0.0.1:9428/insert/jsonline?_stream_fields=app' -H 'Content-Type: application/stream+json' \
       --data-binary @-
-  printf '{"streams": [{"stream": {"job": "sshd"}, "values": [["%s", "%s"]]}]}' "${now}" "$(failed_root "$2")" |
+  printf '{"streams": [{"stream": {"job": "sshd", "from": "%s"}, "values": [["%s", "%s"]]}]}' "$3" "${ns}" "$(failed_root "$3")" |
     curl -fs -X POST http://127.0.0.1:3100/loki/api/v1/push -H 'Content-Type: application/json' --data-binary @-
-  printf '{"timestamp_nanos": %s, "service_name": "sshd", "body": {"message": "%s"}}\n' "$((now / 1000000000))" "$(failed_root "$3")" |
+  printf '{"timestamp_nanos": %s, "service_name": "sshd", "body": {"message": "%s"}}\n' "$((ns / 1000000000))" "$(failed_root "$4")" |
     curl -fs -o /dev/null -X POST http://127.0.0.1:7280/api/v1/e2e/ingest --data-binary @-
 }
+log_to_stores() { log_to_stores_at "$(date +%s%N)" "$@"; }
 cp /etc/barbican/config.toml /tmp/config-before-stores.toml
 cat >>/etc/barbican/config.toml <<'EOF2'
 
@@ -618,6 +620,45 @@ if wait_until 30 stores_read 's["vlogs"]["lines"] == 1'; then
   pass "VictoriaLogs too"
 else
   fail "VictoriaLogs after the restart: $(${RPC} overview.get)"
+fi
+# History from before the hub read the stores (it starts an hour back), imported from them while it is stopped, as
+# its user.
+systemctl stop barbican
+past=$(($(date +%s) - 7200))
+log_to_stores_at "${past}000000000" 192.0.2.41 192.0.2.42 192.0.2.43
+as_hub() { systemd-run --wait --pipe --quiet -p DynamicUser=yes -p User=barbican -p StateDirectory=barbican "$@"; }
+sleep 3 # Quickwit's commit
+if ! as_hub "${DIR}/barbican" import --config /etc/barbican/config.toml --since 3h loki >/tmp/import.log 2>&1 &&
+  grep -q 'give --until' /tmp/import.log; then
+  pass "import refuses to read again what a store source has read, without --until"
+else
+  fail "import without --until: $(cat /tmp/import.log)"
+fi
+until=$(date -u -d "@$((past + 600))" +%Y-%m-%dT%H:%M:%SZ)
+if "${DIR}/barbican" history --config /etc/barbican/config.toml --since 3h --until "${until}" quickwit |
+  grep -q ' Failed password for root from 192.0.2.43 port'; then
+  pass "history prints a store's lines with their times"
+else
+  fail "history: $("${DIR}/barbican" history --config /etc/barbican/config.toml --since 3h --until "${until}" quickwit 2>&1)"
+fi
+if as_hub "${DIR}/barbican" import --config /etc/barbican/config.toml --since 3h --until "${until}" vlogs loki quickwit \
+  >/tmp/import.log 2>&1; then
+  pass "import reads the stores' history"
+else
+  fail "import: $(cat /tmp/import.log)"
+fi
+systemctl start barbican
+if wait_until 15 banned 192.0.2.41 && banned 192.0.2.42 && banned 192.0.2.43; then
+  pass "and bans what it finds"
+else
+  fail "not banned after the import: $(cat /tmp/import.log)"
+fi
+wait_until 20 stores_read 'all(s[n]["connected"] for n in ("vlogs", "loki", "quickwit"))' || true
+log_to_stores 192.0.2.44 192.0.2.45 192.0.2.46
+if wait_until 30 banned 192.0.2.44 && wait_until 30 banned 192.0.2.45 && wait_until 30 banned 192.0.2.46; then
+  pass "the hub goes on reading the stores after an import"
+else
+  fail "after the import: $(${RPC} overview.get)"
 fi
 cp /tmp/config-before-stores.toml /etc/barbican/config.toml
 systemctl restart barbican

@@ -176,7 +176,7 @@ impl Store for Loki {
 }
 
 #[cfg(test)]
-mod tests {
+pub mod tests {
     use std::collections::BTreeMap;
 
     use axum::extract::{Query, State};
@@ -190,9 +190,9 @@ mod tests {
 
     /// A line of the fake Loki, in a stream.
     #[derive(Clone)]
-    struct Logged {
-        stream: &'static str,
-        line: Line,
+    pub struct Logged {
+        pub stream: &'static str,
+        pub line: Line,
     }
 
     /// What Loki's `query_range` does with `start`, `end`, `limit` and `direction=forward`: the oldest `limit` lines of
@@ -229,12 +229,17 @@ mod tests {
         )
     }
 
-    async fn loki(all: &[Logged]) -> Loki {
+    /// A fake Loki with these lines, answering `{job="sshd"}`: its URL.
+    pub async fn fake(all: &[Logged]) -> String {
         let router = axum::Router::new()
             .route("/logs/loki/api/v1/query_range", get(query_range))
             .with_state(all.to_vec());
+        format!("{}/logs/", serve(router).await)
+    }
+
+    async fn loki(all: &[Logged]) -> Loki {
         Loki {
-            url: format!("{}/logs/", serve(router).await),
+            url: fake(all).await,
             query: "{job=\"sshd\"}".to_owned(),
             headers: HeaderMap::new(),
             delay: Duration::from_secs(5),

@@ -1,6 +1,6 @@
 ---
 title: Command line
-description: The commands and options of barbican, barbican-vlogs, barbican-edge and barbican-edge-ipset.
+description: The commands and options of barbican, barbican-edge and barbican-edge-ipset.
 sidebar:
   order: 2
 ---
@@ -13,9 +13,12 @@ barbican parse <parser> [<file>]           print what a parser makes of each lin
 barbican healthcheck [--address <address>] exit 0 when the UI answers [default: 127.0.0.1:8080]
 barbican edge-fingerprint [--config <path>]
                                            print the edge API certificate's fingerprint, for edges' configuration
-barbican import [--config <path>] <source>:<file>...
+barbican import [--config <path>] [--since <time>] [--until <time>] <source>[:<file>]...
                                            old logs of configured sources into the database, judged at their
-                                           times (stop the hub first)
+                                           times (stop the hub first): from a file of timestamped lines, or
+                                           (without a file) from the log store the source reads
+barbican history [--config <path>] [--since <time>] [--until <time>] <source>
+                                           print a log store source's lines, as replay and import read them
 barbican replay [--list] [--geoip <dir>] <parser>:<file>...
                                            run logs through the default rules and say what would be banned;
                                            each line starts with an RFC 3339 time (docker logs --timestamps)
@@ -25,29 +28,15 @@ barbican --version
 | Option | |
 | --- | --- |
 | `-c`, `--config <path>` | The [configuration file](/reference/configuration/); by default `$BARBICAN_CONFIG`, or `/etc/barbican/config.toml` |
+| `--since <time>` | `import` and `history` from: an RFC 3339 time, a date (`2026-02-12`) or an age (`30d`, `12h`); by default `365d` |
+| `--until <time>` | To, the same way; by default now |
 | `-h`, `--help` | The help |
 
 - **Running**: the hub logs to standard error, at the `info` level unless `RUST_LOG` says otherwise (`RUST_LOG=debug`, or per module). Under systemd (`journalctl -u barbican`) it tells systemd it is ready once its state is loaded and handed to the edges' journal. It never changes the firewall; `--dry-run`, from when it did, is refused.
 - **`parse`**: parsers `traefik`, `sshd`, `authelia`, `keycloak`, `authentik`, `supertokens`. Prints the address, the kind of event and what happened for each line understood, and how many were. See [Checking a parser](/guides/import/#checking-a-parser).
-- **`replay`** and **`import`**: see [Importing old logs](/guides/import/).
+- **`replay`**, **`import`** and **`history`**: see [Importing old logs](/guides/import/) and [From a log store](/guides/import/#from-a-log-store).
 - **`edge-fingerprint`**: reads the certificate the hub made on its first start with `[edge]`; it doesn't make one.
 - **`healthcheck`**: the image's healthcheck: asks the UI's `/healthz`, which answers anyone, over plain HTTP (the image has no curl). See [In a container](/install/container/).
-
-## barbican-vlogs
-
-```text
-barbican-vlogs [options] <LogsQL query>
-```
-
-Streams a VictoriaLogs query's history as `<time> <message>` lines, oldest first, on standard output, for `barbican import`.
-
-| Option | Default | |
-| --- | --- | --- |
-| `--url <url>` | `http://127.0.0.1:9428` | The VictoriaLogs |
-| `--since <time>` | `365d` | From: an RFC 3339 time, a date (`2026-02-12`) or an age (`30d`, `12h`) |
-| `--until <time>` | now | To, the same way |
-| `--window <hours>` | `6` | The time range of one request |
-| `--parallel <n>` | `4` | Requests at a time |
 
 ## barbican-edge, barbican-edge-ipset
 

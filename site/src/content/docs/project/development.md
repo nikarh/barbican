@@ -26,7 +26,6 @@ sidebar:
 - `crates/barbican-common`: what the hub and the edge share: addresses (`net`), the edge protocol (`edge`) and nftables (`nft`: the table, its sets, reconciling them). No async, few dependencies: it is built for routers too.
 - `crates/barbican`: the hub: log sources (`source/`), parsers (`parse/`), the rule engine (`engine`), storage (`db`), geolocation (`geo`), blocklists (`feeds`), handing the state to the edges (`publish`), the edge API (`edge_api`), the WebSocket RPC for the UI (`api.rs` holds every type of it, `rpc.rs` runs it), the embedded UI (`web.rs`) and the access check in front of it (`access`).
 - `crates/barbican-edge`: the edges (`barbican-edge` and `barbican-edge-ipset`): plain threads, blocking I/O over its own small TLS client, configured from a UCI file.
-- `crates/barbican-vlogs`: VictoriaLogs history for `barbican import`.
 - `web/`: the React UI (Mantine, ag-grid). `web/src/api/generated/` is generated from `api.rs`; never edit it by hand.
 - `luci/luci-app-barbican`: the LuCI pages of the edge.
 - `crates/barbican/migrations/`: SQLite migrations.

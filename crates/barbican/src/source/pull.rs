@@ -37,6 +37,11 @@ pub trait Store: Send + Sync {
 
     /// How long after its time a line is surely in the store.
     fn delay(&self) -> Duration;
+
+    /// The length of a window of history (`barbican import`), in nanoseconds: what is fetched in one go.
+    fn span(&self) -> i128 {
+        600 * SECOND
+    }
 }
 
 /// The next window to read from `start`: up to `delay` before `now`, at most [`MAX_WINDOW`] long, in whole seconds
