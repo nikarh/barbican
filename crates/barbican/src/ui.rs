@@ -116,10 +116,11 @@ pub async fn call(app: &Arc<App>, call: Call) -> Result<Value, RpcError> {
     }
 }
 
-fn meta(app: &App) -> Meta {
+pub fn meta(app: &App) -> Meta {
     let geo = app.geo();
     Meta {
         version: crate::VERSION.to_owned(),
+        proxy_version: None,
         dry_run: !app.firewall.lock().is_ok_and(|f| f.enabled),
         sources: app.config.sources.iter().map(|s| s.name.clone()).collect(),
         has_countries: geo.has_countries(),

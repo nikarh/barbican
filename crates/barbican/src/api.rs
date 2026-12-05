@@ -371,7 +371,11 @@ pub struct EntrySaveParams {
     reason = "a message, not a state machine"
 )]
 pub struct Meta {
+    /// The agent's version: `0.2.0`, or `0.2.0-dev+<commit>` for a build of main.
     pub version: String,
+    /// The version of `barbican ui-proxy`, which serves the UI's files, when the UI comes through one that says it:
+    /// when it differs from the agent's, the UI and the agent may not understand each other.
+    pub proxy_version: Option<String>,
     pub dry_run: bool,
     pub sources: Vec<String>,
     pub has_countries: bool,

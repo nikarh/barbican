@@ -487,7 +487,16 @@ export type ListLength = { list: string, secs: number, };
  */
 export type Live = { "type": "event", at: number, ip: string, country: string | null, source: string, kind: Kind, what: string, rule: string | null, } | { "type": "ban", ban: Ban, } | { "type": "lift", id: number, };
 
-export type Meta = { version: string, dryRun: boolean, sources: Array<string>, hasCountries: boolean, hasAsns: boolean, 
+export type Meta = { 
+/**
+ * The agent's version: `0.2.0`, or `0.2.0-dev+<commit>` for a build of main.
+ */
+version: string, 
+/**
+ * The version of `barbican ui-proxy`, which serves the UI's files, when the UI comes through one that says it:
+ * when it differs from the agent's, the UI and the agent may not understand each other.
+ */
+proxyVersion: string | null, dryRun: boolean, sources: Array<string>, hasCountries: boolean, hasAsns: boolean, 
 /**
  * The edge API is enabled.
  */
