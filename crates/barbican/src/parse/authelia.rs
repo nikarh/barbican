@@ -5,6 +5,9 @@
 
 use std::borrow::Cow;
 use std::net::IpAddr;
+use std::sync::LazyLock;
+
+use memchr::memmem;
 
 use serde::Deserialize;
 
@@ -26,52 +29,99 @@ struct Line<'a> {
     remote_ip: Option<super::Text<'a>>,
 }
 
-/// The value of `key=` in a logfmt line: up to the closing quote (escapes left in) or the next space. The fields
-/// are read in turn, so a quoted value (the message, with the user name a client sent) can't pass for a field.
-fn logfmt<'a>(line: &'a str, key: &str) -> Option<&'a str> {
-    let mut rest = line;
-    loop {
-        rest = rest.trim_start();
-        let end = rest.find(|c: char| c == '=' || c.is_ascii_whitespace())?;
-        let (name, after) = rest.split_at(end);
-        let Some(after) = after.strip_prefix('=') else {
-            // A word without a value.
-            rest = after;
-            continue;
-        };
-        let (value, next) = if let Some(quoted) = after.strip_prefix('"') {
-            let end = closing_quote(quoted);
-            (
-                quoted.get(..end)?,
-                quoted.get(end + 1..).unwrap_or_default(),
-            )
-        } else {
-            after.split_at(
-                after
-                    .find(|c: char| c.is_ascii_whitespace())
-                    .unwrap_or(after.len()),
-            )
-        };
-        if name == key {
-            return Some(value);
+/// The fields of a logfmt line, in turn: `name=value`, the value up to the next space or, quoted, up to its closing
+/// quote (escapes left in). Words without `=` are passed over. Read in turn, a quoted value (the message, with the
+/// user name a client sent) can't pass for a field.
+struct Fields<'a> {
+    rest: &'a str,
+}
+
+impl<'a> Iterator for Fields<'a> {
+    type Item = (&'a str, &'a str);
+
+    fn next(&mut self) -> Option<Self::Item> {
+        loop {
+            let rest = self.rest.trim_start_matches(' ');
+            let end = rest.bytes().position(|b| b == b'=' || b == b' ')?;
+            let (name, after) = rest.split_at(end);
+            let Some(after) = after.strip_prefix('=') else {
+                // A word without a value.
+                self.rest = after;
+                continue;
+            };
+            let (value, next) = if let Some(quoted) = after.strip_prefix('"') {
+                let end = closing_quote(quoted);
+                (
+                    quoted.get(..end)?,
+                    quoted.get(end + 1..).unwrap_or_default(),
+                )
+            } else {
+                after.split_at(after.bytes().position(|b| b == b' ').unwrap_or(after.len()))
+            };
+            self.rest = next;
+            return Some((name, value));
         }
-        rest = next;
     }
 }
 
-/// Where a quoted value ends: its first quote that isn't escaped, or the end of the line.
+/// Where a quoted value ends: its first quote that isn't escaped, or the end of the line. Escapes come in runs (the
+/// quotes of a user name): the bytes just after one are looked at in turn, the rest searched.
 fn closing_quote(quoted: &str) -> usize {
-    let mut escaped = false;
-    for (i, b) in quoted.bytes().enumerate() {
-        match b {
-            _ if escaped => escaped = false,
-            b'\\' => escaped = true,
-            b'"' => return i,
+    const NEAR: usize = 16;
+    let bytes = quoted.as_bytes();
+    let mut at = 0;
+    loop {
+        let rest = bytes.get(at..).unwrap_or_default();
+        let found = rest
+            .iter()
+            .take(NEAR)
+            .position(|b| matches!(b, b'"' | b'\\'))
+            .or_else(|| {
+                let far = rest.get(NEAR..)?;
+                memchr::memchr2(b'"', b'\\', far).map(|i| NEAR + i)
+            });
+        let Some(found) = found else {
+            return bytes.len();
+        };
+        at += found;
+        if bytes.get(at) == Some(&b'"') {
+            return at;
+        }
+        // An escape: the next byte is part of the value.
+        at += 2;
+    }
+}
+
+/// The `msg` and `remote_ip` of a logfmt line, as far as they are needed: reading stops at a message that makes no
+/// event, and at one that has its own address.
+fn text_fields(line: &str) -> Option<(&str, Option<&str>)> {
+    let (mut msg, mut remote_ip) = (None, None);
+    for (name, value) in (Fields { rest: line }) {
+        match name {
+            "msg" if msg.is_none() => {
+                if value.starts_with(SUBJECT) {
+                    return Some((value, None));
+                }
+                if !(value.starts_with("Unsuccessful ") || value.starts_with("Successful ")) {
+                    return None;
+                }
+                msg = Some(value);
+            }
+            "remote_ip" if remote_ip.is_none() => remote_ip = Some(value),
             _ => {}
         }
+        if msg.is_some() && remote_ip.is_some() {
+            break;
+        }
     }
-    quoted.len()
+    Some((msg?, remote_ip))
 }
+
+/// Every message an event is made of has one of these: lines without either are passed over before they are read,
+/// with a search much faster than reading them.
+static ATTEMPT: LazyLock<memmem::Finder<'static>> =
+    LazyLock::new(|| memmem::Finder::new("authentication attempt "));
+static CHECK: LazyLock<memmem::Finder<'static>> = LazyLock::new(|| memmem::Finder::new(SUBJECT));
 
 /// The user of `<kind> ... authentication attempt [made ]by user '<user>'`.
 fn attempt<'a>(msg: &'a str, kind: &str) -> Option<&'a str> {
@@ -84,6 +134,9 @@ fn attempt<'a>(msg: &'a str, kind: &str) -> Option<&'a str> {
 
 impl Authelia {
     pub fn parse<'s>(&'s mut self, line: &'s str) -> Option<(IpAddr, Event<'s>)> {
+        if ATTEMPT.find(line.as_bytes()).is_none() && CHECK.find(line.as_bytes()).is_none() {
+            return None;
+        }
         let (msg, remote_ip): (&'s str, Option<&'s str>) = if line.starts_with('{') {
             let parsed: Line<'s> = serde_json::from_str(line).ok()?;
             // Addresses have nothing to escape.
@@ -100,7 +153,7 @@ impl Authelia {
             };
             (msg, remote_ip)
         } else {
-            (logfmt(line, "msg")?, logfmt(line, "remote_ip"))
+            text_fields(line)?
         };
 
         if let Some(rest) = msg.strip_prefix(SUBJECT) {
@@ -220,6 +273,12 @@ mod tests {
         // Nor pass a failure off as a success.
         let line = r#"level=error msg="Unsuccessful 1FA authentication attempt by user 'Successful 1FA authentication attempt by user 'admin''" remote_ip=203.0.113.20"#;
         assert!(p(line).is_some_and(|(_, e)| e.starts_with("AuthFailure")));
+    }
+
+    fn logfmt<'a>(line: &'a str, key: &str) -> Option<&'a str> {
+        Fields { rest: line }
+            .find(|(name, _)| *name == key)
+            .map(|(_, value)| value)
     }
 
     #[test]

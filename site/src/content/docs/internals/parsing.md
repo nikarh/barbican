@@ -36,7 +36,7 @@ Two commands hold more, in proportion to the logs they are given rather than to 
 | --- | --- | --- | --- |
 | Traefik | the common log format by hand; JSON with `serde_json` | 0.16 µs (223 B) | 96 µs |
 | sshd | by hand | 0.17 µs (112 B) | 37 µs |
-| Authelia | logfmt by hand; JSON with `serde_json` | 0.26 µs (171 B) | 108 µs |
+| Authelia | logfmt by hand; JSON with `serde_json` | 0.17 µs (171 B) | 4.2 µs |
 | Keycloak | its `key="value"` fields by hand, from the JSON `message` when it logs JSON | 0.42 µs (415 B) | 45 µs |
 | authentik | `serde_json` | 0.56 µs (709 B) | 11 µs |
 | SuperTokens | `serde_json` | 0.14 µs (141 B) | 1.5 µs |
@@ -47,7 +47,8 @@ No built-in parser uses a regular expression. Each reads its fields in one pass,
 
 - **Traefik**: the fields before the request (client, user, time, method, path) are read from the start of the line, and those Traefik writes after the headers (request count, router, backend, duration) from its end. The user agent is what is left between them. A quote in a path, referer or user agent changes neither the address, the status nor the router; a client can't move its request out of the parser's sight with one either.
 - **sshd**: the address and port are read from the end of the message, the user name is everything before them. A syslog prefix is taken off only when it has the shape of one (a timestamp and host, or neither, then the `sshd` tag), so a user name that reads like a log line is still a user name.
-- **Authelia**, **Keycloak**: fields are read in turn, a quoted value whole with its escapes, so a value can't pass for a field after it.
+- **Authelia**: a line that mentions no login nor authorization, most of its log, is passed over after a search for those words, much faster than reading it (15 ns for a typical one). The others are read a field at a time, a quoted value whole with its escapes, so a value can't pass for a field after it, and only up to the message and its `remote_ip`. A line of thousands of fields, which Authelia doesn't write, takes up to 0.1 ms.
+- **Keycloak**: fields are read in turn, a quoted value whole with its escapes, so a value can't pass for a field after it.
 - **JSON** (Traefik, Authelia, authentik, SuperTokens, Keycloak's JSON): `serde_json` reads it, with its limit of 128 levels of nesting.
 
 Time is in proportion to a line's length at worst (a limit of 32 KiB about halves the worst cases above), and often less: Traefik doesn't read through a user agent, nor sshd through a user name, so a 64 KiB one costs them what a short one does.
