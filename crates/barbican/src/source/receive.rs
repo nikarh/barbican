@@ -1,5 +1,6 @@
 //! What the receivers (`[syslog]`, `[journal_remote]`) share: a TCP listener, TLS on it when configured (with client
-//! certificates when `client_ca` is set), the senders it answers, and handing what arrives to the sources it is for.
+//! certificates when `client_ca` is set), the senders it answers and the hosts each may send for, and handing what
+//! arrives to the sources it is for.
 
 use std::net::SocketAddr;
 use std::path::Path;
@@ -7,15 +8,14 @@ use std::pin::Pin;
 use std::sync::Arc;
 use std::time::Duration;
 
-use barbican_common::net::Net;
 use rustls::pki_types::pem::PemObject;
-use rustls::pki_types::{CertificateDer, PrivateKeyDer};
+use rustls::pki_types::{CertificateDer, PrivateKeyDer, ServerName};
 use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::sync::mpsc;
 
 use super::Feeder;
 use crate::app::App;
-use crate::config::Receiver;
+use crate::config::{Receiver, Sender};
 
 /// A sender has this long to finish its TLS handshake.
 const HANDSHAKE: Duration = Duration::from_secs(10);
@@ -70,11 +70,75 @@ fn certs(path: &Path) -> Result<Vec<CertificateDer<'static>>, String> {
     Ok(certs)
 }
 
-/// A receiver's listener: what it accepts are senders it allows, through TLS if configured.
+/// The hosts a connection's messages may be of: those of the senders it is.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Hosts {
+    /// A relay's: any, and messages that give none.
+    Any,
+    These(Arc<[String]>),
+}
+
+impl Hosts {
+    /// Whether a message giving `host` (or none) is taken.
+    pub fn allows(&self, host: Option<&str>) -> bool {
+        match self {
+            Self::Any => true,
+            Self::These(hosts) => {
+                host.is_some_and(|h| hosts.iter().any(|m| m.eq_ignore_ascii_case(h)))
+            }
+        }
+    }
+
+    /// Whether a source of `host` (or of any, `None`) may be told of what this connection sends.
+    pub fn feeds(&self, host: Option<&str>) -> bool {
+        host.is_none() || self.allows(host)
+    }
+}
+
+/// Whether `sender` connects from `peer`, if it says where it connects from.
+fn from(sender: &Sender, peer: SocketAddr) -> bool {
+    sender.addresses.is_empty() || sender.addresses.iter().any(|n| n.contains_ip(peer.ip()))
+}
+
+/// Whether `certificate` (already checked against `client_ca`) is for the name `sender` says, if it says one.
+fn holds(sender: &Sender, certificate: Option<&CertificateDer<'_>>) -> bool {
+    let Some(name) = &sender.certificate else {
+        return true;
+    };
+    let (Some(certificate), Ok(name)) = (certificate, ServerName::try_from(name.as_str())) else {
+        return false;
+    };
+    rustls::server::ParsedCertificate::try_from(certificate)
+        .and_then(|parsed| rustls::client::verify_server_name(&parsed, &name))
+        .is_ok()
+}
+
+/// The hosts of the senders a connection from `peer`, with `certificate`, is; `None` if it is none of them.
+fn hosts(
+    senders: &[Sender],
+    peer: SocketAddr,
+    certificate: Option<&CertificateDer<'_>>,
+) -> Option<Hosts> {
+    let mut hosts = Vec::new();
+    let mut known = false;
+    for sender in senders
+        .iter()
+        .filter(|s| from(s, peer) && holds(s, certificate))
+    {
+        known = true;
+        if sender.hosts.iter().any(|h| h == "*") {
+            return Some(Hosts::Any);
+        }
+        hosts.extend(sender.hosts.iter().cloned());
+    }
+    known.then(|| Hosts::These(hosts.into()))
+}
+
+/// A receiver's listener: what it accepts are the senders it knows, through TLS if configured.
 pub struct Listener {
     tcp: tokio::net::TcpListener,
     tls: Option<tokio_rustls::TlsAcceptor>,
-    allow: Vec<Net>,
+    senders: Arc<[Sender]>,
 }
 
 impl Listener {
@@ -85,7 +149,7 @@ impl Listener {
         Ok(Self {
             tcp,
             tls,
-            allow: receiver.allow.clone(),
+            senders: receiver.senders.clone().into(),
         })
     }
 
@@ -94,15 +158,16 @@ impl Listener {
         self.tcp.local_addr().unwrap()
     }
 
-    /// With `allow` empty, a sender is known by its certificate alone (checked as TLS was configured).
+    /// Whether a sender may connect from `peer`: one that connects from anywhere is known by its certificate.
     fn allows(&self, peer: SocketAddr) -> bool {
-        self.allow.is_empty() || self.allow.iter().any(|n| n.contains_ip(peer.ip()))
+        self.senders.iter().any(|s| from(s, peer))
     }
 
-    /// Hands each allowed connection, its handshake done, to `handle`, in a task of its own.
+    /// Hands each connection of a known sender, its handshake done, to `handle` with the hosts it may send for, in
+    /// a task of its own.
     pub async fn serve<F, Fut>(self, name: &'static str, handle: F)
     where
-        F: Fn(Connection, SocketAddr) -> Fut + Clone + Send + 'static,
+        F: Fn(Connection, SocketAddr, Hosts) -> Fut + Clone + Send + 'static,
         Fut: Future<Output = ()> + Send,
     {
         loop {
@@ -114,17 +179,27 @@ impl Listener {
                     continue;
                 }
             };
+            // Before anything is read: the address is known already.
             if !self.allows(peer) {
-                tracing::warn!(%peer, "{name}: a sender outside `allow` was refused");
+                tracing::warn!(%peer, "{name}: refused a connection from an address no sender connects from");
                 continue;
             }
             let tls = self.tls.clone();
+            let senders = Arc::clone(&self.senders);
             let handle = handle.clone();
             tokio::spawn(async move {
-                let connection: Connection = match tls {
-                    None => Box::pin(tcp),
+                let (connection, hosts): (Connection, _) = match tls {
+                    None => (Box::pin(tcp), hosts(&senders, peer, None)),
                     Some(tls) => match tokio::time::timeout(HANDSHAKE, tls.accept(tcp)).await {
-                        Ok(Ok(stream)) => Box::pin(stream),
+                        Ok(Ok(stream)) => {
+                            let certificate = stream
+                                .get_ref()
+                                .1
+                                .peer_certificates()
+                                .and_then(<[_]>::first);
+                            let hosts = hosts(&senders, peer, certificate);
+                            (Box::pin(stream), hosts)
+                        }
                         Ok(Err(e)) => {
                             tracing::warn!(%peer, error = %e, "{name}: a TLS handshake failed");
                             return;
@@ -132,8 +207,42 @@ impl Listener {
                         Err(_) => return,
                     },
                 };
-                handle(connection, peer).await;
+                let Some(hosts) = hosts else {
+                    tracing::warn!(%peer, "{name}: refused a sender whose certificate is for none of the senders");
+                    return;
+                };
+                handle(connection, peer, hosts).await;
             });
+        }
+    }
+}
+
+/// Warns, once per connection, of messages of hosts its sender doesn't send for.
+pub struct Strays {
+    peer: SocketAddr,
+    name: &'static str,
+    warned: bool,
+}
+
+impl Strays {
+    pub fn new(name: &'static str, peer: SocketAddr) -> Self {
+        Self {
+            peer,
+            name,
+            warned: false,
+        }
+    }
+
+    /// Notes a message of `host` that was dropped.
+    pub fn dropped(&mut self, host: Option<&str>) {
+        if !self.warned {
+            self.warned = true;
+            tracing::warn!(
+                peer = %self.peer,
+                host = host.unwrap_or("(none)"),
+                "{}: dropped a message of a host its sender doesn't send for (warned once per connection)",
+                self.name
+            );
         }
     }
 }
@@ -304,11 +413,12 @@ pub mod tests {
         CertifiedIssuer::self_signed(params, KeyPair::generate().unwrap()).unwrap()
     }
 
-    /// A sender's certificate, signed by `by`.
-    fn sender(
+    /// A sender's certificate for `name`, signed by `by`.
+    fn signed(
         by: &CertifiedIssuer<'static, KeyPair>,
+        name: &str,
     ) -> (CertificateDer<'static>, PrivateKeyDer<'static>) {
-        let mut params = CertificateParams::new(vec!["sender".to_owned()]).unwrap();
+        let mut params = CertificateParams::new(vec![name.to_owned()]).unwrap();
         params.extended_key_usages = vec![ExtendedKeyUsagePurpose::ClientAuth];
         let key = KeyPair::generate().unwrap();
         let cert = params.signed_by(&key, by).unwrap();
@@ -341,7 +451,7 @@ pub mod tests {
             std::fs::write(&paths.0, authority.pem()).unwrap();
             std::fs::write(&paths.1, cert.pem()).unwrap();
             std::fs::write(&paths.2, key.serialize_pem()).unwrap();
-            let sender = sender(&authority);
+            let sender = signed(&authority, "sender");
             Self {
                 dir,
                 ca: paths.0,
@@ -359,7 +469,12 @@ pub mod tests {
 
         /// A sender's certificate of another authority.
         pub fn stranger() -> (CertificateDer<'static>, PrivateKeyDer<'static>) {
-            sender(&authority())
+            signed(&authority(), "sender")
+        }
+
+        /// A certificate of the authority, for another name than the sender's.
+        pub fn named(&self, name: &str) -> (CertificateDer<'static>, PrivateKeyDer<'static>) {
+            signed(&self.authority, name)
         }
 
         /// Connects over TLS, trusting the authority, with a certificate if given.
@@ -387,13 +502,65 @@ pub mod tests {
         }
     }
 
-    pub fn receiver(allow: &[&str], pki: Option<&Pki>, client_ca: bool) -> Receiver {
-        Receiver {
-            listen: "127.0.0.1:0".parse().unwrap(),
-            cert: pki.map(|p| p.cert.clone()),
-            key: pki.map(|p| p.key.clone()),
-            client_ca: pki.filter(|_| client_ca).map(|p| p.ca.clone()),
-            allow: allow.iter().map(|n| n.parse().unwrap()).collect(),
+    /// A sender of `hosts`, connecting from `addresses`, its certificate for `certificate`.
+    pub fn sender(hosts: &[&str], addresses: &[&str], certificate: Option<&str>) -> Sender {
+        Sender {
+            hosts: hosts.iter().map(|h| (*h).to_owned()).collect(),
+            addresses: addresses.iter().map(|n| n.parse().unwrap()).collect(),
+            certificate: certificate.map(str::to_owned),
         }
+    }
+
+    pub fn receiver(senders: Vec<Sender>, pki: Option<&Pki>, client_ca: bool) -> Receiver {
+        let mut receiver: Receiver = toml::from_str("listen = \"127.0.0.1:0\"").unwrap();
+        receiver.cert = pki.map(|p| p.cert.clone());
+        receiver.key = pki.map(|p| p.key.clone());
+        receiver.client_ca = pki.filter(|_| client_ca).map(|p| p.ca.clone());
+        receiver.senders = senders;
+        receiver
+    }
+
+    #[test]
+    fn the_hosts_of_the_senders_a_connection_is() {
+        let pki = Pki::new();
+        let senders = [
+            sender(&["web1"], &["192.0.2.0/24"], None),
+            sender(&["Web2"], &[], Some("sender")),
+            sender(&["db1"], &["198.51.100.1"], Some("sender")),
+            sender(&["*"], &["203.0.113.0/24"], None),
+        ];
+        let peer = |ip: &str| SocketAddr::new(ip.parse().unwrap(), 4242);
+        let these = |hosts: &[&str]| {
+            Some(Hosts::These(
+                hosts.iter().map(|h| (*h).to_owned()).collect(),
+            ))
+        };
+        let (certificate, _) = pki.identity();
+        let (stranger, _) = pki.named("other");
+        // By address alone, with no certificate or one of another name.
+        assert_eq!(hosts(&senders, peer("192.0.2.7"), None), these(&["web1"]));
+        assert_eq!(
+            hosts(&senders, peer("192.0.2.7"), Some(&stranger)),
+            these(&["web1"])
+        );
+        // By certificate, from anywhere; with both, by both.
+        assert_eq!(
+            hosts(&senders, peer("192.0.2.7"), Some(&certificate)),
+            these(&["web1", "Web2"])
+        );
+        assert_eq!(
+            hosts(&senders, peer("198.51.100.1"), Some(&certificate)),
+            these(&["Web2", "db1"])
+        );
+        assert_eq!(hosts(&senders, peer("198.51.100.1"), Some(&stranger)), None);
+        assert_eq!(hosts(&senders, peer("198.51.100.2"), None), None);
+        // A relay's.
+        assert_eq!(hosts(&senders, peer("203.0.113.5"), None), Some(Hosts::Any));
+
+        let web = these(&["web1", "Web2"]).unwrap();
+        assert!(web.allows(Some("WEB1")) && web.allows(Some("web2")));
+        assert!(!web.allows(Some("db1")) && !web.allows(None));
+        assert!(web.feeds(None) && web.feeds(Some("web2")) && !web.feeds(Some("db1")));
+        assert!(Hosts::Any.allows(None) && Hosts::Any.allows(Some("db1")));
     }
 }

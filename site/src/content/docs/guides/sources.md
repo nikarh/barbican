@@ -61,7 +61,44 @@ Loki and Quickwit go on after a restart from the end of the last window read, so
 
 ### Receivers
 
-Instead of reading logs from a store, the hub can take them as other machines send them: syslog over TCP or TLS on `[syslog]`, and the journal as `systemd-journal-upload` sends it on `[journal_remote]` (both in the [configuration](/reference/configuration/#syslog-journal_remote)). Each listener needs `allow`, the senders' addresses, or `client_ca`, the authority of their certificates, or both: whoever can send lines can have addresses banned.
+Instead of reading logs from a store, the hub can take them as other machines send them: syslog over TCP or TLS on `[syslog]`, and the journal as `systemd-journal-upload` sends it on `[journal_remote]` (both in the [configuration](/reference/configuration/#syslog-journal_remote)).
+
+Whoever can send lines can have addresses banned, so each listener names its senders, and each sender the hosts it sends for. A sender is known by the addresses it connects from, by the DNS name its certificate is for (signed by `client_ca`), or by both. A message whose host (syslog's hostname, the journal's `_HOSTNAME`) isn't one of its sender's is dropped: a machine that is let in can't feed the sources of another host. `hosts = ["*"]` is for a relay that forwards other machines' logs; it can send for any host.
+
+```toml
+[syslog]
+listen = "0.0.0.0:6514"
+cert = "/etc/barbican/receiver.pem"
+key = "/etc/barbican/receiver.key"
+client_ca = "/etc/barbican/senders-ca.pem"
+
+[[syslog.sender]]
+certificate = "web1.example.com"
+hosts = ["web1"]
+
+[[syslog.sender]]
+certificate = "db1.example.com"
+hosts = ["db1"]
+```
+
+Use TLS, with a certificate for each sender, for anything that doesn't run on the hub's own host. Plain TCP sends the lines as they are: anyone on the way can read them, and change them or add lines of their own, and an address is only as good as the network it comes over. Leave `cert` and `key` out only for a sender on the same host, such as the host of the hub's container:
+
+```toml
+[journal_remote]
+listen = "0.0.0.0:19532"
+
+[[journal_remote.sender]]
+addresses = ["172.17.0.1"]  # the host, as Docker's default bridge shows it to the container
+hosts = ["web2"]
+```
+
+A sender's certificate has its name among its subject alternative names (the subject's common name isn't looked at), and is for client authentication. With OpenSSL, signed by the authority in `client_ca`:
+
+```bash
+openssl req -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -keyout sender.key -out sender.csr -subj /CN=web1
+openssl x509 -req -in sender.csr -CA senders-ca.pem -CAkey senders-ca.key -out sender.pem -days 825 \
+  -extfile <(printf 'subjectAltName=DNS:web1.example.com\nextendedKeyUsage=clientAuth\n')
+```
 
 Sources pick what is theirs. A message goes to every source it matches; a filter left out matches anything.
 

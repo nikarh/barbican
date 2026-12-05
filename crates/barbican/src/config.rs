@@ -214,13 +214,37 @@ pub struct Receiver {
     pub key: Option<PathBuf>,
     /// Senders must present a certificate signed by one of these (PEM).
     pub client_ca: Option<PathBuf>,
-    /// The addresses senders may connect from; anyone else is hung up on before anything is read.
+    /// Who may send, and the hosts each sends for.
+    #[serde(default, rename = "sender")]
+    pub senders: Vec<Sender>,
+    /// Gone: each sender is named in `[[<receiver>.sender]]`, with the hosts it sends for.
     #[serde(default)]
-    pub allow: Vec<Net>,
+    allow: Option<toml::Value>,
+}
+
+/// A sender a receiver takes messages from: known by the address it connects from, the name in its certificate,
+/// or both, and taken at its word only for its own hosts.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Sender {
+    /// The host names its messages may give, in any case; `*` for any (a relay forwarding other machines' logs).
+    pub hosts: Vec<String>,
+    /// The addresses it connects from.
+    #[serde(default)]
+    pub addresses: Vec<Net>,
+    /// A DNS name its certificate (signed by `client_ca`) is for.
+    pub certificate: Option<String>,
 }
 
 impl Receiver {
     fn validate(&self, name: &str) -> Result<(), String> {
+        if self.allow.is_some() {
+            return Err(format!(
+                "{name}.allow is gone: name each sender in [[{name}.sender]], by its `addresses`, its \
+                 `certificate` or both, with the `hosts` it sends for: \
+                 https://barbican.arhipov.net/reference/configuration/#syslog-journal_remote"
+            ));
+        }
         if self.cert.is_some() != self.key.is_some() {
             return Err(format!("{name}: set both `cert` and `key`, or neither"));
         }
@@ -229,11 +253,33 @@ impl Receiver {
                 "{name}: `client_ca` needs TLS: set `cert` and `key` too"
             ));
         }
-        if self.allow.is_empty() && self.client_ca.is_none() {
+        if self.senders.is_empty() {
             return Err(format!(
-                "{name}: say who may send: `allow` (the senders' addresses), `client_ca` (their certificates' \
-                 authority), or both. Whoever can send lines can have addresses banned"
+                "{name}: name who may send in [[{name}.sender]], by `addresses`, `certificate` or both, with the \
+                 `hosts` each sends for. Whoever can send lines can have addresses banned"
             ));
+        }
+        for (i, sender) in self.senders.iter().enumerate() {
+            let at = format!("{name}.sender[{i}]");
+            if sender.hosts.is_empty() || sender.hosts.iter().any(String::is_empty) {
+                return Err(format!(
+                    "{at}: `hosts`, the host names its messages may give (`*` for any), can't be empty"
+                ));
+            }
+            if sender.addresses.is_empty() && sender.certificate.is_none() {
+                return Err(format!(
+                    "{at}: say how it is known: `addresses`, `certificate` or both"
+                ));
+            }
+            if let Some(certificate) = &sender.certificate {
+                if self.client_ca.is_none() {
+                    return Err(format!(
+                        "{at}: `certificate` needs `client_ca`, the authority that signs it"
+                    ));
+                }
+                rustls::pki_types::ServerName::try_from(certificate.as_str())
+                    .map_err(|_| format!("{at}: `certificate` {certificate:?} isn't a DNS name"))?;
+            }
         }
         Ok(())
     }
@@ -719,9 +765,16 @@ mod tests {
             key = "/etc/barbican/syslog.key"
             client_ca = "/etc/barbican/senders.pem"
 
+            [[syslog.sender]]
+            hosts = ["web1", "web2"]
+            certificate = "web.example.com"
+
             [journal_remote]
             listen = "[::]:19532"
-            allow = ["192.0.2.0/24", "2001:db8::/32"]
+
+            [[journal_remote.sender]]
+            hosts = ["*"]
+            addresses = ["192.0.2.0/24", "2001:db8::/32"]
 
             [[source]]
             name = "ssh"
@@ -743,25 +796,57 @@ mod tests {
             &config.sources[1].input,
             Input::JournalRemote { host: None, unit: Some(u), identifier: None } if u == "ssh"
         ));
-        assert_eq!(config.journal_remote.unwrap().allow.len(), 2);
+        let syslog = &config.syslog.unwrap().senders[0];
+        assert_eq!(
+            (syslog.hosts.len(), syslog.certificate.as_deref()),
+            (2, Some("web.example.com"))
+        );
+        assert_eq!(config.journal_remote.unwrap().senders[0].addresses.len(), 2);
 
         let refused = |text: &str| match parse(text) {
             Err(Error::Invalid(message)) => message,
             other => panic!("{text} must be refused: {other:?}"),
         };
-        // Whoever can send lines can have addresses banned: someone has to be named.
+        let tls = "listen = \"0.0.0.0:6514\"\ncert = \"/c.pem\"\nkey = \"/k.pem\"\n";
+        // Whoever can send lines can have addresses banned: senders have to be named, each with its hosts.
         assert!(
             refused("[syslog]\nlisten = \"0.0.0.0:6514\"\n")
-                .starts_with("syslog: say who may send"),
+                .starts_with("syslog: name who may send in [[syslog.sender]]"),
+        );
+        assert!(
+            refused("[syslog]\nlisten = \"0.0.0.0:6514\"\nallow = [\"192.0.2.1\"]\n")
+                .starts_with("syslog.allow is gone: name each sender in [[syslog.sender]]"),
+        );
+        assert_eq!(
+            refused(&format!(
+                "[syslog]\n{tls}[[syslog.sender]]\nhosts = []\naddresses = [\"192.0.2.1\"]\n"
+            )),
+            "syslog.sender[0]: `hosts`, the host names its messages may give (`*` for any), can't be empty"
+        );
+        assert_eq!(
+            refused(&format!(
+                "[syslog]\n{tls}[[syslog.sender]]\nhosts = [\"web1\"]\n"
+            )),
+            "syslog.sender[0]: say how it is known: `addresses`, `certificate` or both"
+        );
+        assert_eq!(
+            refused(&format!(
+                "[syslog]\n{tls}[[syslog.sender]]\nhosts = [\"web1\"]\ncertificate = \"web1.example.com\"\n"
+            )),
+            "syslog.sender[0]: `certificate` needs `client_ca`, the authority that signs it"
+        );
+        assert_eq!(
+            refused(&format!(
+                "[syslog]\n{tls}client_ca = \"/ca.pem\"\n[[syslog.sender]]\nhosts = [\"web1\"]\ncertificate = \"not a name\"\n"
+            )),
+            "syslog.sender[0]: `certificate` \"not a name\" isn't a DNS name"
         );
         assert_eq!(
             refused("[journal_remote]\nlisten = \"0.0.0.0:19532\"\nclient_ca = \"/ca.pem\"\n"),
             "journal_remote: `client_ca` needs TLS: set `cert` and `key` too"
         );
         assert_eq!(
-            refused(
-                "[syslog]\nlisten = \"0.0.0.0:6514\"\nallow = [\"192.0.2.1\"]\ncert = \"/c.pem\"\n"
-            ),
+            refused("[syslog]\nlisten = \"0.0.0.0:6514\"\ncert = \"/c.pem\"\n"),
             "syslog: set both `cert` and `key`, or neither"
         );
         assert_eq!(

@@ -120,17 +120,33 @@ listen = "0.0.0.0:6514"
 cert = "/etc/barbican/receiver.pem"
 key = "/etc/barbican/receiver.key"
 client_ca = "/etc/barbican/senders-ca.pem"
-allow = ["192.0.2.0/24"]
+
+[[syslog.sender]]
+certificate = "web1.example.com"
+hosts = ["web1"]
+
+[[syslog.sender]]
+certificate = "relay.example.com"
+addresses = ["192.0.2.10"]
+hosts = ["*"]
 ```
 
 | Setting | Default | |
 | --- | --- | --- |
 | `listen` | | The TCP address. 6514 is syslog over TLS's port, 19532 journal-remote's |
-| `cert`, `key` | none | The TLS certificate (PEM, with its chain) and key. Without them the listener is plain TCP, and anyone on the way can read and change what is sent |
+| `cert`, `key` | none | The TLS certificate (PEM, with its chain) and key. Without them the listener is plain TCP, and anyone on the way can read and change what is sent: leave them out only for senders on the same host |
 | `client_ca` | none | Senders must present a certificate signed by one of these authorities (PEM). Needs `cert` and `key` |
-| `allow` | none | The addresses senders may connect from; others are hung up on before anything is read |
+| `sender` | | `[[syslog.sender]]` tables, at least one: who may send, and for which hosts |
 
-Whoever can send lines can have addresses banned (not exempt or allow-listed ones), so `allow`, `client_ca` or both are required. With both, a sender needs both.
+Each sender:
+
+| Setting | Default | |
+| --- | --- | --- |
+| `hosts` | | The host names its messages may give (syslog's hostname, the journal's `_HOSTNAME`), in any case. `*` for any, and for messages that give none: a relay's |
+| `addresses` | none | The addresses it connects from |
+| `certificate` | none | A DNS name its certificate (signed by `client_ca`) is for, among its subject alternative names |
+
+Whoever can send lines can have addresses banned (not exempt or allow-listed ones), so a sender is known by `addresses`, `certificate` or both (then it needs both), and only its own hosts' messages are taken. A connection that is no sender is hung up on, before anything is read when its address is none of the senders'. A message of a host its sender doesn't send for is dropped, with a warning once per connection. A connection that is more than one sender sends for all their hosts.
 
 ## source
 
