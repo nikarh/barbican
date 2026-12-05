@@ -3,7 +3,7 @@
 
 use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use barbican_common::net::{Family, NetSet};
 use barbican_common::nft::{Firewall, NftCommand};
@@ -12,9 +12,6 @@ use crate::api::FirewallStatus;
 use crate::app::{App, now};
 use crate::feeds::Content;
 use crate::rules::{AgentList, RuleSet};
-
-/// Changes coming in a burst are applied together.
-const DEBOUNCE: Duration = Duration::from_millis(200);
 
 pub type Nft = Arc<Mutex<Firewall<NftCommand>>>;
 
@@ -274,12 +271,21 @@ async fn drifted(nft: Option<&Nft>) -> bool {
         .unwrap_or(false)
 }
 
+/// How long a change waits before it is applied (and pushed to edges): not at all after a quiet `batch`, so a
+/// lone ban is in place at once; otherwise until `batch` after the last apply, so that a burst is applied in a few
+/// goes rather than one per change.
+fn hold(last_applied: Option<Instant>, batch: Duration) -> Duration {
+    last_applied.map_or(Duration::ZERO, |t| batch.saturating_sub(t.elapsed()))
+}
+
 /// Applies the state whenever something changed, when an allow entry runs out (the kernel times bans out by
 /// itself), and when another program changed nftables (checked every minute).
 pub async fn run(app: Arc<App>, nft: Option<Nft>) {
     // How often the drop counters are read, and whether another program changed the table checked (a flushed
     // ruleset, a restarted firewall).
     let tick = Duration::from_secs(app.config.firewall.check_interval);
+    let batch = Duration::from_millis(app.config.firewall.batch_interval_ms);
+    let mut last_applied = None;
     // Whatever the table holds at the start.
     app.firewall_wake.notify_one();
     loop {
@@ -293,16 +299,18 @@ pub async fn run(app: Arc<App>, nft: Option<Nft>) {
         });
         let woken = tokio::select! {
             () = app.firewall_wake.notified() => {
-                tokio::time::sleep(DEBOUNCE).await;
+                tokio::time::sleep(hold(last_applied, batch)).await;
                 true
             }
             () = tokio::time::sleep(wait) => false,
         };
         if woken || due.is_some_and(|at| at <= now()) {
             apply(&app, nft.as_ref()).await;
+            last_applied = Some(Instant::now());
         } else if drifted(nft.as_ref()).await {
             tracing::debug!("nftables changed meanwhile: reading the table back");
             apply(&app, nft.as_ref()).await;
+            last_applied = Some(Instant::now());
         } else {
             idle(&app, nft.as_ref()).await;
         }
@@ -312,6 +320,20 @@ pub async fn run(app: Arc<App>, nft: Option<Nft>) {
 #[cfg(test)]
 mod tests {
     use std::sync::atomic::AtomicBool;
+
+    #[test]
+    fn a_change_waits_only_within_the_batch_interval() {
+        let batch = Duration::from_millis(200);
+        assert_eq!(hold(None, batch), Duration::ZERO);
+        let long_ago = Instant::now().checked_sub(Duration::from_secs(1)).unwrap();
+        assert_eq!(hold(Some(long_ago), batch), Duration::ZERO);
+        let held = hold(Some(Instant::now()), batch);
+        assert!(
+            held > Duration::from_millis(150) && held <= batch,
+            "{held:?}"
+        );
+        assert_eq!(hold(Some(Instant::now()), Duration::ZERO), Duration::ZERO);
+    }
 
     use barbican_common::net::Net;
 

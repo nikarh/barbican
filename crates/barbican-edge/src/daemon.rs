@@ -89,6 +89,10 @@ pub struct Config {
     /// How often the status (with the drop counters) is written, and the firewall checked for changes by other
     /// programs (a flushed ruleset, a restarted firewall): `check_interval`, in seconds.
     pub tick: Duration,
+    /// The least time between two updates of the firewall: `apply_interval_ms`. A change after a quiet moment is
+    /// applied at once; those that follow within this time are applied together once it has passed, so a burst
+    /// costs this hardware a few updates rather than one per change.
+    pub apply_interval: Duration,
     pub upstreams: Vec<Upstream>,
     /// The `barbican` section, for the backend's own options.
     pub main: uci::Section,
@@ -168,6 +172,11 @@ pub fn load_config(path: &Path, defaults: &Defaults) -> Result<Config, String> {
                 .and_then(|p| p.parse().ok())
                 .filter(|&s: &u64| s > 0)
                 .unwrap_or(60),
+        ),
+        apply_interval: Duration::from_millis(
+            main.option("apply_interval_ms")
+                .and_then(|p| p.parse().ok())
+                .unwrap_or(300),
         ),
         upstreams,
         main,
@@ -500,6 +509,8 @@ struct Edge {
     /// Whether the firewall loads IPv6: the lists are saved without it otherwise.
     ipv6: bool,
     last_saved: Option<Instant>,
+    /// When the firewall was last brought up to date (or tried to be).
+    last_applied: Option<Instant>,
 }
 
 impl Edge {
@@ -525,7 +536,14 @@ impl Edge {
         }
     }
 
+    /// Brings the firewall up to date. The interval to the next update counts from when this one ended, so that
+    /// hardware slower than `apply_interval` still gets that much time between two updates.
     fn apply(&mut self) {
+        self.reconcile();
+        self.last_applied = Some(Instant::now());
+    }
+
+    fn reconcile(&mut self) {
         let now = now();
         for m in &mut self.mirrors {
             m.expire(now);
@@ -612,6 +630,13 @@ impl Edge {
             let _ = std::fs::write(&partial, json)
                 .and_then(|()| std::fs::rename(&partial, &self.config.status));
         }
+    }
+
+    /// How long until the firewall may be updated again (see [`Config::apply_interval`]).
+    fn apply_due(&self) -> Duration {
+        self.last_applied.map_or(Duration::ZERO, |t| {
+            self.config.apply_interval.saturating_sub(t.elapsed())
+        })
     }
 
     /// How long the main loop may sleep: until the next tick, or until a pending save is due.
@@ -959,6 +984,7 @@ impl Edge {
             lists_dirty: std::fs::read(&config.state).is_ok_and(|b| b.first() == Some(&b'{')),
             ipv6,
             last_saved: None,
+            last_applied: None,
             config,
         }
     }
@@ -1071,27 +1097,35 @@ fn run(config: Config, backend: Box<dyn Backend>) -> Result<(), String> {
     drop(tx);
 
     let mut last_tick = Instant::now();
+    // Changes taken in but not applied yet: the firewall was updated less than `apply_interval` ago.
+    let mut pending = false;
     loop {
-        match rx.recv_timeout(edge.next_wake()) {
+        let wait = if pending {
+            edge.apply_due().min(edge.next_wake())
+        } else {
+            edge.next_wake()
+        };
+        match rx.recv_timeout(wait) {
             Ok(Message::Stop) => {
                 edge.persist(true);
                 log("info", "stopping; the blocks stay in place");
                 return Ok(());
             }
             Ok(message) => {
-                if edge.handle(message) {
-                    // Whatever else arrived meanwhile, applied together.
-                    std::thread::sleep(Duration::from_millis(300));
-                    while let Ok(message) = rx.try_recv() {
-                        if matches!(message, Message::Stop) {
-                            edge.persist(true);
-                            return Ok(());
-                        }
-                        edge.handle(message);
+                // With whatever else is waiting already: taken in together.
+                let mut next = Some(message);
+                while let Some(message) = next.take() {
+                    if matches!(message, Message::Stop) {
+                        edge.persist(true);
+                        log("info", "stopping; the blocks stay in place");
+                        return Ok(());
                     }
-                    edge.apply();
-                } else {
-                    edge.write_status();
+                    if edge.handle(message) {
+                        pending = true;
+                    } else {
+                        edge.write_status();
+                    }
+                    next = rx.try_recv().ok();
                 }
             }
             Err(RecvTimeoutError::Timeout) => {}
@@ -1099,6 +1133,10 @@ fn run(config: Config, backend: Box<dyn Backend>) -> Result<(), String> {
                 // No upstreams: keep the saved blocks applied.
                 std::thread::sleep(edge.config.tick);
             }
+        }
+        if pending && edge.apply_due().is_zero() {
+            edge.apply();
+            pending = false;
         }
         if last_tick.elapsed() >= edge.config.tick {
             edge.tick();

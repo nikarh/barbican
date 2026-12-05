@@ -36,6 +36,11 @@ return view.extend({
 		o.datatype = 'uinteger';
 		o.placeholder = '0';
 
+		o = s.option(form.Value, 'apply_interval_ms', _('Firewall updates at most every'),
+			_('Milliseconds. A change after a quiet moment is applied at once; the changes that follow within this time are applied together, so a burst of bans costs a few updates. Raise it on slow hardware.'));
+		o.datatype = 'uinteger';
+		o.placeholder = '300';
+
 		o = s.option(form.Value, 'table', _('nftables table'));
 		o.datatype = 'and(minlength(1),maxlength(64))';
 		o.placeholder = 'barbican';
