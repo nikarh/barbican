@@ -4,9 +4,9 @@
 #   scripts/screenshots.sh              (mise run docs:screenshots)
 #   KEEP_VM=1 scripts/screenshots.sh    leave the VM running afterwards
 #
-# Builds the agent and the edge agent with the UI as it is now, boots the end-to-end suites' server VM (e2e/vm.sh, see
-# e2e/README.md), and runs scripts/screenshots-vm.sh there: the agent in dry run with a history made up from a fixed
-# seed (site/scripts/history.mjs), two edges in dry run, and live lines trickling in. Through an SSH port forward,
+# Builds the hub and the edge with the UI as it is now, boots the end-to-end suites' server VM (e2e/vm.sh, see
+# e2e/README.md), and runs scripts/screenshots-vm.sh there: the hub with a history made up from a fixed seed
+# (site/scripts/history.mjs), two edges in dry run, and live lines trickling in. Through an SSH port forward,
 # site/scripts/screenshots.mjs drives the system's Chromium with playwright-core, in dark and light, on a desktop and
 # a phone screen, and fails, writing nothing, if a page shows an address, domain or name the history didn't make up.
 #

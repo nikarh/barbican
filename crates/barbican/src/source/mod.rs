@@ -1,5 +1,5 @@
 //! Log sources: where lines come from. Each runs on its own, reconnecting (with a growing pause) when its input
-//! goes away, and continues where it stopped after a restart of the agent.
+//! goes away, and continues where it stopped after a restart of the hub.
 
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -30,7 +30,7 @@ pub struct Feeder {
     prefilter: Prefilter,
     tx: mpsc::Sender<Hit>,
     counters: Arc<SourceCounters>,
-    /// Shared with the agent, which saves it as it stops.
+    /// Shared with the hub, which saves it as it stops.
     cursor: Arc<Mutex<Option<String>>>,
     cursor_at: Instant,
 }
@@ -153,7 +153,7 @@ async fn save_cursor(app: &App, name: &str, position: &str) {
     }
 }
 
-/// Saves where every source got to, as the agent stops: otherwise its last few seconds of lines would be read
+/// Saves where every source got to, as the hub stops: otherwise its last few seconds of lines would be read
 /// again after a restart, and a ban lifted meanwhile would come back.
 pub async fn save_cursors(app: &App) {
     let unsaved: Vec<(String, String)> = app.unsaved_cursors.lock().map_or_else(

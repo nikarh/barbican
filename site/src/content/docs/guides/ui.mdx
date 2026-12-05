@@ -7,9 +7,9 @@ sidebar:
 
 import Screenshot from '../../../components/Screenshot.astro';
 
-The UI is one page and one WebSocket (`/api/ws`), served by the hub to your reverse proxy only, which authenticates users. Everything it shows is live: new events, bans and edge reports arrive as they happen. The open screen's data comes first; every other screen's is loaded right after, so switching shows a screen at once, and it asks for its current data as it opens. A form you have changed keeps your changes when newer data arrives. It has no login of its own and is full control over the agent: see [Behind a reverse proxy](/guides/reverse-proxy/) for who can reach it.
+The UI is one page and one WebSocket (`/api/ws`), served by the hub to your reverse proxy only, which authenticates users. Everything it shows is live: new events, bans and edge reports arrive as they happen. The open screen's data comes first; every other screen's is loaded right after, so switching shows a screen at once, and it asks for its current data as it opens. A form you have changed keeps your changes when newer data arrives. It has no login of its own and is full control over the hub: see [Behind a reverse proxy](/guides/reverse-proxy/) for who can reach it.
 
-The screens are **Overview**, **Addresses**, **Bans**, **Events**, **Rules** and **Settings**. On a phone they are a tab bar at the bottom (without Events), which hides while you scroll. A dot in the header shows the connection: green while connected, with a ring that spreads from it each time the agent pushes an update. When the connection drops, the UI reconnects on its own and the dot turns amber and blinks; only when the agent still can't be reached a few seconds later does a banner say so and why. A phone drops the connection of a page in the background: coming back to it reconnects at once.
+The screens are **Overview**, **Addresses**, **Bans**, **Events**, **Rules** and **Settings**. On a phone they are a tab bar at the bottom (without Events), which hides while you scroll. A dot in the header shows the connection: green while connected, with a ring that spreads from it each time the hub pushes an update. When the connection drops, the UI reconnects on its own and the dot turns amber and blinks; only when the hub still can't be reached a few seconds later does a banner say so and why. A phone drops the connection of a page in the background: coming back to it reconnects at once.
 
 Beside the dot is the version: a release's number, or the commit of a build of `main`. It opens the full version.
 
@@ -24,12 +24,12 @@ The screenshots on this site show synthetic data.
 - **Counters**: bans in force (and how many started today), events today, addresses seen, trusted addresses, and packets dropped, by each edge and in total.
 - **Last 30 days**: bans and events per day.
 - **Recent bans**, with their address or prefix, country, reason, when they started and how long they have left.
-- **Live**: what rules matched (and logins), new bans and lifted bans, newest first, as they happen. It opens with the latest 40 since the agent started, so it isn't empty until the next one comes.
+- **Live**: what rules matched (and logins), new bans and lifted bans, newest first, as they happen. It opens with the latest 40 since the hub started, so it isn't empty until the next one comes.
 - **Blocking**: how many edges are connected, how many addresses and prefixes the edges are given to block, and how many country and list prefixes. While no edge is connected, an alert says nothing is blocked: the hub never changes a firewall itself.
 - **Geolocation**: the databases in use, when they were downloaded, and their errors.
 - **Feeds**: how many lists block, allow or are data for rules, how long ago the oldest was checked, and by name only the lists that need a look: those whose last fetch failed (with the error) or that have no list yet. The [Feeds tab](/guides/feeds/#feeds) has the rest.
 - **Sources**: each source's input, how many lines it read and matched, when the last came, and its error.
-- **Edges**: each edge that follows the agent, connected or not, enforcing or in dry run, what it holds and dropped, and a warning when its protocol revision differs from the agent's.
+- **Edges**: each edge that follows the hub, connected or not, enforcing or in dry run, what it holds and dropped, and a warning when its protocol revision differs from the hub's.
 - **Banned, by country** and **Events, by rule**, over the last 30 days.
 
 <Screenshot name="overview-phone" alt="The overview on a phone: the counters in two columns and the panels one under another, with the tab bar at the bottom." />
@@ -69,8 +69,8 @@ The rules in the order they are tried, each with a switch, what it looks at, its
 - **Lengths and countries**: the [policy](/guides/rules/#the-policy): ban lengths, repeat offenders, lengths per country, network and blocklist, countries and continents blocked as a whole, trust and event retention.
 - **Allow and deny**: the [allow and deny lists](/guides/feeds/#allow-and-deny-lists).
 - **Feeds**: [lists fetched from the internet](/guides/feeds/#feeds), how they [overlap](/guides/feeds/#overlap), and [the catalog](/guides/feeds/#the-catalog) of public lists to add.
-- **Geolocation**: the country and network databases: which ones are in use, from when, when they were downloaded, whether downloads are on and when the agent looks for new ones next, and download errors.
-- **Edges** (with the edge API on): every configured edge client and what it reports: see [Edge agents](/edge/overview/).
+- **Geolocation**: the country and network databases: which ones are in use, from when, when they were downloaded, whether downloads are on and when the hub looks for new ones next, and download errors.
+- **Edges** (with the edge API on): every configured edge client and what it reports: see [Edges](/edge/overview/).
 - **About**: the version, the sources, whether the edge API is on, and its certificate's fingerprint, which edges are configured with.
 
 <Screenshot name="settings-geoip" alt="Settings, Geolocation: the country and network databases in use, their state, build month and when they were downloaded, and whether downloads are on." />

@@ -1,13 +1,13 @@
-//! The edge agents' connection to an agent, carrying the frames of `barbican_common::edge::wire`:
+//! The edge's connection to a hub, carrying the frames of `barbican_common::edge::wire`:
 //!
-//! - `https://`: TLS with the agent's certificate pinned by its SHA-256 fingerprint. Agents' certificates are their
+//! - `https://`: TLS with the hub's certificate pinned by its SHA-256 fingerprint. Hubs' certificates are their
 //!   own (self-signed, made on their first start): no CA, no host names, just the fingerprint, which
-//!   `barbican edge-fingerprint` prints on the agent.
-//! - `unix:`: the agent's unix socket on the same host (`edge.socket`), without TLS. The kernel says which user made
+//!   `barbican edge-fingerprint` prints on the hub.
+//! - `unix:`: the hub's unix socket on the same host (`edge.socket`), without TLS. The kernel says which user made
 //!   the socket (`SO_PEERCRED`); only one made by the configured user is spoken to, so a socket some other program
 //!   put in its place (a link to another service's socket, say) never gets the token.
 //!
-//! Blocking, without a thread of its own for reading: [`Link::wait`] sleeps in `poll` until the agent sends
+//! Blocking, without a thread of its own for reading: [`Link::wait`] sleeps in `poll` until the hub sends
 //! something, the daemon has something to send (its wake socket), or a deadline.
 
 use std::io::{ErrorKind, Read, Write};
@@ -80,7 +80,7 @@ impl ServerCertVerifier for Pinned {
             Ok(ServerCertVerified::assertion())
         } else {
             Err(rustls::Error::General(format!(
-                "the agent's certificate is {}, not the configured fingerprint",
+                "the hub's certificate is {}, not the configured fingerprint",
                 fingerprint(end_entity.as_ref())
             )))
         }
@@ -121,7 +121,7 @@ impl ServerCertVerifier for Pinned {
     }
 }
 
-/// Where an agent is, and how it is recognised.
+/// Where a hub is, and how it is recognised.
 pub enum Client {
     Tls {
         host: String,
@@ -130,7 +130,7 @@ pub enum Client {
     },
     Unix {
         path: PathBuf,
-        /// The user the agent runs as: only a socket made by it is trusted.
+        /// The user the hub runs as: only a socket made by it is trusted.
         uid: u32,
     },
 }
@@ -143,12 +143,12 @@ enum Transport {
     Unix(UnixStream),
 }
 
-/// One connection to an agent.
+/// One connection to a hub.
 pub struct Link {
     transport: Transport,
     /// What arrived and isn't a whole frame yet, or wasn't taken yet.
     incoming: Vec<u8>,
-    /// The agent closed the connection: once the frames before are taken, there is nothing more.
+    /// The hub closed the connection: once the frames before are taken, there is nothing more.
     closed: bool,
 }
 
@@ -160,7 +160,7 @@ pub fn unix_path(url: &str) -> Option<&str> {
 }
 
 impl Client {
-    /// For `unix:<path>`, with the user the agent runs as.
+    /// For `unix:<path>`, with the user the hub runs as.
     pub fn unix(url: &str, uid: u32) -> Result<Self, String> {
         let path = unix_path(url).ok_or_else(|| format!("{url}: not a unix: URL"))?;
         if !path.starts_with('/') {
@@ -172,7 +172,7 @@ impl Client {
         })
     }
 
-    /// For `https://<host>[:<port>]`, with the agent's certificate fingerprint.
+    /// For `https://<host>[:<port>]`, with the hub's certificate fingerprint.
     pub fn new(url: &str, fingerprint: &str) -> Result<Self, String> {
         let rest = url
             .strip_prefix("https://")
@@ -227,7 +227,7 @@ fn connect_unix(path: &Path, uid: u32) -> Result<Link, String> {
         .as_raw();
     if owner != uid {
         return Err(format!(
-            "{}: the socket belongs to user {owner}, not the agent's ({uid}): not speaking to it",
+            "{}: the socket belongs to user {owner}, not the hub's ({uid}): not speaking to it",
             path.display()
         ));
     }
@@ -251,7 +251,7 @@ fn connect_tls(host: &str, port: u16, config: &Arc<ClientConfig>) -> Result<Link
             .ok_or_else(|| format!("{host}: no address"))?;
         let tcp = TcpStream::connect_timeout(&address, Duration::from_secs(10))
             .map_err(|e| format!("{address}: {e}"))?;
-        // Reads only happen once poll said there is something; writes may wait for the agent to read.
+        // Reads only happen once poll said there is something; writes may wait for the hub to read.
         tcp.set_read_timeout(Some(Duration::from_secs(10)))
             .and_then(|()| tcp.set_write_timeout(Some(wire::SILENCE)))
             .and_then(|()| tcp.set_nodelay(true))
@@ -304,7 +304,7 @@ impl Link {
     pub fn next_frame(&mut self) -> Result<Option<Vec<u8>>, String> {
         let Some(n) = wire::complete(&self.incoming).map_err(|e| e.to_string())? else {
             if self.closed {
-                return Err("the agent closed the connection".to_owned());
+                return Err("the hub closed the connection".to_owned());
             }
             return Ok(None);
         };
@@ -313,11 +313,11 @@ impl Link {
         Ok(Some(frame))
     }
 
-    /// Sleeps until the agent sent something (then reads it, see [`Link::next_frame`]), `wake` is readable (then
+    /// Sleeps until the hub sent something (then reads it, see [`Link::next_frame`]), `wake` is readable (then
     /// drains it), or `timeout` passed.
     pub fn wait(&mut self, wake: &UnixStream, timeout: Duration) -> Result<(), String> {
         let timeout = rustix::event::Timespec::try_from(timeout).map_err(|e| e.to_string())?;
-        let (agent, woken) = {
+        let (hub, woken) = {
             let socket = match &self.transport {
                 Transport::Tls { tcp, .. } => tcp.as_fd(),
                 Transport::Unix(stream) => stream.as_fd(),
@@ -330,14 +330,14 @@ impl Link {
                 Ok(_) | Err(rustix::io::Errno::INTR) => {}
                 Err(e) => return Err(e.to_string()),
             }
-            let [agent, woken] = fds;
-            (!agent.revents().is_empty(), !woken.revents().is_empty())
+            let [hub, woken] = fds;
+            (!hub.revents().is_empty(), !woken.revents().is_empty())
         };
         if woken {
             let mut sink = [0u8; 64];
             let _ = (&*wake).read(&mut sink);
         }
-        if agent {
+        if hub {
             self.receive()?;
         }
         Ok(())
@@ -385,7 +385,7 @@ impl Link {
 
     fn push(&mut self, bytes: &[u8]) -> Result<(), String> {
         if self.incoming.len() > wire::MAX_FRAME * 4 {
-            return Err("the agent sends faster than this edge takes it in".to_owned());
+            return Err("the hub sends faster than this edge takes it in".to_owned());
         }
         self.incoming.extend_from_slice(bytes);
         Ok(())
@@ -402,7 +402,7 @@ impl Link {
                 Ok(0) => return Ok(()),
                 Ok(n) => {
                     if self.incoming.len() > wire::MAX_FRAME * 4 {
-                        return Err("the agent sends faster than this edge takes it in".to_owned());
+                        return Err("the hub sends faster than this edge takes it in".to_owned());
                     }
                     self.incoming
                         .extend_from_slice(chunk.get(..n).unwrap_or_default());
@@ -441,7 +441,7 @@ mod tests {
         assert_eq!(at(c), ("192.0.2.10".to_owned(), 7380));
         let c = Client::new("https://[2001:db8::1]:7380/", &fp).unwrap();
         assert_eq!(at(c), ("2001:db8::1".to_owned(), 7380));
-        let c = Client::new("https://agent.example", &fp).unwrap();
+        let c = Client::new("https://hub.example", &fp).unwrap();
         assert_eq!(at(c).1, 443);
         assert!(Client::new("https://192.0.2.10:7380/x", &fp).is_err());
         assert!(Client::new("http://192.0.2.10:7380", &fp).is_err());
@@ -460,9 +460,9 @@ mod tests {
         ));
     }
 
-    /// Only a socket made by the agent's user is spoken to; the frames pass both ways otherwise.
+    /// Only a socket made by the hub's user is spoken to; the frames pass both ways otherwise.
     #[test]
-    fn unix_sockets_of_the_agents_user_only() {
+    fn unix_sockets_of_the_hubs_user_only() {
         let dir = std::env::temp_dir().join(format!("barbican-link-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
@@ -476,24 +476,24 @@ mod tests {
             .connect()
             .err()
             .unwrap();
-        assert!(err.contains("not the agent's"));
+        assert!(err.contains("not the hub's"));
         drop(listener.accept().unwrap());
 
         let mut link = Client::unix(&url, me).unwrap().connect().unwrap();
-        let (mut agent, _) = listener.accept().unwrap();
+        let (mut hub, _) = listener.accept().unwrap();
         let mut ping = Vec::new();
         wire::encode_ping(&mut ping);
         link.send(&ping).unwrap();
         let mut got = vec![0; ping.len()];
-        agent.read_exact(&mut got).unwrap();
+        hub.read_exact(&mut got).unwrap();
         assert_eq!(got, ping);
-        agent.write_all(&ping).unwrap();
+        hub.write_all(&ping).unwrap();
         let (_wake, wake) = UnixStream::pair().unwrap();
         while link.incoming.len() < ping.len() {
             link.wait(&wake, Duration::from_secs(5)).unwrap();
         }
         assert_eq!(link.next_frame().unwrap(), Some(vec![wire::kind::PING]));
-        drop(agent);
+        drop(hub);
         link.wait(&wake, Duration::from_secs(5)).unwrap();
         assert!(link.next_frame().is_err(), "closed");
         let _ = std::fs::remove_dir_all(dir);

@@ -7,9 +7,9 @@ sidebar:
 
 The UI is full control over Barbican: whoever can use it can ban anyone, lift any ban, allow any address and rewrite every rule. It has no login of its own, because your reverse proxy already authenticates users better than a second password prompt would. So the work goes into making sure nothing but an authenticated user, through your reverse proxy, can reach it.
 
-## The gate
+## Which requests are answered
 
-The hub serves the UI and its API on a TCP address (`ui.listen`), and every request passes a gate first:
+The hub serves the UI and its API on a TCP address (`ui.listen`), and answers a request only when:
 
 - It comes from one of the reverse proxy's addresses (`ui.trusted_proxies`). Without any the hub refuses to start.
 - With `ui.user_header`, it carries the user name the reverse proxy authenticated.

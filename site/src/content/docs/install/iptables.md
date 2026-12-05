@@ -9,7 +9,7 @@ Some router firmware runs kernels without nftables: Asuswrt-Merlin, and firmware
 
 `barbican-edge-ipset-armv7.tar.gz` runs on 32-bit ARM CPUs with or without an FPU, and on 64-bit ARM routers whose firmware runs 32-bit programs; `barbican-edge-ipset-x86_64.tar.gz` on x86_64.
 
-ipset times elements out after at most 24.8 days: longer bans get that, and are renewed while the agent runs.
+ipset times elements out after at most 24.8 days: longer bans get that, and are renewed while the edge runs.
 
 ## Asuswrt-Merlin
 
@@ -21,9 +21,9 @@ scp barbican-edge-ipset-armv7.tar.gz admin@router.example.net:/tmp/
 ssh admin@router.example.net 'cd /tmp && tar -xzf barbican-edge-ipset-armv7.tar.gz && barbican-edge-ipset/install.sh'
 ```
 
-Everything goes to `/jffs/barbican`: the binary, its configuration `barbican.conf` (the same format as on OpenWrt, see [Configuring an edge](/edge/configuration/)), its saved state, and `barbican.sh` (`start`, `stop`, `restart`, `restore`, `status`), which restarts the agent when it stops and logs to the router's syslog as `barbican-edge`. The installer adds `barbican.sh start` to `/jffs/scripts/services-start`, which runs at boot, and `barbican.sh restore` to `/jffs/scripts/firewall-start`, which runs whenever the router restarts its firewall (which drops custom rules). It keeps an existing configuration.
+Everything goes to `/jffs/barbican`: the binary, its configuration `barbican.conf` (the same format as on OpenWrt, see [Configuring an edge](/edge/configuration/)), its saved state, and `barbican.sh` (`start`, `stop`, `restart`, `restore`, `status`), which restarts the edge when it stops and logs to the router's syslog as `barbican-edge`. The installer adds `barbican.sh start` to `/jffs/scripts/services-start`, which runs at boot, and `barbican.sh restore` to `/jffs/scripts/firewall-start`, which runs whenever the router restarts its firewall (which drops custom rules). It keeps an existing configuration.
 
-Add the agents to follow to `/jffs/barbican/barbican.conf` (see [Connecting an edge to an agent](/edge/overview/#connecting-an-edge-to-an-agent)), then `/jffs/barbican/barbican.sh restart`. `/jffs/barbican/uninstall.sh` removes its rules and sets, its files, and its lines in `/jffs/scripts`.
+Add the hubs to follow to `/jffs/barbican/barbican.conf` (see [Connecting an edge to a hub](/edge/overview/#connecting-an-edge-to-a-hub)), then `/jffs/barbican/barbican.sh restart`. `/jffs/barbican/uninstall.sh` removes its rules and sets, its files, and its lines in `/jffs/scripts`.
 
 ## Other firmware
 

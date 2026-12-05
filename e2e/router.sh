@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# The router suite: barbican-edge in the OpenWrt VM following the agent in the server VM (run after the server
-# suite, which leaves the agent running with an edge client "router"). Run from the host by e2e/run.sh.
+# The router suite: barbican-edge in the OpenWrt VM following the hub in the server VM (run after the server
+# suite, which leaves the hub running with an edge client "router"). Run from the host by e2e/run.sh.
 #
 # The "attacker" is the address 203.0.113.77 on the server VM's link to the router; the router routes it back
 # there. Probes are pings to the router's WAN address (OpenWrt's firewall allows them), from 203.0.113.77 and,
@@ -47,7 +47,7 @@ attacker_through() { ping_from 203.0.113.77; }
 attacker_blocked() { ! ping_from 203.0.113.77; }
 in_set() { router "nft list set inet barbican host4 2>/dev/null | grep -q '203.0.113.77'"; }
 not_in_set() { ! in_set; }
-# The agent's view of the router's edge agent (edges.list), checked by a Python expression on `e`.
+# The hub's view of the router's edge (edges.list), checked by a Python expression on `e`.
 edge_is() {
   local json
   json=$(rpc edges.list) || return 1
@@ -82,13 +82,13 @@ EOF
 "${vm}" router put "${PACKAGES}/luci-app-barbican.apk" /tmp/luci-app-barbican.apk
 if wait_until 10 attacker_through; then pass "the attacker reaches the router"; else fail "no ping through before anything is blocked"; fi
 
-say "following the agent"
+say "following the hub"
 rpc ban.create "'{\"net\": \"203.0.113.77\", \"secs\": null, \"reason\": \"e2e edge\"}'" >/dev/null
 # Installed as a package, which enables and starts it. The router has no way to the internet: apk would try each
 # repository for most of a minute.
 router 'apk add --no-network --allow-untrusted /tmp/barbican-edge.apk /tmp/luci-app-barbican.apk >/dev/null 2>&1'
 if router '[ -e /etc/rc.d/S11barbican-edge ] && pidof barbican-edge >/dev/null'; then pass "the package installs, enables and starts it"; else fail "the package didn't start it"; fi
-if wait_until 15 in_set; then pass "the agent's ban reached the router"; else fail "the ban isn't in the router's set"; fi
+if wait_until 15 in_set; then pass "the hub's ban reached the router"; else fail "the ban isn't in the router's set"; fi
 if attacker_blocked; then pass "the router drops the banned address"; else fail "the banned address still gets through the router"; fi
 if ping_from 10.99.0.1; then pass "others still get through"; else fail "a bystander is blocked on the router"; fi
 status=$(router 'barbican-edge status')
@@ -98,7 +98,7 @@ else
   fail "status: ${status}"
 fi
 
-say "the agent sees the edge"
+say "the hub sees the edge"
 if wait_until 10 edge_is 'e["connected"] and e["enforcing"] is True and "nftables" in e["backend"] and e["report"]["blocks"] >= 1'; then
   pass "connected, enforcing, with its backend and blocks"
 else
@@ -106,20 +106,20 @@ else
 fi
 attacker_blocked || true
 if wait_until 15 edge_is 'e["report"]["droppedBlocked"] >= 1 and e["report"]["droppedBlockedBytes"] > 0'; then
-  pass "its drop counters reach the agent ($(rpc edges.list | python3 -c 'import json,sys; print([x for x in json.load(sys.stdin) if x["name"]=="router"][0]["report"]["droppedBlocked"])') packets)"
+  pass "its drop counters reach the hub ($(rpc edges.list | python3 -c 'import json,sys; print([x for x in json.load(sys.stdin) if x["name"]=="router"][0]["report"]["droppedBlocked"])') packets)"
 else
   fail "no drops reported: $(rpc edges.list)"
 fi
 if edge_is 'any(u["this"] and u["connected"] for u in e["report"]["upstreams"])'; then
-  pass "it reports the agents it follows"
+  pass "it reports the hubs it follows"
 else
   fail "upstreams: $(rpc edges.list)"
 fi
 
-say "the agent restarts"
+say "the hub restarts"
 server 'sudo systemctl restart barbican'
 if wait_until 30 edge_is 'e["connected"]'; then pass "the edge connects again"; else fail "not connected after the restart: $(rpc edges.list)"; fi
-if in_set && attacker_blocked; then pass "and keeps the block"; else fail "the block is gone after the agent restarted"; fi
+if in_set && attacker_blocked; then pass "and keeps the block"; else fail "the block is gone after the hub restarted"; fi
 
 say "another program changes the table"
 # The edge's next check of the ruleset's generation (every second here) notices, and it puts it right.
@@ -129,18 +129,18 @@ edge_total() { rpc edges.list | python3 -c 'import json,sys; print([x for x in j
 edge_before=$(edge_total)
 router 'nft delete table inet barbican'
 if wait_until 5 in_set && attacker_blocked; then pass "a deleted table comes back with its blocks"; else fail "not repaired after deleting the table"; fi
-# The edge's counters started again from 0 with its new table: the agent's total for it goes on.
+# The edge's counters started again from 0 with its new table: the hub's total for it goes on.
 edge_grew() { (($(edge_total) > edge_before)); }
 if wait_until 15 edge_grew; then
-  pass "the agent's drop total for the edge goes on ($(edge_total) packets, ${edge_before} before)"
+  pass "the hub's drop total for the edge goes on ($(edge_total) packets, ${edge_before} before)"
 else
   fail "the edge's total: $(edge_total), before ${edge_before}"
 fi
 
-say "lifting on the agent"
+say "lifting on the hub"
 lift_all
 start=$(ms)
-# Pushed as it happens: from when the agent answered to when the set no longer has it, the time to ask over SSH
+# Pushed as it happens: from when the hub answered to when the set no longer has it, the time to ask over SSH
 # included.
 if wait_until 10 not_in_set && (($(ms) - start < 2500)); then
   pass "a lift reaches the router in $(($(ms) - start)) ms"
@@ -149,7 +149,7 @@ else
 fi
 if wait_until 5 attacker_through; then pass "lifted on the router"; else fail "still blocked on the router"; fi
 
-say "a reboot without the agent"
+say "a reboot without the hub"
 rpc ban.create "'{\"net\": \"203.0.113.77\", \"secs\": null, \"reason\": \"e2e edge reboot\"}'" >/dev/null
 start=$(ms)
 if wait_until 15 in_set && (($(ms) - start < 2500)); then
@@ -171,7 +171,7 @@ wait_until 120 rebooted || true
 "${vm}" router forget
 "${vm}" router up >/dev/null 2>&1
 router 'ip route replace 203.0.113.77/32 dev eth1'
-if in_set && attacker_blocked; then pass "blocks are back after a reboot, with the agent down"; else fail "the router forgot its blocks"; fi
+if in_set && attacker_blocked; then pass "blocks are back after a reboot, with the hub down"; else fail "the router forgot its blocks"; fi
 status=$(router 'barbican-edge status')
 if python3 -c 'import json,sys; s=json.loads(sys.argv[1]); assert not s["upstreams"][0]["connected"]' "${status}"; then
   pass "the upstream is reported down"
@@ -181,7 +181,7 @@ fi
 server 'sudo systemctl start barbican'
 connected() { router 'barbican-edge status' | grep -q '"connected":true'; }
 if wait_until 30 connected && wait_until 10 edge_is 'e["connected"]'; then
-  pass "it follows the agent again once it is back, and the agent sees it"
+  pass "it follows the hub again once it is back, and the hub sees it"
 else
   fail "didn't reconnect"
 fi

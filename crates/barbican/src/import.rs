@@ -1,7 +1,7 @@
-//! `barbican import`: old logs into the agent's own database, through its rules, as if they had been read live at
+//! `barbican import`: old logs into the hub's own database, through its rules, as if they had been read live at
 //! their times. Events are counted in their hours, bans start when their lines happened and end as they would have
-//! (an old probe's year-long ban is still on; most others are long over). For the history of a log before the agent
-//! first reads it. Run it while the agent is stopped: a running agent wouldn't see the new bans until it restarts.
+//! (an old probe's year-long ban is still on; most others are long over). For the history of a log before the hub
+//! first reads it. Run it while the hub is stopped: a running hub wouldn't see the new bans until it restarts.
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -185,7 +185,7 @@ pub async fn run(config: Config, inputs: &[ImportInput]) -> Result<Summary, Stri
     Ok(summary)
 }
 
-/// A docker source the agent hasn't read yet starts after the imported history, not an hour back. Returns their names.
+/// A docker source the hub hasn't read yet starts after the imported history, not an hour back. Returns their names.
 async fn continue_after(app: &App, last: &[(u16, i64)]) -> Result<Vec<String>, String> {
     let mut names = Vec::new();
     let mut conn = app.db.pool.acquire().await.map_err(|e| e.to_string())?;

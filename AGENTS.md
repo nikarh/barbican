@@ -16,17 +16,17 @@ development machine. `mise run e2e` boots throwaway VMs and runs everything ther
 
 ## Layout
 
-- `crates/barbican-common` - what both agents share: addresses (`net`), the edge protocol (`edge`) and nftables
+- `crates/barbican-common` - what the hub and the edge share: addresses (`net`), the edge protocol (`edge`) and nftables
   (`nft`: the table, its sets, reconciling them). No async, few dependencies: it is built for routers too.
 - `crates/barbican` - the hub: log sources (`source/`), parsers (`parse/`), the rule engine (`engine`), storage
   (`db`), geolocation (`geo`), blocklists (`feeds`), handing the state to the edges (`publish`), the edge API
   (`edge_api`), the WebSocket RPC for the UI (`api.rs` holds every type of it, `rpc.rs` runs it), the embedded UI
-  (`web.rs`) and the gate in front of it (`gate.rs`). It never changes the firewall.
-- `crates/barbican-edge` - the router agent: follows agents' edge APIs and applies the result. Plain threads and
+  (`web.rs`) and the access check in front of it (`access.rs`). It never changes the firewall.
+- `crates/barbican-edge` - the edge: follows hubs' edge APIs and applies the result. Plain threads and
   blocking I/O, no tokio, configured from a UCI file.
 - `web/` - the React UI. `web/src/api/generated/` is generated from `crates/barbican/src/api.rs` by
   `mise run bindings` (`cargo test` does it too); never edit it by hand.
-- `luci/luci-app-barbican` - the LuCI pages of the edge agent (JavaScript views, menu, ACL).
+- `luci/luci-app-barbican` - the LuCI pages of the edge (JavaScript views, menu, ACL).
 - `crates/barbican/migrations/` - SQLite migrations. After changing a migration or a `query!`, run
   `mise run db:prepare` and commit `.sqlx/`.
 - `dist/` - the systemd units, example configurations, the OpenWrt init script and UCI config.

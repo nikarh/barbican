@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Runs the hub (with dev/config.toml, in dry run: the firewall is never changed) and the Vite dev server at
+# Runs the hub (with dev/config.toml; it never changes the firewall) and the Vite dev server at
 # http://localhost:5173, which proxies /api to the hub's UI (http://127.0.0.1:8080, or $BARBICAN_UI). Rust changes
 # need a restart.
 set -euo pipefail

@@ -23,7 +23,7 @@ Both install the dependencies first. Node comes from `mise.toml`.
 | `start/` | Getting started | introduction, quick start |
 | `install/` | Install | one page per system, verifying downloads |
 | `guides/` | Guides | sources, rules and policy, countries and feeds, the UI, reverse proxies, importing logs |
-| `edge/` | Edge agents | connecting, configuring, on a Linux host, LuCI, the protocol |
+| `edge/` | Edges | connecting, configuring, on a Linux host, LuCI, the protocol |
 | `reference/` | Reference | configuration, command line, resource use, changelog |
 | `internals/` | How it works | the engine, the firewall, security |
 | `project/` | Project | development, docs, releasing |
@@ -59,9 +59,9 @@ The UI's screenshots in `site/src/assets/screenshots/` are generated, never take
 mise run docs:screenshots    # scripts/screenshots.sh; KEEP_VM=1 leaves the VM running
 ```
 
-1. It builds the UI and static binaries of the agent and the edge agent, and boots the end-to-end suites' server VM (`e2e/vm.sh`, see [Development](/project/development/)), which needs what `mise run e2e` needs.
+1. It builds the UI and static binaries of the hub and the edge, and boots the end-to-end suites' server VM (`e2e/vm.sh`, see [Development](/project/development/)), which needs what `mise run e2e` needs.
 2. `site/scripts/history.mjs` makes up a history from a fixed seed: Traefik, sshd and Authelia logs of scanners, password guessers and a few users, on `example.com`, `example.org` and `example.net`, from documentation addresses and random public-looking ones (so that geolocation spreads them over countries), ending now; the policy, feeds (the Cloudflare allow preset among them), allow and deny lists, and a ban by hand.
-3. `scripts/screenshots-vm.sh`, in the VM, runs the hub, sets it up through the RPC, imports the history (`barbican import`), starts two edge agents in dry run that follow it, and appends a few lines while the screenshots are taken. Geolocation uses DB-IP's free databases; the VM reaches the internet only for the feeds' lists.
+3. `scripts/screenshots-vm.sh`, in the VM, runs the hub, sets it up through the RPC, imports the history (`barbican import`), starts two edges in dry run that follow it, and appends a few lines while the screenshots are taken. Geolocation uses DB-IP's free databases; the VM reaches the internet only for the feeds' lists.
 4. `site/scripts/screenshots.mjs` drives the system's Chromium (with `playwright-core`; no browser is downloaded, and it runs with a fresh profile) through an SSH port forward to the VM: every screen in the dark and the light scheme, on a desktop and some on a phone, encoded as WebP.
 5. Before a screen is taken, its text is checked: every address, prefix and domain on it has to be one the history made up, and this machine's user, home and host names must not appear. Anything else fails the run, and nothing is written.
 

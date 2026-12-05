@@ -53,7 +53,7 @@ pub struct App {
     pub sources: Mutex<BTreeMap<String, SourceStatus>>,
     /// Lines read and matched per source, counted without a lock.
     pub source_counters: Mutex<BTreeMap<String, Arc<SourceCounters>>>,
-    /// Where each source got to, not saved yet (saved every few seconds, and as the agent stops).
+    /// Where each source got to, not saved yet (saved every few seconds, and as the hub stops).
     pub unsaved_cursors: Mutex<BTreeMap<String, Arc<Mutex<Option<String>>>>>,
     /// Every configured edge client, by name: connected or not, and what it last reported.
     pub edges: watch::Sender<BTreeMap<String, EdgeStatus>>,
@@ -69,7 +69,7 @@ pub struct App {
 /// How the downloads of the geolocation databases went.
 #[derive(Debug, Default, Clone)]
 pub struct GeoUpdates {
-    /// When the agent last looked for databases due a download.
+    /// When the hub last looked for databases due a download.
     pub checked: Option<i64>,
     /// Why the last download of the country database failed, while it keeps failing.
     pub country_error: Option<String>,

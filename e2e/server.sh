@@ -438,7 +438,7 @@ if wait_until 10 local_follows && wait_until 10 edge_seen; then
 else
   fail "the local edge: $(cat /tmp/edge-local.log)"
 fi
-mistrusted() { grep -q "not the agent's (0): not speaking to it" /tmp/edge-impostor.log 2>/dev/null; }
+mistrusted() { grep -q "not the hub's (0): not speaking to it" /tmp/edge-impostor.log 2>/dev/null; }
 if wait_until 10 mistrusted; then pass "a socket of another user than the configured one isn't spoken to"; else fail "the impostor check: $(cat /tmp/edge-impostor.log)"; fi
 pkill -f "edge-local.conf" || true
 pkill -f "edge-impostor.conf" || true
@@ -589,7 +589,7 @@ systemctl stop barbican barbican-edge
 rm -rf /var/lib/barbican-edge /var/lib/private/barbican-edge
 image=/tmp/hub-image
 rm -rf "${image}"
-# Both images: glibc (the hub here), and musl (the gate's hubs below).
+# Both images: glibc (the hub here), and musl (the hubs below that check who a request comes from).
 mkdir -p "${image}/ci-rootfs/state/var/lib/barbican" "${image}/ci-rootfs/state/run/barbican"
 for variant in gnu:barbican musl:barbican-musl; do
   install -D -m 0755 "${DIR}/${variant#*:}" "${image}/ci-rootfs/amd64-${variant%:*}/barbican"
@@ -686,19 +686,20 @@ else
   fail "after the restart: $(journalctl -u barbican-edge -n 5 --no-pager)"
 fi
 
-# The gate, on hubs of their own: only what an authenticating proxy forwarded, from its address, naming its user.
-mkdir -p "${hub}/gated" "${hub}/elsewhere"
-chown 65534:65534 "${hub}/gated" "${hub}/elsewhere"
-gated_config() { # <trusted proxy>
+# Who may use the UI, on hubs of their own: only what an authenticating proxy forwarded, from its address, naming
+# its user.
+mkdir -p "${hub}/proxied" "${hub}/elsewhere"
+chown 65534:65534 "${hub}/proxied" "${hub}/elsewhere"
+proxied_config() { # <trusted proxy>
   printf '[ui]\ntrusted_proxies = [%s]\nuser_header = "Remote-User"\n[geoip]\ndownload = false\n' "$1"
 }
-gated_config '"0.0.0.0/0", "::/0"' >"${hub}/gated.toml"
-gated_config '"192.0.2.1"' >"${hub}/elsewhere.toml"
-HUB_IMAGE=barbican-e2e-musl hub_container e2e-hub-gated 7384 "${hub}/gated.toml" "${hub}/gated"
+proxied_config '"0.0.0.0/0", "::/0"' >"${hub}/proxied.toml"
+proxied_config '"192.0.2.1"' >"${hub}/elsewhere.toml"
+HUB_IMAGE=barbican-e2e-musl hub_container e2e-hub-proxied 7384 "${hub}/proxied.toml" "${hub}/proxied"
 HUB_IMAGE=barbican-e2e-musl hub_container e2e-hub-elsewhere 7385 "${hub}/elsewhere.toml" "${hub}/elsewhere"
 code() { curl -s -o /dev/null -w '%{http_code}' -m 3 "$@" || true; }
-gated_up() { [[ $(code http://127.0.0.1:7384/healthz) == 200 && $(code http://127.0.0.1:7385/healthz) == 200 ]]; }
-wait_until 15 gated_up || true
+proxied_up() { [[ $(code http://127.0.0.1:7384/healthz) == 200 && $(code http://127.0.0.1:7385/healthz) == 200 ]]; }
+wait_until 15 proxied_up || true
 if [[ $(code http://127.0.0.1:7384/) == 403 && $(ws 7384) == 403 ]]; then
   pass "a request without a user is refused (page, WebSocket)"
 else
@@ -715,10 +716,10 @@ if [[ $(code -H 'Remote-User: alice' http://127.0.0.1:7385/) == 403 && $(code ht
 else
   fail "an untrusted address got through"
 fi
-# What the UI asks when its WebSocket fails, to say why: the gate's refusal, or the hub past it.
+# What the UI asks when its WebSocket fails, to say why: the hub refused the request, or accepted it.
 refusal=$(curl -s -m 3 -H 'Remote-User: alice' http://127.0.0.1:7385/api/ws || true)
 if [[ ${refusal} == forbidden && $(code -H 'Remote-User: alice' http://127.0.0.1:7384/api/ws) == 400 ]]; then
-  pass "a plain GET of the WebSocket's path tells the gate's refusal from the hub past it"
+  pass "a plain GET of the WebSocket's path tells a refused request from an accepted one"
 else
   fail "api/ws answers ${refusal:-nothing} and $(code -H 'Remote-User: alice' http://127.0.0.1:7384/api/ws)"
 fi
@@ -736,7 +737,7 @@ if ((SECONDS - start < 5)); then pass "it stops at once"; else fail "docker stop
 systemctl stop barbican-edge
 "${DIR}/barbican-edge" --config /etc/barbican/edge.conf remove || true
 rm -rf /var/lib/barbican-edge /var/lib/private/barbican-edge
-docker rm -f e2e-hub e2e-hub-gated e2e-hub-elsewhere >/dev/null
+docker rm -f e2e-hub e2e-hub-proxied e2e-hub-elsewhere >/dev/null
 
 say "upgrading a hub that changed the firewall itself"
 # A hub of before the edges applied its blocks, with its own nftables table, bans, settings and an edge on a router

@@ -1,18 +1,18 @@
-//! The edge protocol: how an edge agent (on a router) follows what an agent blocks.
+//! The edge protocol: how an edge (on a router) follows what a hub blocks.
 //!
-//! An edge keeps one TLS connection to each agent it follows (the agent's certificate pinned by its fingerprint),
+//! An edge keeps one TLS connection to each hub it follows (the hub's certificate pinned by its fingerprint),
 //! and speaks the binary frames of [`wire`] over it. It opens with a [`wire::Hello`]: its token, where its copy of
-//! the agent's state is (`epoch` and `seq`), the version of the list it has, and what it is (version, backend,
-//! enforcing or dry run). The agent checks the token and answers with a [`wire::Welcome`], then with what the edge
-//! needs: everything since `seq` from its [`Journal`], or, when it can't (another epoch, which means the agent
+//! the hub's state is (`epoch` and `seq`), the version of the list it has, and what it is (version, backend,
+//! enforcing or dry run). The hub checks the token and answers with a [`wire::Welcome`], then with what the edge
+//! needs: everything since `seq` from its [`Journal`], or, when it can't (another epoch, which means the hub
 //! restarted; or changes too old to still be in its journal), the whole state with `full` set. The combined list of
-//! countries and blocklists follows when the edge's version isn't the agent's. From then on the agent pushes each
+//! countries and blocklists follows when the edge's version isn't the hub's. From then on the hub pushes each
 //! change as it happens, and the list when it changes; the edge sends status reports (what it applied, what its
-//! firewall dropped, the other agents it follows) when connected, when something changed, and every minute. Both
+//! firewall dropped, the other hubs it follows) when connected, when something changed, and every minute. Both
 //! sides ping after [`wire::HEARTBEAT`] without sending anything else, and give up on a connection that was silent
 //! for [`wire::SILENCE`]; the edge then connects again, backing off while it fails.
 //!
-//! Times are unix seconds of the sender's clock. Changes say what the agent's clock was when they were sent, so an
+//! Times are unix seconds of the sender's clock. Changes say what the hub's clock was when they were sent, so an
 //! edge with a wrong clock (a router without a battery-backed clock, before NTP) still counts the remaining time
 //! right; status reports do the same the other way round.
 
@@ -36,7 +36,7 @@ pub const REVISION: u16 = 3;
 /// means raises it past the revisions it breaks; a change that only adds leaves it.
 ///
 /// Revision 2 had no revisions, only a version both sides had to share, and the layout of hellos and welcomes
-/// without `oldest`: an agent still speaks it to edges of that revision (an agent of revision 2 refuses edges of
+/// without `oldest`: a hub still speaks it to edges of that revision (a hub of revision 2 refuses edges of
 /// any other).
 pub const OLDEST: u16 = 2;
 /// What each revision added: what a peer of an older revision goes without, for the warning that says so.
@@ -110,7 +110,7 @@ impl Speaks {
     }
 
     /// Why the two don't work together, or what the older one goes without when they do; `None` when they speak
-    /// the same revision. `me` and `peer` name the two sides: `"agent"`, `"edge"`.
+    /// the same revision. `me` and `peer` name the two sides: `"hub"`, `"edge"`.
     #[must_use]
     pub fn note(self, peer: Self, me: &str, theirs: &str) -> Option<String> {
         let (mine, other) = (self.revision, peer.revision);
@@ -153,7 +153,7 @@ fn mismatch(older: u16, newer: u16, older_name: &str, newer_name: &str, update: 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct EdgeBlock {
     pub net: Net,
-    /// Unix seconds of the agent's clock; `None` for never.
+    /// Unix seconds of the hub's clock; `None` for never.
     pub until: Option<u64>,
 }
 
@@ -167,13 +167,13 @@ pub struct ListRef {
 /// What an edge needs to catch up: written as [`wire::ChangesFrame`]s.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Changes {
-    /// Changes when the agent restarts; ask with it next time.
+    /// Changes when the hub restarts; ask with it next time.
     pub epoch: String,
     /// The state's sequence number; ask for what comes after it next time.
     pub seq: u64,
-    /// The agent's clock when it answered.
+    /// The hub's clock when it answered.
     pub now: u64,
-    /// `block` and `allow` are the whole state: forget what came before from this agent.
+    /// `block` and `allow` are the whole state: forget what came before from this hub.
     pub full: bool,
     pub block: Vec<EdgeBlock>,
     pub unblock: Vec<Net>,
@@ -189,7 +189,7 @@ enum Op {
     Unallow(Net),
 }
 
-/// The agent's side: the state edges should mirror, and the recent changes to it.
+/// The hub's side: the state edges should mirror, and the recent changes to it.
 #[derive(Debug)]
 pub struct Journal {
     epoch: String,
@@ -203,7 +203,7 @@ pub struct Journal {
 }
 
 impl Journal {
-    /// `epoch` must differ from the agent's previous runs; `capacity` is how many changes are kept for edges that
+    /// `epoch` must differ from the hub's previous runs; `capacity` is how many changes are kept for edges that
     /// fell behind (older ones get the whole state).
     #[must_use]
     pub fn new(epoch: String, capacity: usize) -> Self {
@@ -354,7 +354,7 @@ pub enum ApplyError {
     Inconsistent,
 }
 
-/// The edge's side: its copy of one agent's state. Times are kept in the edge's own clock.
+/// The edge's side: its copy of one hub's state. Times are kept in the edge's own clock.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Mirror {
     pub epoch: String,
@@ -431,7 +431,7 @@ impl Mirror {
     }
 }
 
-/// The union of several agents' states, as the firewall should have it.
+/// The union of several hubs' states, as the firewall should have it.
 #[must_use]
 pub fn merge<'a>(mirrors: impl IntoIterator<Item = &'a Mirror>) -> (Vec<Block>, Vec<Net>) {
     let mut blocks = Vec::new();
@@ -448,7 +448,7 @@ pub fn merge<'a>(mirrors: impl IntoIterator<Item = &'a Mirror>) -> (Vec<Block>, 
     (blocks, allows)
 }
 
-/// A list as text, as the agent stores lists: a header with the version, then one prefix per line.
+/// A list as text, as the hub stores lists: a header with the version, then one prefix per line.
 #[must_use]
 pub fn render_list(version: &str, nets: &[Net]) -> String {
     let mut out = String::with_capacity(nets.len() * 18 + 32);
@@ -618,7 +618,7 @@ mod tests {
     }
 
     #[test]
-    fn merge_unions_agents() {
+    fn merge_unions_hubs() {
         let mut a = Mirror::default();
         a.blocks.insert(net("192.0.2.1"), Some(10));
         a.allows.insert(net("10.0.0.0/8"));
@@ -642,19 +642,19 @@ mod tests {
     #[test]
     fn revisions_fit() {
         let s = |revision, oldest| Speaks { revision, oldest };
-        let agent = s(5, 3);
-        assert_eq!(agent.fit(s(5, 3)), Fit::Same);
-        // Older, but not older than the agent works with.
-        assert_eq!(agent.fit(s(3, 3)), Fit::PeerOlder);
-        assert_eq!(agent.common(s(3, 3)), 3);
-        assert_eq!(agent.fit(s(2, 2)), Fit::PeerTooOld);
+        let hub = s(5, 3);
+        assert_eq!(hub.fit(s(5, 3)), Fit::Same);
+        // Older, but not older than the hub works with.
+        assert_eq!(hub.fit(s(3, 3)), Fit::PeerOlder);
+        assert_eq!(hub.common(s(3, 3)), 3);
+        assert_eq!(hub.fit(s(2, 2)), Fit::PeerTooOld);
         // Newer, and still working with this one.
-        assert_eq!(agent.fit(s(7, 4)), Fit::PeerNewer);
-        assert_eq!(agent.common(s(7, 4)), 5);
-        assert_eq!(agent.fit(s(7, 6)), Fit::PeerTooNew);
+        assert_eq!(hub.fit(s(7, 4)), Fit::PeerNewer);
+        assert_eq!(hub.common(s(7, 4)), 5);
+        assert_eq!(hub.fit(s(7, 6)), Fit::PeerTooNew);
         // Both see the same.
-        assert_eq!(s(7, 4).fit(agent), Fit::PeerOlder);
-        assert_eq!(s(7, 6).fit(agent), Fit::PeerTooOld);
+        assert_eq!(s(7, 4).fit(hub), Fit::PeerOlder);
+        assert_eq!(s(7, 6).fit(hub), Fit::PeerTooOld);
 
         // Revision 2 is answered in its own layout.
         assert_eq!(Speaks::THIS.towards(Speaks::LEGACY), Speaks::LEGACY);
@@ -664,22 +664,18 @@ mod tests {
     #[test]
     fn notes_say_which_side_to_update() {
         let s = |revision, oldest| Speaks { revision, oldest };
-        assert_eq!(s(5, 3).note(s(5, 3), "agent", "edge"), None);
-        let older = s(REVISION, 2)
-            .note(Speaks::LEGACY, "agent", "edge")
-            .unwrap();
+        assert_eq!(s(5, 3).note(s(5, 3), "hub", "edge"), None);
+        let older = s(REVISION, 2).note(Speaks::LEGACY, "hub", "edge").unwrap();
         assert!(
             older.contains("work together") && older.ends_with(ADDED[0].1),
             "{older}"
         );
         assert!(older.contains("update the edge"), "{older}");
-        let newer = Speaks::LEGACY
-            .note(s(REVISION, 2), "agent", "edge")
-            .unwrap();
-        assert!(newer.contains("update the agent"), "{newer}");
-        let too_old = s(5, 4).note(s(3, 3), "agent", "edge").unwrap();
+        let newer = Speaks::LEGACY.note(s(REVISION, 2), "hub", "edge").unwrap();
+        assert!(newer.contains("update the hub"), "{newer}");
+        let too_old = s(5, 4).note(s(3, 3), "hub", "edge").unwrap();
         assert!(too_old.ends_with("update the edge"), "{too_old}");
-        let too_new = s(3, 3).note(s(5, 4), "edge", "agent").unwrap();
+        let too_new = s(3, 3).note(s(5, 4), "edge", "hub").unwrap();
         assert!(too_new.ends_with("update this edge"), "{too_new}");
     }
 }

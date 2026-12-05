@@ -3,6 +3,7 @@
 use std::io::{BufRead, Write};
 use std::process::ExitCode;
 
+mod access;
 mod api;
 mod app;
 mod config;
@@ -12,7 +13,6 @@ mod drops;
 mod edge_api;
 mod engine;
 mod feeds;
-mod gate;
 mod geo;
 mod import;
 mod parse;
@@ -41,7 +41,7 @@ Usage:
                                              print the edge API certificate's fingerprint, for edges' configuration
   barbican import [--config <path>] <source>:<file>...
                                              old logs of configured sources into the database, judged at their
-                                             times (stop the agent first)
+                                             times (stop the hub first)
   barbican replay [--list] [--geoip <dir>] <parser>:<file>...
                                              run logs through the default rules and say what would be banned;
                                              each line starts with an RFC 3339 time (docker logs --timestamps)
@@ -83,7 +83,7 @@ fn main() -> ExitCode {
                 .ok()
                 .flatten()
                 .unwrap_or_else(|| std::net::SocketAddr::from(([127, 0, 0, 1], 8080)));
-            if gate::healthcheck(address, "/healthz") {
+            if access::healthcheck(address, "/healthz") {
                 ExitCode::SUCCESS
             } else {
                 ExitCode::FAILURE
@@ -93,7 +93,7 @@ fn main() -> ExitCode {
             let _ = writeln!(std::io::stderr(), "unknown command {other:?}\n\n{HELP}");
             ExitCode::FAILURE
         }
-        Ok(None) => agent(args),
+        Ok(None) => hub(args),
         Err(e) => {
             let _ = writeln!(std::io::stderr(), "{e}");
             ExitCode::FAILURE
@@ -181,7 +181,7 @@ fn replay_command(mut args: pico_args::Arguments) -> ExitCode {
     }
 }
 
-fn agent(mut args: pico_args::Arguments) -> ExitCode {
+fn hub(mut args: pico_args::Arguments) -> ExitCode {
     let mut err = std::io::stderr();
     if args.contains("--dry-run") {
         let _ = writeln!(
@@ -254,9 +254,9 @@ fn fingerprint_command(mut args: pico_args::Arguments) -> ExitCode {
                 .edge
                 .as_ref()
                 .ok_or("the edge API isn't configured ([edge] in the configuration)")?;
-            // Only read: the agent makes the certificate on its first start, as its own user.
+            // Only read: the hub makes the certificate on its first start, as its own user.
             edge_api::identity(&config, edge, false)
-                .map_err(|e| format!("{e} (has the agent started with [edge] yet?)"))
+                .map_err(|e| format!("{e} (has the hub started with [edge] yet?)"))
         });
     match result {
         Ok(identity) => {
@@ -322,10 +322,7 @@ fn import_command(mut args: pico_args::Arguments) -> ExitCode {
                 s.lines, s.untimed, s.hits, s.bans, s.active
             );
             for source in &s.cursors {
-                let _ = writeln!(
-                    err,
-                    "{source}: the agent goes on from the end of the import"
-                );
+                let _ = writeln!(err, "{source}: the hub goes on from the end of the import");
             }
             ExitCode::SUCCESS
         }

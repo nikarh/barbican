@@ -123,7 +123,7 @@ export function GeoDatabases() {
       <Text fz={13} c="var(--ink-dim)" maw={700}>
         {geo.download ? (
           <>
-            Downloads are on. DB-IP publishes its free Lite databases every month; the agent looks
+            Downloads are on. DB-IP publishes its free Lite databases every month; the hub looks
             once a day (last {geo.checked === null ? 'not yet' : ago(geo.checked, now)}
             {geo.nextCheck !== null && `, next ${fromNow(geo.nextCheck, now)}`}) and downloads a
             database when it is missing or its file is {Math.round(geo.maxAge / 86_400)} days old.
@@ -131,7 +131,7 @@ export function GeoDatabases() {
         ) : (
           <>
             Downloads are off (<code>geoip.download = false</code>): the files are used as they are,
-            read when the agent starts.
+            read when the hub starts.
           </>
         )}{' '}
         IP geolocation by{' '}

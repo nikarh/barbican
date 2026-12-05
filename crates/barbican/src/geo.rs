@@ -485,7 +485,7 @@ fn year_month(unix: u64) -> (i64, u32) {
 /// How old a downloaded database gets before the next download: DB-IP publishes a new one every month.
 pub const MAX_AGE: Duration = Duration::from_hours(31 * 24);
 
-/// How often the agent looks for databases due a download.
+/// How often the hub looks for databases due a download.
 pub const CHECK_EVERY: Duration = Duration::from_hours(24);
 
 /// When a database file was last written (unix time), if it exists.

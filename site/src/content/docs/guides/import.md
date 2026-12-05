@@ -1,11 +1,11 @@
 ---
 title: Importing old logs
-description: Checking what a parser makes of a log, trying the rules on old logs, and importing history into the agent's database, from files or from VictoriaLogs.
+description: Checking what a parser makes of a log, trying the rules on old logs, and importing history into the hub's database, from files or from VictoriaLogs.
 sidebar:
   order: 6
 ---
 
-Three commands work on logs you already have: `barbican parse` shows what a parser makes of each line, `barbican replay` runs logs through the default rules and says what would have been banned, and `barbican import` puts them into the agent's database as though they had been read live.
+Three commands work on logs you already have: `barbican parse` shows what a parser makes of each line, `barbican replay` runs logs through the default rules and says what would have been banned, and `barbican import` puts them into the hub's database as though they had been read live.
 
 `replay` and `import` take lines that each start with an RFC 3339 time, as `docker logs --timestamps` writes them:
 
@@ -38,11 +38,11 @@ runs the logs, each `<parser>:<file>`, through the [default rules](/guides/rules
 
 ## Importing history
 
-`barbican import` puts old logs into the agent's database, through its rules, as though they had been read live at their times: events count in their hours, and bans start when their lines happened and end as they would have (most are long over; a year-long one from a month ago is still on). The database's own rules and policy are used, with the trust and bans as they were at each line's time.
+`barbican import` puts old logs into the hub's database, through its rules, as though they had been read live at their times: events count in their hours, and bans start when their lines happened and end as they would have (most are long over; a year-long one from a month ago is still on). The database's own rules and policy are used, with the trust and bans as they were at each line's time.
 
-Each file is `<source>:<file>`, where `<source>` is a source of the configuration: its parser reads the file and its events are counted under it. Stop the agent first: a running agent wouldn't see the new bans until it restarts. A docker source the agent hasn't read yet then goes on from the end of the import, not an hour back.
+Each file is `<source>:<file>`, where `<source>` is a source of the configuration: its parser reads the file and its events are counted under it. Stop the hub first: a running hub wouldn't see the new bans until it restarts. A docker source the hub hasn't read yet then goes on from the end of the import, not an hour back.
 
-The unit runs the agent as a dynamic user with a private state directory: run `import` as that user, so that the database stays its own.
+The unit runs the hub as a dynamic user with a private state directory: run `import` as that user, so that the database stays its own.
 
 ```bash
 docker logs --timestamps traefik > /tmp/traefik.log 2>&1
@@ -56,7 +56,7 @@ It prints how many lines it read, how many matched, how many bans it made and ho
 
 ## From VictoriaLogs
 
-`barbican-vlogs` (in the same packages and archives) streams a VictoriaLogs query's history as timestamped lines, oldest first: the time range in windows, several fetched at a time, each parsed as it arrives (about 400 000 lines a second on a small server). Fed to `import` as the agent's user:
+`barbican-vlogs` (in the same packages and archives) streams a VictoriaLogs query's history as timestamped lines, oldest first: the time range in windows, several fetched at a time, each parsed as it arrives (about 400 000 lines a second on a small server). Fed to `import` as the hub's user:
 
 ```bash
 sudo systemctl stop barbican

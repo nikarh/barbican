@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Small static builds of the edge agents for routers, with cargo-zigbuild (see mise.toml), packaged as for a release
-# into out/:
+# Small static builds of the edges (barbican-edge, barbican-edge-ipset) for routers, with cargo-zigbuild (see
+# mise.toml), packaged as for a release into out/:
 #
 #   barbican-edge-{x86_64,aarch64,armv7}.tar.gz   nftables, for OpenWrt (armv7: Cortex-A7/A9/A15 with an FPU),
 #   barbican-edge-<arch>.{apk,ipk}                 and its OpenWrt packages, with luci-app-barbican.{apk,ipk}

@@ -1,6 +1,6 @@
 ---
 title: Planning a deployment
-description: Where to run the agent and edge agents so that blocks actually stop traffic, reverse proxies and CDNs, several servers, exempt networks, routers, and the mistakes that make a setup look like it works when it doesn't.
+description: Where to run the hub and edges so that blocks actually stop traffic, reverse proxies and CDNs, several servers, exempt networks, routers, and the mistakes that make a setup look like it works when it doesn't.
 sidebar:
   order: 0
 ---
@@ -15,18 +15,18 @@ Draw the path a connection from the internet takes to your service, and look at 
 | --- | --- | --- |
 | The router forwards a port straight to the server (SSH, SFTP, a game server) | the client's address | the server (an edge on it), or the router |
 | A reverse proxy on the same server as the services (Traefik, nginx in Docker) | the client's address | the server, with an edge on it |
-| A separate box terminates TLS and proxies to the server (HAProxy on a router or access point, a load balancer) | the proxy's address | the proxy box, with an edge agent there |
+| A separate box terminates TLS and proxies to the server (HAProxy on a router or access point, a load balancer) | the proxy's address | the proxy box, with an edge there |
 | A CDN or tunnel in front (Cloudflare proxy, Cloudflare Tunnel) | the CDN's addresses | nowhere by address: see [CDNs](#behind-a-cdn) |
 
-In the third case the agent still learns the client's address, because the proxy passes it on (`X-Forwarded-For` or the PROXY protocol) and your reverse proxy logs it. The hub can ban it, but a ban in the server's own firewall does nothing, because no packet from that address ever reaches the server. Run an edge agent on the proxy box and the ban takes effect there.
+In the third case the hub still learns the client's address, because the proxy passes it on (`X-Forwarded-For` or the PROXY protocol) and your reverse proxy logs it. The hub can ban it, but a ban in the server's own firewall does nothing, because no packet from that address ever reaches the server. Run an edge on the proxy box and the ban takes effect there.
 
-An edge agent on the router covers every port the router forwards, for every server behind it, which also catches services whose logs Barbican doesn't read.
+An edge on the router covers every port the router forwards, for every server behind it, which also catches services whose logs Barbican doesn't read.
 
-## One agent, many hosts
+## One hub, many hosts
 
-Run one agent. It holds the rules, the policy, the lists, the trusted logins and the counters, and it is the only UI. If your services run on several machines, ship their logs to the agent's host and read them there, for example with a log collector into VictoriaLogs and a [VictoriaLogs source](/guides/sources/#inputs) on the agent. Every machine that needs to block runs an edge following that one hub, the hub's own host among them.
+Run one hub. It holds the rules, the policy, the lists, the trusted logins and the counters, and it is the only UI. If your services run on several machines, ship their logs to the hub's host and read them there, for example with a log collector into VictoriaLogs and a [VictoriaLogs source](/guides/sources/#inputs) on the hub. Every machine that needs to block runs an edge following that one hub, the hub's own host among them.
 
-Several independent agents work, but each counts only what it sees. A scanner that tries three paths on one server and three on another reaches no threshold anywhere. Each has its own allow list, countries and feeds, and an edge following several agents merges what they block, so a conflict between two allow lists ends up decided by whichever applies first.
+Several independent hubs work, but each counts only what it sees. A scanner that tries three paths on one server and three on another reaches no threshold anywhere. Each has its own allow list, countries and feeds, and an edge following several hubs merges what they block, so a conflict between two allow lists ends up decided by whichever applies first.
 
 ## Behind a CDN
 
@@ -60,9 +60,9 @@ Turn IPv6 off where you don't have it: `option ipv6 '0'` on an edge. Country and
 
 ## Routers
 
-Before turning blocking on at a router, run its edge agent in dry run and look at its memory: the status shows the agent's own use, and [Resource use](/reference/resources/) has measured numbers for the kernel's sets. As a guide, an edge agent uses 6 to 10 MB, 25 000 bans take about 3.4 MB of kernel memory, and three continents of IPv4 country ranges about 14 MB on a 32-bit ARM router. If that is too much, `option lists '0'` gives the router only the bans, and the edge on the hub's host keeps blocking countries.
+Before turning blocking on at a router, run its edge in dry run and look at its memory: the status shows the edge's own use, and [Resource use](/reference/resources/) has measured numbers for the kernel's sets. As a guide, an edge uses 6 to 10 MB, 25 000 bans take about 3.4 MB of kernel memory, and three continents of IPv4 country ranges about 14 MB on a 32-bit ARM router. If that is too much, `option lists '0'` gives the router only the bans, and the edge on the hub's host keeps blocking countries.
 
-The edge writes to flash only when it stops cleanly (a reboot, an upgrade). After a power cut the router starts from the last clean stop, and catches up as soon as the agent is reachable.
+The edge writes to flash only when it stops cleanly (a reboot, an upgrade). After a power cut the router starts from the last clean stop, and catches up as soon as the hub is reachable.
 
 ## The kernel
 

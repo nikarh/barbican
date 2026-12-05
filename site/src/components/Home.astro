@@ -33,12 +33,12 @@ const parts = [
 	],
 	[
 		'Firewalls',
-		'nftables on the server and on OpenWrt; iptables with ipset on router firmware without nftables. Blocks are kernel sets with timeouts, so they hold while Barbican is stopped.',
+		'Edges apply the blocks: nftables on Linux servers and on OpenWrt, iptables with ipset on router firmware without nftables. Blocks are kernel sets with timeouts, so they hold while the hub is stopped.',
 		'/internals/firewall/',
 	],
 	[
 		'Packages',
-		'Debian and Arch packages and static binaries for x86_64 and aarch64; OpenWrt packages with LuCI pages for armv7, aarch64 and x86_64; the UI as a container image.',
+		'The hub as a container image, Debian and Arch packages and static binaries for x86_64 and aarch64; the edge as Debian and Arch packages, and OpenWrt packages with LuCI pages for armv7, aarch64 and x86_64.',
 		'/install/overview/',
 	],
 ];
@@ -52,8 +52,9 @@ const parts = [
 				them in the kernel, on the server and on your router.
 			</p>
 			<p>
-				It is one program with one configuration file and a web UI. Countries and public blocklists can be blocked as a
-				whole, people who log in are never locked out, and every ban says which rule made it and what the address did.
+				One hub, with one configuration file and a web UI, decides; edges on the server and the router block. Countries
+				and public blocklists can be blocked as a whole, people who log in are never locked out, and every ban says which
+				rule made it and what the address did.
 			</p>
 			<div class="actions">
 				<a class="button primary" href={link('/start/quick-start/')}>Quick start</a>
@@ -79,15 +80,15 @@ const parts = [
 			</li>
 			<li>
 				<strong>Blocks where traffic arrives.</strong> If your server sits behind a proxy or a router’s port forward, a ban
-				on the server alone may not stop anything. Edge agents apply the same blocks on the router.
+				on the server alone may not stop anything. Edges apply the same blocks on the server and on the router.
 			</li>
 			<li>
-				<strong>Small enough for a router.</strong> Lists are merged into ranges before they reach the kernel, the edge agent
+				<strong>Small enough for a router.</strong> Lists are merged into ranges before they reach the kernel, the edge
 				uses 6 to 10 MB, and it writes to flash only when it stops.
 			</li>
 			<li>
-				<strong>Hard to turn against you.</strong> The UI has no network port of its own, edges trust only your agent’s
-				certificate, and logins make an address trusted.
+				<strong>Hard to turn against you.</strong> The hub runs without privileges and answers only requests your
+				authenticating reverse proxy forwards, edges trust only your hub’s certificate, and logins make an address trusted.
 			</li>
 		</ul>
 		<p><a href={link('/start/comparison/')}>Compared with fail2ban, CrowdSec and others</a></p>
@@ -118,15 +119,15 @@ const parts = [
 			<pre
 				class="diagram"
 				role="img"
-				aria-label="Logs from each server reach the agent, which parses them, applies the rules, records to SQLite and blocks in the server's kernel; over TLS it pushes the blocks to edge agents on routers, which block in theirs.">{` server logs ─► agent: parse ─► rules ─► bans, trust ─► SQLite
- (local, or shipped        │
-  from other servers)      ├─► kernel firewall on this server
-                           └─► TLS ─► edge agents ─► kernel firewall on routers`}</pre>
+				aria-label="Logs from each server reach the hub, which parses them, applies the rules and records to SQLite; an edge on the hub's server follows it through a unix socket, edges on routers over TLS, and each blocks in its own kernel.">{` server logs ─► hub: parse ─► rules ─► bans, trust ─► SQLite
+ (local, or shipped     │
+  from other servers)   ├─► unix socket ─► edge ─► kernel firewall on this server
+                        └─► TLS ─► edges ─► kernel firewall on routers`}</pre>
 			<p>
-				One <strong>agent</strong> holds the rules, the lists and the history, and blocks on its own server. Logs from other
-				servers can be shipped to it. <strong>Edge agents</strong> on routers connect to it and block what it blocks, so an
-				address banned for probing one service can’t reach any of them. The <strong>UI</strong> talks to the agent through
-				a local socket, and reaches browsers only through your authenticating reverse proxy.
+				One <strong>hub</strong> holds the rules, the lists and the history. Logs from other servers can be shipped to it.
+				<strong>Edges</strong> apply what it blocks: one on its own server through a unix socket, others on routers over
+				TLS, so an address banned for probing one service can’t reach any of them. The hub never changes the firewall
+				itself, and serves its <strong>UI</strong> to browsers only through your authenticating reverse proxy.
 			</p>
 			<p>
 				<a href={link('/guides/deployment/')}>Planning a deployment</a> ·{' '}
@@ -139,7 +140,7 @@ const parts = [
 		<div class="phone-text">
 			<h2>On a phone</h2>
 			<p>
-				The UI is served by a small container next to your reverse proxy, behind its login. It works under a path prefix,
+				The hub serves the UI behind your reverse proxy’s login. It works under a path prefix,
 				and its layout follows the screen: on a phone the panels stack, the grids keep the columns that matter, and the
 				tabs move to the bottom.
 			</p>
@@ -154,7 +155,8 @@ const parts = [
 	<section class="install">
 		<h2>Install</h2>
 		<p>
-			Static binaries and packages for x86_64 and aarch64, edge agents for OpenWrt and for routers without nftables.
+			A container image, packages and static binaries for x86_64 and aarch64, and edges for Linux hosts, OpenWrt and
+			routers without nftables.
 			Release files are signed. Details are in <a href={link('/install/overview/')}>Install</a>.
 		</p>
 		<Tabs syncKey="distro">
@@ -162,21 +164,21 @@ const parts = [
 				<Code
 					lang="bash"
 					code={`arch=$(dpkg --print-architecture)    # amd64 or arm64
-curl -fLO "${download}/barbican_\${arch}.deb"
-sudo apt install "./barbican_\${arch}.deb"`}
+curl -fLO "${download}/barbican_\${arch}.deb" -O "${download}/barbican-edge_\${arch}.deb"
+sudo apt install "./barbican_\${arch}.deb" "./barbican-edge_\${arch}.deb"`}
 				/>
 			</TabItem>
 			<TabItem label="Arch Linux">
 				<Code
 					lang="bash"
-					code={`curl -fLO "${download}/barbican-$(uname -m).pkg.tar.zst"
-sudo pacman -U "barbican-$(uname -m).pkg.tar.zst"`}
+					code={`curl -fLO "${download}/barbican-$(uname -m).pkg.tar.zst" -O "${download}/barbican-edge-$(uname -m).pkg.tar.zst"
+sudo pacman -U "barbican-$(uname -m).pkg.tar.zst" "barbican-edge-$(uname -m).pkg.tar.zst"`}
 				/>
 			</TabItem>
 			<TabItem label="OpenWrt">
 				<Code
 					lang="bash"
-					code={`cd /tmp    # the edge agent and its LuCI pages; armv7, aarch64 or x86_64
+					code={`cd /tmp    # the edge and its LuCI pages; armv7, aarch64 or x86_64
 wget ${download}/barbican-edge-armv7.apk
 wget ${download}/luci-app-barbican.apk
 apk add --allow-untrusted ./barbican-edge-armv7.apk ./luci-app-barbican.apk`}
@@ -184,8 +186,9 @@ apk add --allow-untrusted ./barbican-edge-armv7.apk ./luci-app-barbican.apk`}
 			</TabItem>
 		</Tabs>
 		<p class="after">
-			Then say where the logs are, and start it in dry run first: <code>[firewall] enabled = false</code> decides and
-			records everything, and blocks nothing.
+			Then say where the logs are, and start the edge in dry run first: with <code>option dry_run '1'</code> the hub
+			decides and records everything, and nothing is blocked. The <a href={link('/start/quick-start/')}>quick start</a>
+			goes through it.
 		</p>
 	</section>
 
@@ -217,9 +220,9 @@ apk add --allow-untrusted ./barbican-edge-armv7.apk ./luci-app-barbican.apk`}
 			<li><a href={link('/guides/deployment/')}>Planning a deployment</a>: where each part runs so that blocks work.</li>
 			<li><a href={link('/start/quick-start/')}>Quick start</a>: one server, one log, a dry run, then blocking.</li>
 			<li><a href={link('/guides/sources/')}>Sources</a> and <a href={link('/guides/rules/')}>rules</a>: what is read, and what counts as abuse.</li>
-			<li><a href={link('/edge/overview/')}>Edge agents</a>: blocking for the whole network on a router.</li>
+			<li><a href={link('/edge/overview/')}>Edges</a>: blocking on the hub’s server and, on a router, for the whole network.</li>
 			<li><a href={link('/reference/configuration/')}>Configuration</a>: every setting.</li>
-			<li><a href={link('/internals/how-it-works/')}>How it works</a>: the engine, the firewall, the edge link and the UI’s protection.</li>
+			<li><a href={link('/internals/how-it-works/')}>How it works</a>: the engine, the edge link and the UI’s protection.</li>
 		</ol>
 	</section>
 </div>

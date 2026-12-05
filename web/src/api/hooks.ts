@@ -180,7 +180,7 @@ export function useAction<M extends Mutating>(method: M, success?: string) {
   })
 }
 
-/** The latest live events (newest first), at most `max`: those the agent kept, then those that come. */
+/** The latest live events (newest first), at most `max`: those the hub kept, then those that come. */
 export function useLive(max: number): Live[] {
   const [events, setEvents] = useState<Live[]>([])
   const maxRef = useRef(max)

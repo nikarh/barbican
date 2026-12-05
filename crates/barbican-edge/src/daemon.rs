@@ -1,8 +1,8 @@
-//! The daemon both edge agents share: it follows one or more upstreams (agents' edge APIs), each over a connection
+//! The daemon both edge binaries share: it follows one or more upstreams (hubs' edge APIs), each over a connection
 //! of its own in a thread of its own, merges what they block, and keeps the firewall (a [`Backend`]) equal to it.
-//! Agents push their changes as they happen; the daemon reports back to each what it applied and what its firewall
+//! Hubs push their changes as they happen; the daemon reports back to each what it applied and what its firewall
 //! dropped. The last state is saved (rarely, to spare flash) and put back at boot, before the upstreams are
-//! reachable, so blocks hold across reboots and while agents are down.
+//! reachable, so blocks hold across reboots and while hubs are down.
 
 use std::collections::BTreeMap;
 use std::io::{Read, Write};
@@ -33,7 +33,7 @@ const REPORT_EVERY: Duration = Duration::from_secs(60);
 /// The most a change or a list may take while its frames arrive.
 const MAX_PENDING: usize = 256 * 1024 * 1024;
 
-/// What tells the two edge agents apart, besides their backend.
+/// What tells the two edge binaries apart, besides their backend.
 pub struct Defaults {
     pub name: &'static str,
     pub about: &'static str,
@@ -48,7 +48,7 @@ fn help(d: &Defaults) -> String {
          Usage:\n  \
          {name} [--config <path>]   run (configuration: a UCI file, by default {config})\n  \
          {name} restore             put the saved blocks in place, then exit (at boot, before the network)\n  \
-         {name} status              print the running agent's status (JSON)\n  \
+         {name} status              print the running edge's status (JSON)\n  \
          {name} remove              remove its firewall rules and sets, and with them every block\n  \
          {name} --version\n",
         name = d.name,
@@ -72,15 +72,15 @@ pub struct Upstream {
     pub name: String,
     pub url: String,
     pub token: String,
-    /// How the agent is recognised: by its certificate over TLS, by its user over a unix socket.
+    /// How the hub is recognised: by its certificate over TLS, by its user over a unix socket.
     pub trust: Trust,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Trust {
-    /// SHA-256 of the agent's TLS certificate (`https://`).
+    /// SHA-256 of the hub's TLS certificate (`https://`).
     Fingerprint(String),
-    /// The user the agent runs as, who made its socket (`unix:`).
+    /// The user the hub runs as, who made its socket (`unix:`).
     Uid(u32),
 }
 
@@ -103,18 +103,18 @@ pub struct Config {
     /// applied at once; those that follow within this time are applied together once it has passed, so a burst
     /// costs this hardware a few updates rather than one per change.
     pub apply_interval: Duration,
-    /// Never blocked by this edge, whatever its agents send (`list exempt`): put in its allow set.
+    /// Never blocked by this edge, whatever its hubs send (`list exempt`): put in its allow set.
     pub exempt: Vec<Net>,
-    /// The most bans and deny-list entries (and, apart, allows) one agent may have this edge hold: `max_blocks`.
+    /// The most bans and deny-list entries (and, apart, allows) one hub may have this edge hold: `max_blocks`.
     pub max_blocks: usize,
-    /// The most list prefixes one agent may have this edge load: `max_listed`.
+    /// The most list prefixes one hub may have this edge load: `max_listed`.
     pub max_listed: usize,
     pub upstreams: Vec<Upstream>,
     /// The `barbican` section, for the backend's own options.
     pub main: uci::Section,
 }
 
-/// An `upstream` section: the agent to follow, how it is recognised, and the token to give it.
+/// An `upstream` section: the hub to follow, how it is recognised, and the token to give it.
 fn upstream(i: usize, s: &uci::Section) -> Result<Upstream, String> {
     let name = s.name.clone().unwrap_or_else(|| format!("upstream{i}"));
     let url = s
@@ -123,12 +123,12 @@ fn upstream(i: usize, s: &uci::Section) -> Result<Upstream, String> {
         .trim_end_matches('/')
         .to_owned();
     let trust = if crate::link::unix_path(&url).is_some() {
-        // The agent on this host, without TLS: the kernel says who made the socket.
+        // The hub on this host, without TLS: the kernel says who made the socket.
         let uid = s
             .option("uid")
             .ok_or_else(|| {
                 format!(
-                    "upstream {name}: a unix: URL needs `uid`, the user the agent runs as (only a socket \
+                    "upstream {name}: a unix: URL needs `uid`, the user the hub runs as (only a socket \
                      made by it is trusted)"
                 )
             })?
@@ -140,7 +140,7 @@ fn upstream(i: usize, s: &uci::Section) -> Result<Upstream, String> {
             .option("fingerprint")
             .ok_or_else(|| {
                 format!(
-                    "upstream {name}: no fingerprint (barbican edge-fingerprint prints the agent's)"
+                    "upstream {name}: no fingerprint (barbican edge-fingerprint prints the hub's)"
                 )
             })?
             .to_owned();
@@ -149,7 +149,7 @@ fn upstream(i: usize, s: &uci::Section) -> Result<Upstream, String> {
         Trust::Fingerprint(fingerprint)
     } else {
         return Err(format!(
-            "upstream {name}: https:// (an agent's TLS edge API) or unix: (its socket on this host) only"
+            "upstream {name}: https:// (a hub's TLS edge API) or unix: (its socket on this host) only"
         ));
     };
     let token = match (s.option("token"), s.option("token_file")) {
@@ -201,9 +201,9 @@ pub fn load_config(path: &Path, defaults: &Defaults) -> Result<Config, String> {
         lists: flag("lists", true),
         state: PathBuf::from(main.option("state").unwrap_or(defaults.state)),
         status: PathBuf::from(main.option("status").unwrap_or(defaults.status)),
-        // Flash wears, and after a reboot the agents send everything again once they are reachable: by default the
+        // Flash wears, and after a reboot the hubs send everything again once they are reachable: by default the
         // state is saved only when the edge stops cleanly (a reboot, an upgrade), so that the blocks are back at
-        // boot even if no agent is reachable yet. A number of seconds saves (what changed) that often too.
+        // boot even if no hub is reachable yet. A number of seconds saves (what changed) that often too.
         persist_every: main
             .option("persist_interval")
             .and_then(|p| p.parse().ok())
@@ -240,14 +240,14 @@ struct UpstreamStatus {
     name: String,
     url: String,
     connected: bool,
-    /// When the agent last sent anything (a ping, at least every 20 seconds while connected).
+    /// When the hub last sent anything (a ping, at least every 20 seconds while connected).
     last_ok: Option<u64>,
     error: Option<String>,
-    /// The agent's version, as it said when this edge connected.
-    agent: Option<String>,
-    /// The edge protocol revision the agent speaks.
+    /// The hub's version, as it said when this edge connected.
+    hub: Option<String>,
+    /// The edge protocol revision the hub speaks.
     revision: Option<u16>,
-    /// While the agent's revision isn't this edge's: what that means and which of the two to update.
+    /// While the hub's revision isn't this edge's: what that means and which of the two to update.
     protocol_note: Option<String>,
     /// It sent more than `max_blocks` or `max_listed` allow: what it holds stays, its changes are ignored until it
     /// connects again (`error` says why).
@@ -288,7 +288,7 @@ struct StatusBlock {
 enum Message {
     /// SIGTERM or SIGINT: save the state, and stop.
     Stop,
-    /// The agent took this edge in: its version, its protocol revision, and a note when that isn't this edge's.
+    /// The hub took this edge in: its version, its protocol revision, and a note when that isn't this edge's.
     Connected(usize, String, u16, Option<String>),
     /// The frames of one change, all of them.
     Changes(usize, Vec<Vec<u8>>),
@@ -301,11 +301,11 @@ enum Message {
 enum Outgoing {
     /// Frames to send.
     Frames(Vec<u8>),
-    /// Connect again (the copy of the agent's state was reset): the hello says where the copy is.
+    /// Connect again (the copy of the hub's state was reset): the hello says where the copy is.
     Restart,
 }
 
-/// Where the edge's copy of an agent's state is: what a hello says.
+/// Where the edge's copy of a hub's state is: what a hello says.
 #[derive(Debug, Clone, Default)]
 struct Position {
     epoch: String,
@@ -317,7 +317,7 @@ struct Position {
 #[derive(Default)]
 struct Shared {
     position: Mutex<Position>,
-    /// When the agent last sent anything (unix seconds; 0: never).
+    /// When the hub last sent anything (unix seconds; 0: never).
     heard: AtomicU64,
 }
 
@@ -351,7 +351,7 @@ struct Follow {
     /// For the hello.
     enforcing: bool,
     lists: bool,
-    /// The firewall loads IPv6: the agent sends none otherwise.
+    /// The firewall loads IPv6: the hub sends none otherwise.
     ipv6: bool,
     backend: String,
     shared: Arc<Shared>,
@@ -360,7 +360,7 @@ struct Follow {
     tx: mpsc::Sender<Message>,
 }
 
-/// Follows one upstream: stays connected, passes on what the agent pushes, and sends what the daemon has for it.
+/// Follows one upstream: stays connected, passes on what the hub pushes, and sends what the daemon has for it.
 /// Connects again when the connection fails, backing off while it keeps failing.
 fn follow(f: &Follow) {
     let client = match &f.upstream.trust {
@@ -406,9 +406,9 @@ fn follow(f: &Follow) {
     }
 }
 
-/// What the agent's welcome means: [`Message::Connected`], or why this edge and the agent don't work together.
+/// What the hub's welcome means: [`Message::Connected`], or why this edge and the hub don't work together.
 fn connected(index: usize, w: &wire::Welcome<'_>) -> Result<Message, String> {
-    let note = Speaks::THIS.note(w.speaks, "edge", "agent");
+    let note = Speaks::THIS.note(w.speaks, "edge", "hub");
     if matches!(
         Speaks::THIS.fit(w.speaks),
         Fit::PeerTooOld | Fit::PeerTooNew
@@ -455,7 +455,7 @@ fn session(f: &Follow, client: &crate::link::Client, welcomed: &mut bool) -> Res
         while let Some(frame) = link.next_frame()? {
             last_heard = Instant::now();
             f.shared.heard.store(now(), Ordering::Relaxed);
-            let decoded = wire::decode(&frame).map_err(|e| format!("from the agent: {e}"))?;
+            let decoded = wire::decode(&frame).map_err(|e| format!("from the hub: {e}"))?;
             let (complete, is_list) = match decoded {
                 Frame::Welcome(w) => {
                     *welcomed = true;
@@ -465,14 +465,14 @@ fn session(f: &Follow, client: &crate::link::Client, welcomed: &mut bool) -> Res
                     continue;
                 }
                 Frame::Refuse(r) => {
-                    return Err(format!("the agent refused this edge: {}", r.reason));
+                    return Err(format!("the hub refused this edge: {}", r.reason));
                 }
-                // A later revision's, which the agent sends only to edges that read it.
+                // A later revision's, which the hub sends only to edges that read it.
                 Frame::Ping | Frame::Unknown(_) => continue,
                 Frame::Changes(c) => (!c.more, false),
                 Frame::List(l) => (l.last, true),
                 Frame::Hello(_) | Frame::Status(_) => {
-                    return Err("the agent sent what only edges send".to_owned());
+                    return Err("the hub sent what only edges send".to_owned());
                 }
             };
             let pending = if is_list { &mut list } else { &mut changes };
@@ -510,10 +510,7 @@ fn session(f: &Follow, client: &crate::link::Client, welcomed: &mut bool) -> Res
             last_sent = Instant::now();
         }
         if last_heard.elapsed() >= SILENCE {
-            return Err(format!(
-                "no word from the agent for {} s",
-                SILENCE.as_secs()
-            ));
+            return Err(format!("no word from the hub for {} s", SILENCE.as_secs()));
         }
         let timeout = HEARTBEAT
             .saturating_sub(last_sent.elapsed())
@@ -573,8 +570,8 @@ struct Edge {
 }
 
 impl Edge {
-    /// What the firewall should hold: what the agents send, but never an address that is never blocked (loopback,
-    /// link-local, multicast, everything), and with this edge's own exempt networks allowed, whatever the agents
+    /// What the firewall should hold: what the hubs send, but never an address that is never blocked (loopback,
+    /// link-local, multicast, everything), and with this edge's own exempt networks allowed, whatever the hubs
     /// say.
     fn desired(&mut self) -> Desired {
         let (mut block, mut allow) = merge(self.mirrors.iter());
@@ -827,12 +824,12 @@ impl Edge {
         let now = now();
         match message {
             Message::Stop => false,
-            Message::Connected(i, agent, revision, note) => {
+            Message::Connected(i, hub, revision, note) => {
                 if let Some(s) = self.status.upstreams.get_mut(i) {
                     if !s.connected {
                         log(
                             "info",
-                            &format!("upstream {}: connected (barbican {agent})", s.name),
+                            &format!("upstream {}: connected (barbican {hub})", s.name),
                         );
                         if let Some(note) = &note {
                             log("warning", &format!("upstream {}: {note}", s.name));
@@ -842,7 +839,7 @@ impl Edge {
                     s.last_ok = Some(now);
                     s.error = None;
                     s.over_limit = false;
-                    s.agent = Some(agent);
+                    s.hub = Some(hub);
                     s.revision = Some(revision);
                     s.protocol_note = note;
                 }
@@ -1277,7 +1274,7 @@ fn run(config: Config, backend: Box<dyn Backend>) -> Result<(), String> {
     }
 }
 
-/// The command line of an edge agent: `make` builds its firewall backend from the configuration.
+/// The command line of an edge binary: `make` builds its firewall backend from the configuration.
 pub fn main(
     defaults: &Defaults,
     make: fn(&Config) -> Result<Box<dyn Backend>, String>,
@@ -1381,7 +1378,7 @@ mod tests {
         .unwrap();
         assert!(load_config(&path, &DEFAULTS).is_err());
 
-        // The agent on this host, over its socket: recognised by its user, not a certificate.
+        // The hub on this host, over its socket: recognised by its user, not a certificate.
         std::fs::write(
             &path,
             "config upstream 'local'\n\toption url 'unix:///run/barbican/edge.sock'\n\toption uid '65534'\n\toption token 'a'\n",
@@ -1431,7 +1428,7 @@ mod tests {
         s.parse().unwrap()
     }
 
-    /// An edge following one agent, with `main` added to its `barbican` section.
+    /// An edge following one hub, with `main` added to its `barbican` section.
     fn edge(name: &str, main: &str) -> (Edge, Arc<Mutex<Option<Desired>>>) {
         let dir = std::env::temp_dir().join(format!("barbican-edge-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
@@ -1511,7 +1508,7 @@ mod tests {
     }
 
     #[test]
-    fn an_agent_over_the_limit_is_frozen_until_it_connects_again() {
+    fn a_hub_over_the_limit_is_frozen_until_it_connects_again() {
         let (mut edge, seen) = edge("limit", "\toption max_blocks '2'\n");
         assert!(edge.handle(changes(true, 1, &["198.51.100.1"], &[])));
         edge.apply();

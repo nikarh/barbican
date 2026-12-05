@@ -83,7 +83,7 @@ export function Shell({ screen, children }: { screen: Screen; children: ReactNod
           </nav>
           <div className={classes.spacer} />
           {meta.data !== undefined && <Version meta={meta.data} />}
-          {/* A dot, its colour the connection's state; it pulses each time the agent pushes an update. The
+          {/* A dot, its colour the connection's state; it pulses each time the hub pushes an update. The
               remount (key) restarts the pulse. */}
           <div className={classes.connection} role="status" title={status} aria-label={status}>
             <span

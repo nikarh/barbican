@@ -54,7 +54,7 @@ Streams a VictoriaLogs query's history as `<time> <message>` lines, oldest first
 ```text
 barbican-edge [--config <path>]   run (configuration: a UCI file, by default /etc/config/barbican)
 barbican-edge restore             put the saved blocks in place, then exit (at boot, before the network)
-barbican-edge status              print the running agent's status (JSON)
+barbican-edge status              print the running edge's status (JSON)
 barbican-edge remove              remove its firewall rules and sets, and with them every block
 barbican-edge --version
 ```

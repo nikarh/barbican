@@ -1,5 +1,5 @@
 #!/bin/sh /etc/rc.common
-# barbican-edge: applies the blocks of barbican agents (see /etc/config/barbican).
+# barbican-edge: applies the blocks of barbican hubs (see /etc/config/barbican).
 #
 # Starts before the firewall (19) and the network (20). procd starts the daemon in the background, so the saved
 # blocks are put in place first, synchronously (`restore`): they hold before the WAN is up.

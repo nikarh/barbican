@@ -7,7 +7,7 @@
 return view.extend({
 	render: function() {
 		var m = new form.Map('barbican', _('Barbican'),
-			_('Follows barbican agents and blocks what they ban, for the whole network. Each agent needs an edge client with a token in its configuration.'));
+			_('Follows barbican hubs and blocks what they ban, for the whole network. Each hub needs an edge client with a token in its configuration.'));
 
 		var s = m.section(form.NamedSection, 'main', 'barbican', _('General'));
 		s.addremove = false;
@@ -17,22 +17,22 @@ return view.extend({
 		o.rmempty = false;
 
 		o = s.option(form.Flag, 'dry_run', _('Dry run'),
-			_('Follow the agents and keep their state, but change nothing in the firewall: to see first what it would block, and what that costs.'));
+			_('Follow the hubs and keep their state, but change nothing in the firewall: to see first what it would block, and what that costs.'));
 		o.default = '0';
 		o.rmempty = false;
 
 		o = s.option(form.Flag, 'ipv6', _('IPv6'),
-			_('Block IPv6 too. Off, the agents send no IPv6 at all: on a router without IPv6 it would only take memory.'));
+			_('Block IPv6 too. Off, the hubs send no IPv6 at all: on a router without IPv6 it would only take memory.'));
 		o.default = '1';
 		o.rmempty = false;
 
 		o = s.option(form.Flag, 'lists', _('Apply lists'),
-			_('Also block the agents\' blocked countries and blocking lists, not only their bans.'));
+			_('Also block the hubs\' blocked countries and blocking lists, not only their bans.'));
 		o.default = '1';
 		o.rmempty = false;
 
 		o = s.option(form.Value, 'persist_interval', _('Also save every'),
-			_('Seconds. The state is saved to flash when the agent stops cleanly (a reboot, an upgrade) and put back at boot, before any agent is reachable. 0: only then (flash wears; the agents send what changed once reachable).'));
+			_('Seconds. The state is saved to flash when barbican-edge stops cleanly (a reboot, an upgrade) and put back at boot, before any hub is reachable. 0: only then (flash wears; the hubs send what changed once reachable).'));
 		o.datatype = 'uinteger';
 		o.placeholder = '0';
 
@@ -50,8 +50,8 @@ return view.extend({
 		o.datatype = 'range(-199,-101)';
 		o.placeholder = '-190';
 
-		s = m.section(form.GridSection, 'upstream', _('Agents'),
-			_('The edge API of each agent: https://<address>:<port>, with the fingerprint of its certificate (barbican edge-fingerprint on the agent prints it).'));
+		s = m.section(form.GridSection, 'upstream', _('Hubs'),
+			_('The edge API of each hub: https://<address>:<port>, with the fingerprint of its certificate (barbican edge-fingerprint on the hub prints it).'));
 		s.addremove = true;
 		s.anonymous = false;
 		s.nodescriptions = true;
@@ -69,7 +69,7 @@ return view.extend({
 		};
 
 		o = s.option(form.Value, 'fingerprint', _('Certificate fingerprint'),
-			_('SHA-256 of the agent\'s certificate: only that certificate is accepted.'));
+			_('SHA-256 of the hub\'s certificate: only that certificate is accepted.'));
 		o.rmempty = false;
 		o.modalonly = true;
 		o.validate = function(section, value) {
@@ -82,7 +82,7 @@ return view.extend({
 
 		o = s.option(form.Value, 'token_file', _('Token file'), _('Instead of the token: a file holding it.'));
 		o.modalonly = true;
-		o.placeholder = '/etc/barbican/agent.token';
+		o.placeholder = '/etc/barbican/hub.token';
 
 		return m.render();
 	}

@@ -1,7 +1,7 @@
-//! The edge API: edge agents connect, say hello with one of the configured clients' tokens, and stay connected; the
-//! agent pushes its changes and its list to them as they happen, and keeps what each reports about itself for the
-//! UI. The protocol is `barbican_common::edge`'s. Only over TLS: edges pin the agent's certificate by its
-//! fingerprint, so nobody between them can read the tokens or put words in the agent's mouth.
+//! The edge API: edges connect, say hello with one of the configured clients' tokens, and stay connected; the
+//! hub pushes its changes and its list to them as they happen, and keeps what each reports about itself for the
+//! UI. The protocol is `barbican_common::edge`'s. Only over TLS: edges pin the hub's certificate by its
+//! fingerprint, so nobody between them can read the tokens or put words in the hub's mouth.
 
 use std::collections::HashMap;
 use std::net::SocketAddr;
@@ -213,7 +213,7 @@ async fn write<W: AsyncWrite + Unpin>(w: &mut W, bytes: &[u8]) -> Result<(), Str
     .map_err(|e| e.to_string())
 }
 
-/// Turns a time of the edge's clock into this agent's.
+/// Turns a time of the edge's clock into this hub's.
 fn local(t: Option<u64>, offset: i64) -> Option<i64> {
     t.and_then(|t| i64::try_from(t).ok())
         .map(|t| t.saturating_add(offset))
@@ -287,7 +287,7 @@ async fn push<W: AsyncWrite + Unpin>(
                 .read()
                 .ok()
                 .and_then(|l| l.version_for(start.ipv6));
-            // None: not computed yet (since the agent started, or for IPv6 since this edge asked for it); the edge
+            // None: not computed yet (since the hub started, or for IPv6 since this edge asked for it); the edge
             // keeps what it has meanwhile.
             if version.is_some_and(|v| v != list_version_held)
                 && let Some((version, frames)) = edge.list_frames(start.ipv6)
@@ -320,7 +320,7 @@ fn report(edge: &Edge, client: &str, connection: u64, status: &wire::Status<'_>)
     let offset = received.saturating_sub(i64::try_from(status.report.at).unwrap_or(0));
     let r = &status.report;
     let text = |s: &str| (!s.is_empty()).then(|| s.to_owned());
-    // Its firewall's counters start again whenever its rules are made anew: the totals are this agent's.
+    // Its firewall's counters start again whenever its rules are made anew: the totals are this hub's.
     let drops = crate::drops::record(&edge.app, client, received, r.dropped);
     let report = EdgeReport {
         received,
@@ -447,7 +447,7 @@ async fn connection<S: AsyncRead + AsyncWrite + Unpin + Send + 'static>(
             Ok(Ok(())) => {}
         }
         match wire::decode(&buf) {
-            // An unknown frame is a later revision's: the edge knows from the welcome that this agent skips it.
+            // An unknown frame is a later revision's: the edge knows from the welcome that this hub skips it.
             Ok(Frame::Ping | Frame::Unknown(_)) => {}
             Ok(Frame::Status(status)) => report(&edge, &client, connection, &status),
             Ok(_) => break "an unexpected frame".to_owned(),
@@ -463,10 +463,10 @@ async fn connection<S: AsyncRead + AsyncWrite + Unpin + Send + 'static>(
 }
 
 impl Edge {
-    /// Whether an edge may follow this agent: its client's name, and a note when its protocol revision differs;
+    /// Whether an edge may follow this hub: its client's name, and a note when its protocol revision differs;
     /// otherwise why not.
     fn admit(&self, hello: &wire::Hello<'_>) -> Result<(String, Option<String>), String> {
-        let note = Speaks::THIS.note(hello.speaks, "agent", "edge");
+        let note = Speaks::THIS.note(hello.speaks, "hub", "edge");
         if matches!(
             Speaks::THIS.fit(hello.speaks),
             Fit::PeerTooOld | Fit::PeerTooNew
@@ -544,7 +544,7 @@ pub async fn serve(app: Arc<App>, config: &crate::config::Edge) -> Result<(), St
 
 /// The unix socket the edge API is served on for an edge on this host, replacing one left by an earlier run.
 /// Anyone who can reach it may connect (mode 0666): the directory it is in decides who can, the token who may
-/// follow. The edge checks that the socket belongs to the agent's user before it sends its token.
+/// follow. The edge checks that the socket belongs to the hub's user before it sends its token.
 fn bind_socket(path: &Path) -> Result<tokio::net::UnixListener, String> {
     use std::os::unix::fs::PermissionsExt;
     let at = |e: std::io::Error| format!("edge.socket {}: {e}", path.display());

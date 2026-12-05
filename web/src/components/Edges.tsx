@@ -7,9 +7,9 @@ import { ago, approx, bytes, compact, count, day } from '../lib/format'
 import classes from './Edges.module.css'
 import status from './Status.module.css'
 
-/** "connected for 3h", "disconnected 5min ago", "not connected since this agent started". */
+/** "connected for 3h", "disconnected 5min ago", "not connected since this hub started". */
 function connection(e: EdgeStatus, now: number): string {
-  if (e.since === null) return 'not connected since this agent started'
+  if (e.since === null) return 'not connected since this hub started'
   const since = approx(Math.max(0, now / 1000 - e.since))
   return e.connected ? `connected for ${since}` : `disconnected ${ago(e.since, now)}`
 }
@@ -53,7 +53,7 @@ export function EdgeLines({ edges, now }: { edges: EdgeStatus[]; now: number }) 
                 connection(e, now)
               ) : (
                 <Tooltip
-                  label={`Dropped by the edge ${e.name}’s firewall, for the bans and lists of every agent it follows`}
+                  label={`Dropped by the edge ${e.name}’s firewall, for the bans and lists of every hub it follows`}
                   multiline
                   w={260}
                   openDelay={300}
@@ -123,7 +123,7 @@ export function EdgeCard({ e, now }: { e: EdgeStatus; now: number }) {
           )}
           {self?.connected === true && self.error !== null && (
             <Text fz={13} c="var(--status-bad)" mt={8} style={{ overflowWrap: 'anywhere' }}>
-              It doesn’t take this agent’s changes: {self.error}
+              It doesn’t take this hub’s changes: {self.error}
             </Text>
           )}
           <dl className={status.facts}>
@@ -151,7 +151,7 @@ export function EdgeCard({ e, now }: { e: EdgeStatus; now: number }) {
             <Fact label="Reported">{ago(r.received, now)}</Fact>
             <Fact label="Follows">
               <Stack gap={2}>
-                <span>this agent{self !== undefined && <> (as “{self.name}”)</>}</span>
+                <span>this hub{self !== undefined && <> (as “{self.name}”)</>}</span>
                 {others.map((u) => (
                   <span key={u.name} className={classes.upstream}>
                     <span className={status.dot} data-ok={u.connected} />

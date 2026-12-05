@@ -21,7 +21,7 @@ sources = ["package.json", "package-lock.json"]
 outputs = ["node_modules/.package-lock.json"]
 
 [tasks.dev]
-description = "Run the agent (with dev/config.toml, no firewall changes) and the Vite dev server at http://localhost:5173"
+description = "Run the hub (with dev/config.toml) and the Vite dev server at http://localhost:5173"
 depends = ["web:install"]
 run = "scripts/dev.sh"
 
@@ -72,12 +72,12 @@ dir = "web"
 run = "npm run build"
 
 [tasks.build]
-description = "Release build of the agent (with the frontend embedded), barbican-vlogs and the edge agent"
+description = "Release build of the hub (with the frontend embedded), barbican-vlogs and the edge"
 depends = ["web:build"]
 run = "cargo build --locked --release -p barbican -p barbican-vlogs -p barbican-edge"
 
 [tasks."build:edge"]
-description = "Small static builds of the edge agent for routers: mise run build:edge [target...]"
+description = "Small static builds of the edges for routers: mise run build:edge [target...]"
 run = "scripts/build-edge.sh"
 
 [tasks.e2e]

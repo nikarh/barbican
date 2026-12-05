@@ -17,7 +17,7 @@ Barbican has two parts. The **hub** (`barbican`) reads the logs, decides, keeps 
 | A router without nftables (Asuswrt-Merlin, other firmware on older kernels) | [Routers without nftables](/install/iptables/) |
 | Coming from a hub that changed the firewall itself | [Upgrading from the hub's own firewall](/install/upgrading/) |
 
-On a server, the packages and the archive have both the hub and the edge; for the edge on the server see [On a Linux host](/edge/linux/). For a router, once both run, [connect the edge to the hub](/edge/overview/#connecting-an-edge-to-an-agent).
+On a server, the packages and the archive have both the hub and the edge; for the edge on the server see [On a Linux host](/edge/linux/). For a router, once both run, [connect the edge to the hub](/edge/overview/#connecting-an-edge-to-a-hub).
 
 ## Requirements
 

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Adds Debian packages of barbican (the agent, the edge agent) to an apt repository kept in a GitHub release, in the
+# Adds Debian packages of barbican (the hub, the edge) to an apt repository kept in a GitHub release, in the
 # flat format (no dists/ and pool/, which a release can't have), which apt reads as
 #
 #   Types: deb
@@ -57,7 +57,7 @@ if ((${#added[@]} == 0)); then
 fi
 
 # The packages of the builds beyond the newest <keep>, counting the new one. A build is a
-# version, with a package of each kind (the agent, the edge agent) for each architecture.
+# version, with a package of each kind (the hub, the edge) for each architecture.
 removed=()
 if ((keep > 0)); then
   build() { sed -E 's/^[^_]+_//; s/_[^_]+\.deb$//'; }

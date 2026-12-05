@@ -1,6 +1,6 @@
 ---
 title: Behind a reverse proxy
-description: Serving the UI behind a reverse proxy that authenticates users, and the gate that answers only that proxy.
+description: Serving the UI behind a reverse proxy that authenticates users, and the check that answers only that proxy.
 sidebar:
   order: 5
 ---
@@ -14,7 +14,7 @@ trusted_proxies = ["172.30.0.2"]
 user_header = "Remote-User"
 ```
 
-The hub serves the UI and its API on `listen` (by default `0.0.0.0:8080`), behind a gate that every request passes first:
+The hub serves the UI and its API on `listen` (by default `0.0.0.0:8080`), and checks every request before it answers:
 
 - **`trusted_proxies`**: only requests from these addresses or prefixes, your reverse proxy's, are answered; everything else gets a 403, and the hub logs the address it came from. Required: without it the hub refuses to start.
 - **`user_header`**: only requests carrying this header with a value, the user your reverse proxy authenticated. Authelia's forward auth sets `Remote-User`. Without it, any request from the trusted addresses passes, authenticated or not, and the hub warns at start; set it whenever your proxy names the user.
@@ -61,7 +61,7 @@ with `trusted_proxies = ["172.30.0.2"]` in its configuration.
 - **No published port for the UI, no host network.** The hub is on a network of its own with the reverse proxy alone; nothing on the host or in other containers reaches port 8080.
 - Give the reverse proxy a fixed address on that network and trust that address alone: **never the network's whole subnet**, whose gateway address is the host itself, so that anything on the host could reach the UI through it with a header of its choosing. Fixing the hub's own address too keeps it from ever taking the reverse proxy's.
 
-The UI is a single page and one WebSocket (`/api/ws`), and works under a path prefix. While the hub can't be reached (stopped, restarting) the UI says so and why, and reconnects on its own: when the WebSocket fails it asks the same path over plain HTTP, and tells the gate's refusal (a 403 that says `forbidden`), the hub answering past it, a sign-in page and an error of the proxy apart.
+The UI is a single page and one WebSocket (`/api/ws`), and works under a path prefix. While the hub can't be reached (stopped, restarting) the UI says so and why, and reconnects on its own: when the WebSocket fails it asks the same path over plain HTTP, and tells apart the hub refusing the request (a 403 that says `forbidden`), the hub accepting it, a sign-in page and an error of the proxy.
 
 ## Through SSH, without a reverse proxy
 

@@ -2,7 +2,7 @@ import { useSyncExternalStore } from 'react'
 
 import { oneOf } from './oneOf'
 
-// A minimal hash router: the agent serves one page, and the hash survives reverse proxies and path prefixes.
+// A minimal hash router: the hub serves one page, and the hash survives reverse proxies and path prefixes.
 
 export type Screen = 'overview' | 'addresses' | 'events' | 'bans' | 'rules' | 'settings'
 

@@ -1,8 +1,8 @@
 [Unit]
-Description=barbican-edge: applies the blocks of barbican agents with nftables
+Description=barbican-edge: applies the blocks of barbican hubs with nftables
 Documentation=https://barbican.arhipov.net/edge/linux/
 # The saved blocks are put back in place (restore) before the network is configured (network-pre.target) and before
-# Docker starts: nothing reaches a service unfiltered at boot, even before an agent is reachable.
+# Docker starts: nothing reaches a service unfiltered at boot, even before a hub is reachable.
 DefaultDependencies=no
 After=local-fs.target systemd-tmpfiles-setup.service
 Before=network-pre.target docker.service shutdown.target
@@ -14,7 +14,7 @@ StartLimitIntervalSec=0
 [Service]
 Type=exec
 # Settings are in /etc/barbican/edge.conf: change them there, then restart. The service gets a copy of it (%d is
-# where systemd puts that), so the file, which holds the agents' tokens, can stay readable by root only.
+# where systemd puts that), so the file, which holds the hubs' tokens, can stay readable by root only.
 LoadCredential=edge.conf:/etc/barbican/edge.conf
 ExecStartPre=/usr/bin/barbican-edge --config %d/edge.conf restore
 ExecStart=/usr/bin/barbican-edge --config %d/edge.conf

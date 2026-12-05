@@ -1,6 +1,6 @@
 import { createTheme, type MantineColorsTuple } from '@mantine/core'
 
-// Brass: the one accent, for what's actionable and for the agent's own marks (bans).
+// Brass: the one accent, for what's actionable and for the hub's own marks (bans).
 const brass: MantineColorsTuple = [
   '#fff6e6',
   '#fde9c7',

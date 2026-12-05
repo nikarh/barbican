@@ -719,9 +719,9 @@ function EdgesTab() {
   return (
     <Stack gap="md">
       <Text fz={13} c="var(--ink-dim)" maw={700}>
-        Routers that follow this agent with barbican-edge, and what they report: whether they apply
+        Routers that follow this hub with barbican-edge, and what they report: whether they apply
         the blocks, how many they hold, and what their own firewalls dropped (for the bans and lists
-        of every agent they follow). They report when something changes, and every minute.
+        of every hub they follow). They report when something changes, and every minute.
       </Text>
       {list.length === 0 && (
         <Text fz={13} c="var(--ink-dim)">
@@ -735,7 +735,7 @@ function EdgesTab() {
       </SimpleGrid>
       {meta.data?.edgeFingerprint != null && (
         <Text c="var(--ink-faint)" fz={12}>
-          This agent’s certificate (the edges’ <code>fingerprint</code>):{' '}
+          This hub’s certificate (the edges’ <code>fingerprint</code>):{' '}
           <span className="mono" style={{ wordBreak: 'break-all' }}>
             {meta.data.edgeFingerprint}
           </span>

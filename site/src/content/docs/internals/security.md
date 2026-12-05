@@ -19,7 +19,7 @@ Trust works the other way: a successful login a trust rule matches keeps an addr
 
 ## The edge API
 
-Edges connect out to the hub over TLS (or a unix socket on its host, made by the user they are configured with), accept only the certificate whose fingerprint they are configured with, and present a token of their own. See [How agents and edges talk](/internals/edge-link/#why-the-connection-is-safe).
+Edges connect out to the hub over TLS (or a unix socket on its host, made by the user they are configured with), accept only the certificate whose fingerprint they are configured with, and present a token of their own. See [How hubs and edges talk](/internals/edge-link/#why-the-connection-is-safe).
 
 The self-signed certificate and its key are made on the first start next to the database, readable only by the hub. To change them, delete them (or set `edge.cert` and `edge.key`), restart, and give the edges the new fingerprint.
 

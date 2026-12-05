@@ -1,6 +1,6 @@
 #!/bin/sh
 set -e
-# Not started or enabled on install: add the agents to follow to /etc/barbican/edge.conf first, then
+# Not started or enabled on install: add the hubs to follow to /etc/barbican/edge.conf first, then
 #   systemctl enable --now barbican-edge
 if [ -d /run/systemd/system ]; then
   systemctl daemon-reload >/dev/null 2>&1 || true

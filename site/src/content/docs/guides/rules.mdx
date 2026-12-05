@@ -88,7 +88,7 @@ Matching requests are then recorded under the allow rule, and no other rule coun
 
 An address someone logged in from is **trusted** for a while (30 days by default, **Trust after a login** in the policy): no rule bans it. So people who mistype a password a few times, or share an address with someone who does, aren't locked out of their own services.
 
-What trusts an address is a rule: one whose action is **Trust**, of successful logins. The default **Trusted logins** trusts every successful login of every source: SSH, and the identity providers of [sources](/guides/sources/). Limit it to some sources, or to some users (**User**), or turn it off to trust no login. Sources that log the requests of signed-in users (Authelia, at the `debug` level) keep the address trusted while it is used: those requests aren't events, and only trust rules of successful logins match them. Databases created before trust was a rule get **Trusted logins** added when the agent is upgraded.
+What trusts an address is a rule: one whose action is **Trust**, of successful logins. The default **Trusted logins** trusts every successful login of every source: SSH, and the identity providers of [sources](/guides/sources/). Limit it to some sources, or to some users (**User**), or turn it off to trust no login. Sources that log the requests of signed-in users (Authelia, at the `debug` level) keep the address trusted while it is used: those requests aren't events, and only trust rules of successful logins match them. Databases created before trust was a rule get **Trusted logins** added when the hub is upgraded.
 
 The Addresses screen lists trusted addresses (**Trusted**), with the user who logged in; **Stop trusting** on an address's page ends it.
 

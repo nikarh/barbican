@@ -1,12 +1,12 @@
 // Why the WebSocket fails. A browser doesn't tell a page why a WebSocket handshake failed, so after one does the UI
-// asks the same path over plain HTTP, through whatever is in front of the hub: the hub's gate refuses it (403,
-// `forbidden`) when it didn't come from a trusted proxy with a user; past the gate, the hub answers that a plain GET
-// isn't a WebSocket upgrade (400).
+// asks the same path over plain HTTP, through whatever is in front of the hub: the hub refuses it (403, `forbidden`)
+// when it didn't come from a trusted proxy (`ui.trusted_proxies`) naming a user (`ui.user_header`); a request it
+// accepts gets the answer that a plain GET isn't a WebSocket upgrade (400).
 
 export type Problem =
-  /** Plain HTTP reaches the hub, past its gate, yet the WebSocket fails. */
+  /** Plain HTTP reaches the hub, which accepts the request, yet the WebSocket fails. */
   | { kind: 'answers' }
-  /** The hub's gate refused the request: it didn't come from a trusted proxy, or named no user. */
+  /** The hub refused the request: it didn't come from a trusted proxy, or named no user. */
   | { kind: 'refused' }
   /** Something in front of Barbican answered with an error status. */
   | { kind: 'gateway'; status: number }

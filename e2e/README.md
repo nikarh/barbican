@@ -24,8 +24,7 @@ QEMUs: the server is 10.99.0.1, the router's WAN 10.99.0.2. Each is reached over
 
 The suites wait for what they check, not for a fixed time: a dropped connection is one that isn't answered within
 150 ms on the server (over a veth, an answer takes well under a millisecond) or 300 ms over the link to the router,
-and a check that something did *not* happen
-waits until the agent has handled what came after it.
+and a check that something did *not* happen waits until the hub has handled what came after it.
 
 ## The server suite (`server.sh`)
 
@@ -57,9 +56,9 @@ that:
 - the hub in a container from the image (read-only, without capabilities, as nobody) serves the UI, and barbican-edge
   on the host, following it through the socket the container makes, applies what it decides: a probe in a log it
   reads is blocked, a lift and a ban through its UI too; after the container restarts the UI and the edge are back and
-  the block held meanwhile; the hub refuses another site's WebSocket; its gate refuses a request without a user, and
-  one from an address that isn't the trusted proxy, but answers the healthcheck; a plain GET of the WebSocket's path
-  tells the gate's refusal from the hub past it; without a trusted proxy the hub refuses to start;
+  the block held meanwhile; the hub refuses another site's WebSocket, a request without a user, and one from an
+  address that isn't the trusted proxy, but answers the healthcheck; a plain GET of the WebSocket's path tells the
+  hub refusing a request from the hub accepting it; without a trusted proxy the hub refuses to start;
 - a hub of before the edges applied its blocks (built by `run.sh` from the last commit it was in, with its unit),
   with bans, a blocked country, an allow list entry and an edge API certificate, upgraded into a container with an
   edge on the host as `install/upgrading.md` says: nothing gets through meanwhile, the bans (their ids too), the
@@ -69,10 +68,10 @@ that:
 ## The router suite (`router.sh`)
 
 Runs from the host after the server suite: barbican-edge and its LuCI pages are installed in the OpenWrt VM and
-follow the server's agent. The attacker is 203.0.113.77 on the server's link to the router; probes are pings to the
+follow the server's hub. The attacker is 203.0.113.77 on the server's link to the router; probes are pings to the
 router's WAN address. It checks that a ban reaches the router and is dropped there for that address only, that the
-agent sees the edge through the RPC (connected, enforcing, its backend, blocks and drop counters, the agents it
-follows), that the edge connects again when the agent restarts and keeps its blocks, that a block removed by hand and a
+hub sees the edge through the RPC (connected, enforcing, its backend, blocks and drop counters, the hubs it
+follows), that the edge connects again when the hub restarts and keeps its blocks, that a block removed by hand and a
 deleted table are put back, that a lift and a ban reach it pushed (in well under 2.5 seconds, SSH round trips
-included), that after a reboot with the agent down the blocks are back, and that it follows the agent again once it
+included), that after a reboot with the hub down the blocks are back, and that it follows the hub again once it
 returns. It checks that the LuCI views are served too.

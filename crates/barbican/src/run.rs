@@ -497,7 +497,7 @@ async fn recompute_countries(app: Arc<App>) {
     }
 }
 
-/// Binds a listener, trying again until it works: the agent starts before the network is configured, so an address
+/// Binds a listener, trying again until it works: the hub starts before the network is configured, so an address
 /// of an interface may not exist yet.
 pub async fn bind(address: std::net::SocketAddr, what: &str) -> tokio::net::TcpListener {
     let mut warned = false;
@@ -518,7 +518,7 @@ pub async fn bind(address: std::net::SocketAddr, what: &str) -> tokio::net::TcpL
     }
 }
 
-/// Tells systemd the agent is ready (`Type=notify`), when it runs under systemd.
+/// Tells systemd the hub is ready (`Type=notify`), when it runs under systemd.
 fn notify_ready() {
     use std::os::linux::net::SocketAddrExt;
     use std::os::unix::net::{SocketAddr, UnixDatagram};
@@ -533,7 +533,7 @@ fn notify_ready() {
     let sent =
         address.and_then(|a| UnixDatagram::unbound().and_then(|s| s.send_to_addr(b"READY=1", &a)));
     if let Err(e) = sent {
-        tracing::warn!(error = %e, "Telling systemd the agent is ready failed");
+        tracing::warn!(error = %e, "Telling systemd the hub is ready failed");
     }
 }
 
@@ -599,8 +599,8 @@ pub async fn run(config: Config) -> Result<(), String> {
     if let Some(ui) = app.config.ui.clone() {
         let app = Arc::clone(&app);
         servers.spawn(async move {
-            let gate = ui.gate()?;
-            let router = gate.guard(
+            let access = ui.access()?;
+            let router = access.guard(
                 Router::new()
                     .route("/api/ws", get(crate::rpc::upgrade))
                     .route("/healthz", get(|| async { "ok" }))
