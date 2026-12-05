@@ -24,23 +24,15 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      # The toolchain (with clippy and rustfmt) comes from rust-toolchain.toml, kept between runs.
-      - id: env
-        run: |
-          echo "image=${ImageOS}-${ImageVersion}" >>"$GITHUB_OUTPUT"
-          echo "toolchain=$(sed -n 's/^channel *= *"\(.*\)"/\1/p' rust-toolchain.toml)-x86_64-unknown-linux-gnu" >>"$GITHUB_OUTPUT"
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      - uses: ./.github/actions/rust
         with:
-          path: |
-            ~/.rustup/toolchains/${{ steps.env.outputs.toolchain }}
-            ~/.rustup/update-hashes
-          key: rustup-check-${{ steps.env.outputs.toolchain }}-${{ steps.env.outputs.image }}
-      - run: rustup toolchain install
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+          build: check
       - uses: jdx/mise-action@924e7c586e33d7d4bae9c14e26c5d22e2beb6e78 # v5.3.0
         with:
           install_args: node
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+          cache_save: ${{ github.ref == 'refs/heads/main' }}
+      - id: npm
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.npm
           key: npm-${{ hashFiles('web/package-lock.json') }}
@@ -48,6 +40,11 @@ jobs:
       - run: mise run ci
       - name: The frontend builds
         run: npm --prefix web run build
+      - if: steps.npm.outputs.cache-hit != 'true' && github.ref == 'refs/heads/main'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.npm
+          key: npm-${{ hashFiles('web/package-lock.json') }}
 
   deny:
     name: dependency audit
@@ -66,28 +63,14 @@ jobs:
         with:
           # scripts/package.sh numbers a build of main by the commits up to it.
           fetch-depth: 0
-      # The toolchain of rust-toolchain.toml, kept between runs: installing it takes longer than restoring it.
-      # The runner image (for caches of what it installs) and the toolchain of rust-toolchain.toml (its directory is
-      # cached alone, not the ones the image comes with).
-      - id: env
-        run: |
-          echo "image=${ImageOS}-${ImageVersion}" >>"$GITHUB_OUTPUT"
-          echo "toolchain=$(sed -n 's/^channel *= *"\(.*\)"/\1/p' rust-toolchain.toml)-x86_64-unknown-linux-gnu" >>"$GITHUB_OUTPUT"
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      # The same build as the release's x86_64 glibc hub (publish.yml), sharing its cache.
+      - uses: ./.github/actions/rust
         with:
-          path: |
-            ~/.rustup/toolchains/${{ steps.env.outputs.toolchain }}
-            ~/.rustup/update-hashes
-          key: rustup-packages-${{ steps.env.outputs.toolchain }}-${{ steps.env.outputs.image }}
-      - run: rustup toolchain install
-      # cargo-zigbuild's linker wrappers are in every crate's fingerprint, and their path changes with the tools in
-      # mise.toml: a cache from other tools would be restored as a full match, rebuilt from scratch and never saved.
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-        with:
-          key: gnu-${{ hashFiles('mise.toml') }}
+          build: hub-x86_64-unknown-linux-gnu
       - uses: jdx/mise-action@924e7c586e33d7d4bae9c14e26c5d22e2beb6e78 # v5.3.0
         with:
           install_args: zig github:rust-cross/cargo-zigbuild nfpm
+          cache_save: ${{ github.ref == 'refs/heads/main' }}
       # As the release packages them: linked against glibc 2.31 or later.
       - run: cargo zigbuild --locked --release --target x86_64-unknown-linux-gnu.2.31 -p barbican -p barbican-vlogs -p barbican-edge
         env:
@@ -115,8 +98,8 @@ jobs:
           systemd-analyze verify /usr/lib/systemd/system/barbican-edge.service
           sudo apt-get remove -y barbican-edge
 
-  # The edge agents, with OpenWrt packages (apk mkpkg runs in an Alpine container): a job of their own, beside the
-  # agent's packages rather than after them.
+  # The edges for routers, with OpenWrt packages (apk mkpkg runs in an Alpine container): a job of their own, beside
+  # the hub's packages rather than after them.
   edge:
     name: edge packages
     runs-on: ubuntu-24.04
@@ -126,25 +109,14 @@ jobs:
         with:
           # scripts/package-openwrt.sh numbers a build of main by the commits up to it.
           fetch-depth: 0
-      # The runner image (for caches of what it installs) and the toolchain of rust-toolchain.toml (its directory is
-      # cached alone, not the ones the image comes with).
-      - id: env
-        run: |
-          echo "image=${ImageOS}-${ImageVersion}" >>"$GITHUB_OUTPUT"
-          echo "toolchain=$(sed -n 's/^channel *= *"\(.*\)"/\1/p' rust-toolchain.toml)-x86_64-unknown-linux-gnu" >>"$GITHUB_OUTPUT"
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      # The same build as the release's armv7 edges (publish.yml), sharing its cache.
+      - uses: ./.github/actions/rust
         with:
-          path: |
-            ~/.rustup/toolchains/${{ steps.env.outputs.toolchain }}
-            ~/.rustup/update-hashes
-          key: rustup-armv7-${{ steps.env.outputs.toolchain }}-${{ steps.env.outputs.image }}
-      - run: rustup toolchain install && rustup target add armv7-unknown-linux-musleabihf armv7-unknown-linux-musleabi
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-        with:
-          key: edge-${{ hashFiles('mise.toml') }}
+          build: edge-armv7
       - uses: jdx/mise-action@924e7c586e33d7d4bae9c14e26c5d22e2beb6e78 # v5.3.0
         with:
           install_args: zig github:rust-cross/cargo-zigbuild nfpm
+          cache_save: ${{ github.ref == 'refs/heads/main' }}
       - run: mise x -- scripts/build-edge.sh armv7 ipset-armv7
 
   e2e:
@@ -153,12 +125,9 @@ jobs:
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      # The runner image (for caches of what it installs) and the toolchain of rust-toolchain.toml (its directory is
-      # cached alone, not the ones the image comes with).
+      # The runner image, for caches of what it installs.
       - id: env
-        run: |
-          echo "image=${ImageOS}-${ImageVersion}" >>"$GITHUB_OUTPUT"
-          echo "toolchain=$(sed -n 's/^channel *= *"\(.*\)"/\1/p' rust-toolchain.toml)-x86_64-unknown-linux-gnu" >>"$GITHUB_OUTPUT"
+        run: echo "image=${ImageOS}-${ImageVersion}" >>"$GITHUB_OUTPUT"
       # QEMU's packages, kept per runner image: installing from them needs no download (nor, usually, an index
       # update). The runner's mirror or DNS fails now and then: without them apt retries, and the whole install is
       # tried again after a pause.
@@ -206,22 +175,14 @@ jobs:
         with:
           path: ~/.cache/barbican-e2e/dbip-country-lite.mmdb
           key: barbican-e2e-dbip-${{ steps.month.outputs.month }}
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      # A build cache of its own: the e2e profile's (the dependencies optimised, as in no other job).
+      - uses: ./.github/actions/rust
         with:
-          path: |
-            ~/.rustup/toolchains/${{ steps.env.outputs.toolchain }}
-            ~/.rustup/update-hashes
-          key: rustup-musl-${{ steps.env.outputs.toolchain }}-${{ steps.env.outputs.image }}
-      - run: rustup toolchain install && rustup target add x86_64-unknown-linux-musl
-      # cargo-zigbuild's linker wrappers are in every crate's fingerprint, and their path changes with the tools in
-      # mise.toml: a cache from other tools would be restored as a full match, rebuilt from scratch and never saved.
-      # A key of its own: what it builds is the e2e profile's (the dependencies optimised, as in no other job).
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-        with:
-          key: e2e-${{ hashFiles('mise.toml') }}
+          build: e2e
       - uses: jdx/mise-action@924e7c586e33d7d4bae9c14e26c5d22e2beb6e78 # v5.3.0
         with:
           install_args: zig github:rust-cross/cargo-zigbuild
+          cache_save: ${{ github.ref == 'refs/heads/main' }}
       - run: e2e/run.sh
       - name: Keep the VMs' console logs
         if: failure()

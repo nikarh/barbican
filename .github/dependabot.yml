@@ -1,7 +1,8 @@
 version: 2
 updates:
   - package-ecosystem: "github-actions"
-    directory: "/"
+    # The workflows, and the actions of this repository they use.
+    directories: ["/", "/.github/actions/*"]
     rebase-strategy: "auto"
     schedule:
       interval: "weekly"
