@@ -11,7 +11,10 @@ use crate::signal::Event;
 
 mod authelia;
 mod authentik;
+mod caddy;
+mod haproxy;
 mod keycloak;
+mod nginx;
 mod pattern;
 mod sshd;
 mod supertokens;
@@ -22,6 +25,9 @@ pub use pattern::Pattern;
 #[derive(Debug)]
 pub enum Parser {
     Traefik(traefik::Traefik),
+    Nginx(nginx::Nginx),
+    Caddy(caddy::Caddy),
+    Haproxy(haproxy::Haproxy),
     Sshd(sshd::Sshd),
     Authelia(authelia::Authelia),
     Keycloak(keycloak::Keycloak),
@@ -42,6 +48,9 @@ impl Parser {
     pub fn builtin(kind: ParserKind) -> Option<Self> {
         match kind {
             ParserKind::Traefik => Some(Self::Traefik(traefik::Traefik::default())),
+            ParserKind::Nginx => Some(Self::Nginx(nginx::Nginx)),
+            ParserKind::Caddy => Some(Self::Caddy(caddy::Caddy::default())),
+            ParserKind::Haproxy => Some(Self::Haproxy(haproxy::Haproxy)),
             ParserKind::Sshd => Some(Self::Sshd(sshd::Sshd)),
             ParserKind::Authelia => Some(Self::Authelia(authelia::Authelia::default())),
             ParserKind::Keycloak => Some(Self::Keycloak(keycloak::Keycloak::default())),
@@ -71,6 +80,9 @@ impl Parser {
         let line = line.trim_end_matches(['\r', '\n']);
         let (ip, event) = match self {
             Self::Traefik(p) => p.parse(line),
+            Self::Nginx(_) => nginx::Nginx::parse(line),
+            Self::Caddy(p) => p.parse(line),
+            Self::Haproxy(_) => haproxy::Haproxy::parse(line),
             Self::Sshd(p) => p.parse(line),
             Self::Authelia(p) => p.parse(line),
             Self::Keycloak(p) => p.parse(line),
@@ -96,6 +108,24 @@ pub(crate) fn ip(s: &str) -> Option<IpAddr> {
         return s.split(':').next()?.parse().ok();
     }
     None
+}
+
+/// `str::split_once` with a pattern of several bytes, but faster on a long line: `memchr`'s search instead of the
+/// standard library's.
+pub(crate) fn split<'a>(s: &'a str, pattern: &str) -> Option<(&'a str, &'a str)> {
+    let at = memchr::memmem::find(s.as_bytes(), pattern.as_bytes())?;
+    Some((s.get(..at)?, s.get(at + pattern.len()..)?))
+}
+
+/// The text of a JSON field: the line's own when it had no escapes, otherwise a copy in `buffer`.
+pub(crate) fn text<'s>(field: Option<Text<'s>>, buffer: &'s mut String) -> Option<&'s str> {
+    match field?.0 {
+        std::borrow::Cow::Borrowed(s) => Some(s),
+        std::borrow::Cow::Owned(s) => {
+            *buffer = s;
+            Some(buffer.as_str())
+        }
+    }
 }
 
 /// A JSON string that borrows from the line when it has no escapes. (`Cow<str>` inside an `Option` is always
@@ -184,6 +214,20 @@ mod tests {
                 "{\"event\": \"invalid_login\", ",
                 "\"client_ip\": \"192.0.2.1\", ",
             ),
+            fill("192.0.2.1 - ", "a [05/Dec/2026:18:15:41 +0000] x "),
+            fill(
+                "192.0.2.1 - - [05/Dec/2026:18:15:41 +0000] \"GET /",
+                "\\x22 ",
+            ),
+            fill(
+                "192.0.2.1:1 [05/Dec/2026:18:15:49.247] web app/s1 0/0/0/0/0 200 1 - - ---- 1/1/0/0/0 0/0 ",
+                "{a|b} ",
+            ),
+            fill("", "]: "),
+            fill(
+                "{\"logger\":\"http.log.access\",\"request\":{\"headers\":{\"User-Agent\":[",
+                "\"\\\"\",",
+            ),
         ]
     }
 
@@ -202,9 +246,9 @@ mod tests {
                 }
             }
         }
-        // Parsing takes time in proportion to the line's length (sshd and Traefik's common log format are read by
-        // hand, the regex crate never backtracks, serde_json stops at 128 levels of nesting): the worst of these
-        // takes about a tenth of a millisecond in a release build. The bound leaves a wide margin for debug builds
+        // Parsing takes time in proportion to the line's length (the built-in parsers read text by hand, the regex
+        // crate never backtracks, serde_json stops at 128 levels of nesting): the worst of these takes about a tenth
+        // of a millisecond in a release build. The bound leaves a wide margin for debug builds
         // and slow machines; a parser that went quadratic would take seconds.
         assert!(
             worst.0 < std::time::Duration::from_millis(50),

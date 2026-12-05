@@ -57,7 +57,7 @@ Options:
   --until <time>       To, the same way [default: now]
   -h, --help           This help
 
-Parsers: traefik, sshd, authelia, keycloak, authentik, supertokens.
+Parsers: traefik, nginx, caddy, haproxy, sshd, authelia, keycloak, authentik, supertokens.
 ";
 
 fn main() -> ExitCode {

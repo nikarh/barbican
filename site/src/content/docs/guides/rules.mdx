@@ -36,11 +36,11 @@ A rule looks at one kind of event (HTTP requests, failed logins, successful logi
 | Path | HTTP | the path, with the query |
 | Method | HTTP | the method |
 | Status | HTTP | one of these statuses |
-| Known host | HTTP | whether the proxy had a route for the request (with Traefik: a router) |
-| Host | HTTP | the host the request was for; when the log has no host, the proxy's route (Traefik's router, `app@docker`) |
-| User agent | HTTP | the user agent (Traefik's JSON log, or a regex source with `agent`) |
+| Known host | HTTP | whether the proxy had a route for the request (Traefik's log says, as a router; the others' don't) |
+| Host | HTTP | the host the request was for; when the log has no host, the proxy's route (Traefik's router, `app@docker`; HAProxy's backend) |
+| User agent | HTTP | the user agent (nginx, Caddy, Traefik's JSON log, or a regex source with `agent`) |
 | User agent in list | HTTP | the user agent names one in these [lists of user agents](/guides/feeds/#feeds) |
-| User | logins, HTTP | the user name; of a request, the one the proxy logged (Traefik: basic authentication's) |
+| User | logins, HTTP | the user name; of a request, the one the proxy logged (Traefik and nginx: the one sent for basic authentication; Caddy: the one it accepted) |
 | What happened | any | the event as the UI shows it: `GET example.com/x → 404`, a user name, a probe's description |
 | Listed in | any | the address is in one of these [feeds](/guides/feeds/#feeds) (of addresses or networks) |
 
@@ -94,7 +94,7 @@ The Addresses screen lists trusted addresses (**Trusted**), with the user who lo
 
 ### Trusting basic authentication
 
-A service behind the proxy's basic authentication logs no logins of its own; the proxy logs the user name with each request (Traefik: see [sources](/guides/sources/#traefik)). Many clients ask without credentials first and send them only after the 401, for every request: a download in chunks or a long directory listing makes as many 401s, and enough of them make **Many errors** ban. A trust rule of HTTP requests trusts the address of a request that passed instead:
+A service behind the proxy's basic authentication logs no logins of its own; the proxy logs the user name with each request (see [Traefik](/guides/sources/#traefik), [nginx](/guides/sources/#nginx) and [Caddy](/guides/sources/#caddy)). Many clients ask without credentials first and send them only after the 401, for every request: a download in chunks or a long directory listing makes as many 401s, and enough of them make **Many errors** ban. A trust rule of HTTP requests trusts the address of a request that passed instead:
 
 | Field | Value |
 | --- | --- |
@@ -103,7 +103,7 @@ A service behind the proxy's basic authentication logs no logins of its own; the
 | User | `.` (any user; or `^alice$`) |
 | Action | Trust |
 
-The rule must name the host: the user name only means something where the route enforces authentication. Elsewhere the client writes it (Traefik logs the name in the request's URL, `GET http://name@host/`), and a rule without a host would let anyone trust their own address. Requests answered 401 never trust: they had no user name, or the wrong password. Requests that only trust rules match are handled like the requests of signed-in users: they keep the address trusted, and aren't recorded as events.
+The rule must name the host: the user name only means something where the route enforces authentication. Elsewhere the client writes it (Traefik logs the name in the request's URL, `GET http://name@host/`), and a rule without a host would let anyone trust their own address. Requests answered 401 never trust: they had no user name, or the wrong password. nginx's log has no host, so with nginx such a rule never matches; HAProxy's has no user name. Requests that only trust rules match are handled like the requests of signed-in users: they keep the address trusted, and aren't recorded as events.
 
 ## The policy
 
