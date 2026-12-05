@@ -5,24 +5,15 @@
 
 use std::borrow::Cow;
 use std::net::IpAddr;
-use std::sync::LazyLock;
 
-use regex::{CaptureLocations, Regex};
 use serde::Deserialize;
 
 use crate::signal::Event;
 
-static UNSUCCESSFUL: LazyLock<Option<Regex>> = LazyLock::new(|| {
-    Regex::new(r"^Unsuccessful .*authentication attempt (?:made )?by user '([^']*)'").ok()
-});
-static SUCCESSFUL: LazyLock<Option<Regex>> = LazyLock::new(|| {
-    Regex::new(r"^Successful .*authentication attempt (?:made )?by user '([^']*)'").ok()
-});
 const SUBJECT: &str = "Check authorization of subject username=";
 
 #[derive(Debug, Default)]
 pub struct Authelia {
-    locations: Option<CaptureLocations>,
     /// An unescaped JSON `msg`.
     buffer: String,
 }
@@ -35,36 +26,60 @@ struct Line<'a> {
     remote_ip: Option<super::Text<'a>>,
 }
 
-/// The value of `key=` in a logfmt line: up to the closing quote (escapes left in) or the next space.
+/// The value of `key=` in a logfmt line: up to the closing quote (escapes left in) or the next space. The fields
+/// are read in turn, so a quoted value (the message, with the user name a client sent) can't pass for a field.
 fn logfmt<'a>(line: &'a str, key: &str) -> Option<&'a str> {
-    let mut from = 0;
-    while let Some(found) = line.get(from..)?.find(key) {
-        let at = from + found;
-        from = at + key.len();
-        let starts_token = at == 0
-            || line
-                .as_bytes()
-                .get(at - 1)
-                .is_some_and(u8::is_ascii_whitespace);
-        if !starts_token || line.as_bytes().get(from) != Some(&b'=') {
+    let mut rest = line;
+    loop {
+        rest = rest.trim_start();
+        let end = rest.find(|c: char| c == '=' || c.is_ascii_whitespace())?;
+        let (name, after) = rest.split_at(end);
+        let Some(after) = after.strip_prefix('=') else {
+            // A word without a value.
+            rest = after;
             continue;
+        };
+        let (value, next) = if let Some(quoted) = after.strip_prefix('"') {
+            let end = closing_quote(quoted);
+            (
+                quoted.get(..end)?,
+                quoted.get(end + 1..).unwrap_or_default(),
+            )
+        } else {
+            after.split_at(
+                after
+                    .find(|c: char| c.is_ascii_whitespace())
+                    .unwrap_or(after.len()),
+            )
+        };
+        if name == key {
+            return Some(value);
         }
-        let rest = line.get(from + 1..)?;
-        if let Some(quoted) = rest.strip_prefix('"') {
-            let bytes = quoted.as_bytes();
-            let mut i = 0;
-            while i < bytes.len() {
-                match bytes.get(i) {
-                    Some(b'\\') => i += 2,
-                    Some(b'"') => return quoted.get(..i),
-                    _ => i += 1,
-                }
-            }
-            return Some(quoted);
-        }
-        return rest.split_whitespace().next().or(Some(""));
+        rest = next;
     }
-    None
+}
+
+/// Where a quoted value ends: its first quote that isn't escaped, or the end of the line.
+fn closing_quote(quoted: &str) -> usize {
+    let mut escaped = false;
+    for (i, b) in quoted.bytes().enumerate() {
+        match b {
+            _ if escaped => escaped = false,
+            b'\\' => escaped = true,
+            b'"' => return i,
+            _ => {}
+        }
+    }
+    quoted.len()
+}
+
+/// The user of `<kind> ... authentication attempt [made ]by user '<user>'`.
+fn attempt<'a>(msg: &'a str, kind: &str) -> Option<&'a str> {
+    let (_, rest) = msg
+        .strip_prefix(kind)?
+        .split_once("authentication attempt ")?;
+    let rest = rest.strip_prefix("made ").unwrap_or(rest);
+    Some(rest.strip_prefix("by user '")?.split_once('\'')?.0)
 }
 
 impl Authelia {
@@ -98,28 +113,16 @@ impl Authelia {
             return Some((super::ip(ip)?, Event::Session { user }));
         }
         let ip = super::ip(remote_ip?)?;
-        let (regex, failure) = if msg.starts_with("Unsuccessful ") {
-            (UNSUCCESSFUL.as_ref()?, true)
-        } else if msg.starts_with("Successful ") {
-            (SUCCESSFUL.as_ref()?, false)
+        let event = if let Some(user) = attempt(msg, "Unsuccessful ") {
+            Event::AuthFailure {
+                user: (!user.is_empty()).then_some(user),
+            }
         } else {
-            return None;
+            Event::AuthSuccess {
+                user: attempt(msg, "Successful ")?,
+            }
         };
-        let locations = self
-            .locations
-            .get_or_insert_with(|| regex.capture_locations());
-        regex.captures_read(locations, msg)?;
-        let user = super::group(locations, Some(1), msg)?;
-        Some((
-            ip,
-            if failure {
-                Event::AuthFailure {
-                    user: (!user.is_empty()).then_some(user),
-                }
-            } else {
-                Event::AuthSuccess { user }
-            },
-        ))
+        Some((ip, event))
     }
 }
 
@@ -197,6 +200,29 @@ mod tests {
     }
 
     #[test]
+    fn a_user_name_cant_name_another_address() {
+        // Authelia writes the message, with the name as the client sent it, before the address.
+        for user in [
+            "x remote_ip=192.0.2.66",
+            r#"x\" remote_ip=192.0.2.66 y=\""#,
+            "x' remote_ip=192.0.2.66 '",
+        ] {
+            let escaped = user.replace('\\', r"\\").replace('"', r#"\""#);
+            let line = format!(
+                r#"time="2026-10-12T21:00:59Z" level=error msg="Unsuccessful 1FA authentication attempt by user '{escaped}'" method=POST path=/api/firstfactor remote_ip=203.0.113.20"#
+            );
+            assert_eq!(
+                p(&line).map(|(ip, _)| ip).as_deref(),
+                Some("203.0.113.20"),
+                "{line}"
+            );
+        }
+        // Nor pass a failure off as a success.
+        let line = r#"level=error msg="Unsuccessful 1FA authentication attempt by user 'Successful 1FA authentication attempt by user 'admin''" remote_ip=203.0.113.20"#;
+        assert!(p(line).is_some_and(|(_, e)| e.starts_with("AuthFailure")));
+    }
+
+    #[test]
     fn logfmt_values() {
         let line = r#"a=1 b="two words" c="esc \"q\"" xmsg=no msg=yes d="#;
         assert_eq!(logfmt(line, "a"), Some("1"));
@@ -205,5 +231,7 @@ mod tests {
         assert_eq!(logfmt(line, "msg"), Some("yes"));
         assert_eq!(logfmt(line, "d"), Some(""));
         assert_eq!(logfmt(line, "e"), None);
+        assert_eq!(logfmt(r#"bare word="x y" k=v"#, "k"), Some("v"));
+        assert_eq!(logfmt(r#"a="unterminated k=v"#, "k"), None);
     }
 }
