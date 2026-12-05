@@ -21,7 +21,7 @@ On a server, the packages and the archive have both the hub and the edge; for th
 
 ## Requirements
 
-- The hub: Linux on x86_64 or aarch64, as any user that can read its logs; or a container runtime. The binaries are static (musl): no library has to be installed. The packages run it as a systemd service.
+- The hub: Linux on x86_64 or aarch64, as any user that can read its logs; or a container runtime. The packages are linked against glibc 2.31 or later (Debian 11, Ubuntu 20.04, Arch) and run it as a systemd service; the archive's binaries are static (musl) and run on any Linux; the image has glibc's few libraries and nothing else.
 - The edge on a server: Linux with nftables, as root or with `CAP_NET_ADMIN`; the package runs it as a systemd service.
 - The UI: any current browser. The hub answers only your reverse proxy, which authenticates users: [Behind a reverse proxy](/guides/reverse-proxy/).
 - An edge on a router: OpenWrt with nftables (x86_64, aarch64, or 32-bit ARM with an FPU), a router with iptables and ipset (32-bit ARM, x86_64), or a Linux server with systemd (x86_64, aarch64; [On a Linux host](/edge/linux/)).

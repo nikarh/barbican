@@ -1,10 +1,12 @@
 name: Publish
 
 # Builds, signs and uploads the release files when a release is published, and for the `latest` pre-release when the
-# Latest workflow calls it: static (musl) agents with .deb and Arch Linux packages for x86_64 and aarch64, and such
-# packages of the edge agent, for Linux hosts; the edge agent for OpenWrt (x86_64, aarch64, armv7) as archives and .apk/.ipk packages with luci-app-barbican; the ipset
-# edge agent for Asuswrt-Merlin (armv7); and the UI's container image (ghcr.io/nikarh/barbican, amd64 and arm64:
-# `X.Y.Z`, `X.Y` and `latest` for releases, `main` and `sha-<commit>` for the `latest` pre-release). Then adds the
+# Latest workflow calls it: the hub as static (musl) binaries and an archive, and .deb and Arch Linux packages of the
+# hub and the edge for Linux hosts (linked against glibc), for x86_64 and aarch64; the edge for OpenWrt (x86_64,
+# aarch64, armv7) as archives and .apk/.ipk packages with luci-app-barbican; the ipset edge for Asuswrt-Merlin
+# (armv7); and the hub's container images (ghcr.io/nikarh/barbican, amd64 and arm64: `X.Y.Z`, `X.Y` and `latest` for
+# releases, `main` and `sha-<commit>` for the `latest` pre-release, with glibc; the same tags with `-musl` for the
+# static musl binary alone). Then adds the
 # packages to the apt and pacman repositories, each a release of its own: apt and pacman-<arch> have the releases,
 # apt-latest and pacman-latest-<arch> the builds of main.
 on:
@@ -50,7 +52,7 @@ jobs:
         with:
           ref: ${{ env.TAG }}
           fetch-depth: 0
-      - run: rustup toolchain install && rustup target add ${{ matrix.arch }}-unknown-linux-musl
+      - run: rustup toolchain install && rustup target add ${{ matrix.arch }}-unknown-linux-musl ${{ matrix.arch }}-unknown-linux-gnu
       - uses: jdx/mise-action@924e7c586e33d7d4bae9c14e26c5d22e2beb6e78 # v5.3.0
         with:
           install_args: node zig github:rust-cross/cargo-zigbuild nfpm
@@ -59,7 +61,11 @@ jobs:
         run: test "$TAG" = "v$(cargo pkgid -p barbican | sed 's/.*[#@]//')"
       - name: Build the frontend
         run: npm --prefix web ci --no-audit --no-fund && npm --prefix web run build
-      - run: cargo zigbuild --locked --release --target ${{ matrix.arch }}-unknown-linux-musl -p barbican -p barbican-vlogs -p barbican-edge
+      # Static musl binaries for the archive and the musl image, and binaries linked against glibc 2.31 or later
+      # (Debian 11, Ubuntu 20.04) for the packages and the default image: glibc's allocator is much faster.
+      - run: |
+          cargo zigbuild --locked --release --target ${{ matrix.arch }}-unknown-linux-musl -p barbican -p barbican-vlogs -p barbican-edge
+          cargo zigbuild --locked --release --target ${{ matrix.arch }}-unknown-linux-gnu.2.31 -p barbican -p barbican-vlogs -p barbican-edge
         env:
           BARBICAN_VERSION_SUFFIX: ${{ inputs.version-suffix }}
       - name: Archive and packages
@@ -72,13 +78,22 @@ jobs:
           cp "$bin" "$bin-vlogs" "$bin-edge" dist/barbican.service dist/config.toml dist/barbican-edge.service dist/edge.conf \
             README.md LICENSE-MIT LICENSE-APACHE barbican/
           tar -czf out/barbican-${{ matrix.arch }}-linux-musl.tar.gz barbican
-          scripts/package.sh ${{ matrix.arch }} "$bin" out
+          scripts/package.sh ${{ matrix.arch }} target/${{ matrix.arch }}-unknown-linux-gnu/release/barbican out
+          mkdir -p image
+          cp "$bin" image/barbican-${{ matrix.arch }}-musl
+          cp target/${{ matrix.arch }}-unknown-linux-gnu/release/barbican image/barbican-${{ matrix.arch }}-gnu
         env:
           BARBICAN_VERSION_SUFFIX: ${{ inputs.version-suffix }}
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: dist-agent-${{ matrix.arch }}
           path: out/*
+          if-no-files-found: error
+      # The images' binaries: not release files.
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: image-${{ matrix.arch }}
+          path: image/*
           if-no-files-found: error
 
   image:
@@ -97,49 +112,29 @@ jobs:
           ref: ${{ env.TAG }}
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          pattern: dist-agent-*
+          pattern: image-*
           merge-multiple: true
           path: agents
-      - name: Lay out the files of each platform
+      - name: Lay out the files of each platform and variant
         run: |
           set -euo pipefail
           for arch in amd64:x86_64 arm64:aarch64; do
-            install -D -m 0755 "agents/barbican-${arch#*:}-linux-musl" "ci-rootfs/${arch%:*}/barbican"
-            # Feeds and databases are downloaded over TLS: the image has no other source of CA certificates.
-            install -D -m 0644 /etc/ssl/certs/ca-certificates.crt "ci-rootfs/${arch%:*}/etc/ssl/certs/ca-certificates.crt"
+            for variant in gnu musl; do
+              dir="ci-rootfs/${arch%:*}-${variant}"
+              install -D -m 0755 "agents/barbican-${arch#*:}-${variant}" "${dir}/barbican"
+              # Feeds and databases are downloaded over TLS: the image has no other source of CA certificates.
+              install -D -m 0644 /etc/ssl/certs/ca-certificates.crt "${dir}/etc/ssl/certs/ca-certificates.crt"
+            done
           done
           mkdir -p ci-rootfs/state/var/lib/barbican ci-rootfs/state/run/barbican
-      - name: Build the image (amd64, to check it)
-        run: |
-          docker build -f Dockerfile.ci -t barbican:ci \
-            --label "org.opencontainers.image.version=$(ci-rootfs/amd64/barbican --version | cut -d' ' -f2)" \
-            --label "org.opencontainers.image.revision=$(git rev-parse HEAD)" .
-      - name: Check it runs read-only, without capabilities, as nobody
+      - name: Check both run read-only, without capabilities, as nobody (amd64)
         run: |
           set -euo pipefail
-          # The hub that only decides (no firewall of its own), with the UI for a trusted reverse proxy: here the
-          # requests come from this runner, through Docker's bridge.
-          mkdir -p ci
-          printf '[ui]\ntrusted_proxies = ["172.16.0.0/12"]\nuser_header = "Remote-User"\n[geoip]\ndownload = false\n' > ci/config.toml
-          docker run -d --name barbican --read-only --cap-drop=ALL --security-opt no-new-privileges \
-            -v "$PWD/ci/config.toml:/etc/barbican/config.toml:ro" -p 127.0.0.1:8080:8080 barbican:ci
-          ok=
-          for _ in $(seq 20); do
-            if docker exec barbican /barbican healthcheck; then ok=1 && break; fi
-            sleep 0.5
+          for variant in gnu musl; do
+            docker build -q -f Dockerfile.ci --build-arg VARIANT=$variant -t barbican:$variant . >/dev/null
+            scripts/image-check.sh barbican:$variant
           done
-          ws() {
-            curl -s -o /dev/null -w '%{http_code}' -m 3 -H 'Remote-User: ci' "$@" -H 'Connection: Upgrade' -H 'Upgrade: websocket' \
-              -H 'Sec-WebSocket-Version: 13' -H 'Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==' \
-              http://127.0.0.1:8080/api/ws || true
-          }
-          page() { curl -s -o /dev/null -w '%{http_code}' -m 3 "$@" http://127.0.0.1:8080/ || true; }
-          if [[ -z $ok ]] || [[ $(page -H 'Remote-User: ci') != 200 ]] || [[ $(page) != 403 ]] \
-            || [[ $(ws) != 101 ]] || [[ $(ws -H 'Origin: https://elsewhere.example') != 403 ]]; then
-            docker logs barbican
-            exit 1
-          fi
-      - name: Push the image (amd64 and arm64)
+      - name: Push the images (amd64 and arm64)
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -152,15 +147,20 @@ jobs:
           fi
           docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin <<<"$GH_TOKEN"
           docker buildx create --use --driver docker-container > /dev/null
-          docker buildx build -f Dockerfile.ci --platform linux/amd64,linux/arm64 --push \
-            --label "org.opencontainers.image.version=$(ci-rootfs/amd64/barbican --version | cut -d' ' -f2)" \
-            --label "org.opencontainers.image.revision=$(git rev-parse HEAD)" \
-            "${tags[@]/#/--tag=$IMAGE:}" .
-          {
-            echo "Pushed \`$IMAGE\`: ${tags[*]}"
-            echo
-            echo "Digest: \`$(docker buildx imagetools inspect "$IMAGE:${tags[0]}" --format '{{.Manifest.Digest}}')\`"
-          } >> "$GITHUB_STEP_SUMMARY"
+          labels=(--label "org.opencontainers.image.version=$(ci-rootfs/amd64-musl/barbican --version | cut -d' ' -f2)"
+            --label "org.opencontainers.image.revision=$(git rev-parse HEAD)")
+          # glibc under the plain tags, musl under the same with -musl.
+          for variant in gnu musl; do
+            suffix=
+            [[ $variant == gnu ]] || suffix=-$variant
+            refs=()
+            for tag in "${tags[@]}"; do refs+=(--tag "$IMAGE:$tag$suffix"); done
+            docker buildx build -f Dockerfile.ci --build-arg VARIANT=$variant --platform linux/amd64,linux/arm64 --push \
+              "${labels[@]}" "${refs[@]}" .
+            digest=$(docker buildx imagetools inspect "$IMAGE:${tags[0]}$suffix" --format '{{.Manifest.Digest}}')
+            echo "Pushed \`$IMAGE\` ($variant): ${tags[*]/%/$suffix}, digest \`$digest\`" >> "$GITHUB_STEP_SUMMARY"
+            echo >> "$GITHUB_STEP_SUMMARY"
+          done
 
   edge:
     name: Edge agent
