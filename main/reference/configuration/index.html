@@ -134,12 +134,17 @@
 <tr>
 <td><code dir="auto">listen</code></td>
 <td></td>
-<td>The address of the edge API, TLS only, such as <code dir="auto">0.0.0.0:7380</code></td>
+<td>The address of the edge API for edges on other machines, TLS only, such as <code dir="auto">0.0.0.0:7380</code></td>
+</tr>
+<tr>
+<td><code dir="auto">socket</code></td>
+<td></td>
+<td>A unix socket the edge API is served on too, without TLS, for an edge on the same host, such as <code dir="auto">/run/barbican/edge.sock</code>. Anyone who can reach the socket may connect (mode 0666): its directory decides who can, a client’s token who may follow. The edge checks that the socket belongs to the agent’s user. At least one of <code dir="auto">listen</code> and <code dir="auto">socket</code></td>
 </tr>
 <tr>
 <td><code dir="auto">cert</code>, <code dir="auto">key</code></td>
 <td>made on the first start</td>
-<td>Its TLS certificate and key (PEM), both or neither. Without them, a self-signed pair is made next to the database (<code dir="auto">edge-cert.pem</code>, <code dir="auto">edge-key.pem</code>); edges pin it by its fingerprint (<code dir="auto">barbican edge-fingerprint</code>)</td>
+<td>With <code dir="auto">listen</code>: its TLS certificate and key (PEM), both or neither. Without them, a self-signed pair is made next to the database (<code dir="auto">edge-cert.pem</code>, <code dir="auto">edge-key.pem</code>); edges pin it by its fingerprint (<code dir="auto">barbican edge-fingerprint</code>)</td>
 </tr>
 <tr>
 <td><code dir="auto">client</code></td>
