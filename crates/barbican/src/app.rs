@@ -1,4 +1,4 @@
-//! What every part of the agent shares.
+//! What every part of the hub shares.
 
 use std::collections::{BTreeMap, VecDeque};
 use std::sync::{Arc, Mutex, RwLock};
@@ -7,7 +7,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use barbican_common::edge::Journal;
 use tokio::sync::{Notify, broadcast, watch};
 
-use crate::api::{EdgeStatus, FirewallStatus, Live, SourceStatus};
+use crate::api::{Blocking, EdgeStatus, Live, SourceStatus};
 use crate::config::Config;
 use crate::db::Db;
 use crate::geo::Geo;
@@ -33,13 +33,13 @@ pub struct App {
     pub rules: watch::Sender<Arc<RuleSet>>,
     pub rules_generation: std::sync::atomic::AtomicU64,
     pub geo: RwLock<Arc<Geo>>,
-    /// The list sets' content, as the firewall last computed it.
+    /// The lists' content, as last computed.
     pub lists: RwLock<Lists>,
-    /// Wakes the firewall to apply the state again.
-    pub firewall_wake: Notify,
+    /// Wakes the loop that hands the state to the edges.
+    pub publish_wake: Notify,
     /// Recomputes the prefixes of blocked countries (after the policy or the database changed).
     pub countries_wake: Notify,
-    /// Whether the lists have IPv6: when the host loads it, or since an edge that loads it connected.
+    /// Whether the lists have IPv6: since an edge that loads it connected.
     pub ipv6_lists: std::sync::atomic::AtomicBool,
     pub feeds_wake: Notify,
     pub journal: Mutex<Journal>,
@@ -57,12 +57,11 @@ pub struct App {
     pub unsaved_cursors: Mutex<BTreeMap<String, Arc<Mutex<Option<String>>>>>,
     /// Every configured edge client, by name: connected or not, and what it last reported.
     pub edges: watch::Sender<BTreeMap<String, EdgeStatus>>,
-    pub firewall: Mutex<FirewallStatus>,
-    /// What the firewalls dropped in total, by place (this host's `drops::HOST`, or an edge's name).
+    pub blocking: Mutex<Blocking>,
+    /// What the edges' firewalls dropped in total, by edge.
     pub drops: Mutex<BTreeMap<String, crate::drops::Drops>>,
     pub geo_updates: Mutex<GeoUpdates>,
     pub http: reqwest::Client,
-    pub dry_run: bool,
     /// The edge API's certificate fingerprint, once it listens.
     pub edge_fingerprint: std::sync::OnceLock<String>,
 }
@@ -96,13 +95,11 @@ pub fn now() -> i64 {
 }
 
 impl App {
-    pub fn new(config: Config, db: Db, http: reqwest::Client, dry_run: bool) -> Arc<Self> {
+    pub fn new(config: Config, db: Db, http: reqwest::Client) -> Arc<Self> {
         let epoch = format!("{:x}", now() ^ i64::from(std::process::id()) << 32);
         let (journal_seq, _) = watch::channel(0);
         let (live, _) = broadcast::channel(1_024);
         let (rules, _) = watch::channel(Arc::new(RuleSet::default()));
-        let enabled = config.firewall.enabled && !dry_run;
-        let ipv6 = config.firewall.ipv6;
         let (edges, _) = watch::channel(
             config
                 .edge
@@ -127,9 +124,9 @@ impl App {
             rules_generation: std::sync::atomic::AtomicU64::new(0),
             geo: RwLock::new(Arc::new(Geo::default())),
             lists: RwLock::new(Lists::default()),
-            firewall_wake: Notify::new(),
+            publish_wake: Notify::new(),
             countries_wake: Notify::new(),
-            ipv6_lists: std::sync::atomic::AtomicBool::new(ipv6),
+            ipv6_lists: std::sync::atomic::AtomicBool::new(false),
             feeds_wake: Notify::new(),
             journal: Mutex::new(Journal::new(epoch, 10_000)),
             journal_seq,
@@ -140,13 +137,9 @@ impl App {
             unsaved_cursors: Mutex::new(BTreeMap::new()),
             edges,
             drops: Mutex::new(BTreeMap::new()),
-            firewall: Mutex::new(FirewallStatus {
-                enabled,
-                ..FirewallStatus::default()
-            }),
+            blocking: Mutex::new(Blocking::default()),
             geo_updates: Mutex::new(GeoUpdates::default()),
             http,
-            dry_run,
             edge_fingerprint: std::sync::OnceLock::new(),
         })
     }

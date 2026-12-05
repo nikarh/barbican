@@ -19,13 +19,13 @@ The screenshots on this site show synthetic data.
 
 ## Overview
 
-<Screenshot name="overview" alt="The overview on a desktop: counters, bars of bans and events over 30 days, recent bans, the live feed, and panels for the firewall, geolocation, feeds, sources, edges, banned countries and events by rule." />
+<Screenshot name="overview" alt="The overview on a desktop: counters, bars of bans and events over 30 days, recent bans, the live feed, and panels for blocking, geolocation, feeds, sources, edges, banned countries and events by rule." />
 
-- **Counters**: bans in force (and how many started today), events today, addresses seen, trusted addresses, and packets dropped, on this host and on each edge.
+- **Counters**: bans in force (and how many started today), events today, addresses seen, trusted addresses, and packets dropped, by each edge and in total.
 - **Last 30 days**: bans and events per day.
 - **Recent bans**, with their address or prefix, country, reason, when they started and how long they have left.
 - **Live**: what rules matched (and logins), new bans and lifted bans, newest first, as they happen. It opens with the latest 40 since the agent started, so it isn't empty until the next one comes.
-- **Firewall**: whether it is applied (or in dry run, or failing, with the error), how many addresses and prefixes are blocked, and how many country and list prefixes are loaded.
+- **Blocking**: how many edges are connected, how many addresses and prefixes the edges are given to block, and how many country and list prefixes. While no edge is connected, an alert says nothing is blocked: the hub never changes a firewall itself.
 - **Geolocation**: the databases in use, when they were downloaded, and their errors.
 - **Feeds**: how many lists block, allow or are data for rules, how long ago the oldest was checked, and by name only the lists that need a look: those whose last fetch failed (with the error) or that have no list yet. The [Feeds tab](/guides/feeds/#feeds) has the rest.
 - **Sources**: each source's input, how many lines it read and matched, when the last came, and its error.
@@ -71,8 +71,8 @@ The rules in the order they are tried, each with a switch, what it looks at, its
 - **Feeds**: [lists fetched from the internet](/guides/feeds/#feeds), how they [overlap](/guides/feeds/#overlap), and [the catalog](/guides/feeds/#the-catalog) of public lists to add.
 - **Geolocation**: the country and network databases: which ones are in use, from when, when they were downloaded, whether downloads are on and when the agent looks for new ones next, and download errors.
 - **Edges** (with the edge API on): every configured edge client and what it reports: see [Edge agents](/edge/overview/).
-- **About**: the version, the sources, whether the firewall is on or in dry run, whether the edge API is on, and its certificate's fingerprint, which edges are configured with.
+- **About**: the version, the sources, whether the edge API is on, and its certificate's fingerprint, which edges are configured with.
 
 <Screenshot name="settings-geoip" alt="Settings, Geolocation: the country and network databases in use, their state, build month and when they were downloaded, and whether downloads are on." />
 
-<Screenshot name="settings-about" alt="Settings, About: the version, the sources, the firewall's mode, the edge API and its certificate's fingerprint, and the geolocation attribution." />
+<Screenshot name="settings-about" alt="Settings, About: the version, the sources, the edge API and its certificate's fingerprint, and the geolocation attribution." />

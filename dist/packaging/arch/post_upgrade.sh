@@ -1,4 +1,4 @@
 # The body of the function nfpm wraps it in.
 systemctl daemon-reload
-# A running agent restarts with the new version (its UI too); its blocks stay in place meanwhile.
+# A running hub restarts with the new version (its UI too); the edges keep their blocks meanwhile.
 systemctl try-restart barbican

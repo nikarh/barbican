@@ -17,7 +17,7 @@ The descriptions of other tools come from their own documentation, linked at the
 | Detection | rules over parsed events (HTTP, logins, probes) | regex filters per jail | parsers and scenarios from a hub | its own patterns for SSH and other services | regex patterns over command output | a monitor of the router's log | none |
 | Country blocking | yes | no | not covered here | no | no | yes | yes |
 | Blocklist feeds | yes, also as allow lists or rule data | no | community blocklist and more in its console | no | no | yes, many presets | yes |
-| Where it blocks | the host, and routers through edge agents | the host | wherever a remediation component runs | the host | wherever its actions run | the router | the firewall |
+| Where it blocks | the host and routers, through edges | the host | wherever a remediation component runs | the host | wherever its actions run | the router | the firewall |
 | Several hosts | one agent, logs shipped to it, edges follow it | each host on its own | a local API that machines report to | each host on its own | each host on its own | the router on its own | the firewall on its own |
 | Web UI | built in, self-hosted | no | a hosted console | no | no | LuCI | pfSense's UI |
 | Shared threat intelligence | no | no | yes | no | no | public feeds only | public feeds only |
@@ -32,7 +32,7 @@ Barbican covers fewer services out of the box (Traefik, OpenSSH, Authelia, Keycl
 
 CrowdSec separates detection from blocking: a security engine parses logs and runs scenarios, decisions go to a local API, and remediation components ("bouncers") enforce them, for example the firewall bouncer, which keeps nftables, iptables, ipset or pf sets in sync. Reported attacks feed a community blocklist that every participant receives, which is something Barbican doesn't have. CrowdSec also offers an application firewall component and a hosted console.
 
-Barbican has the same split between detection (the agent) and enforcement (the edge agents), on a smaller scale and fully self-hosted: one binary with a built-in UI, no hub and no account. You can still use CrowdSec's blocklists in Barbican, through a blocklist integration URL from a CrowdSec console account.
+Barbican has the same split between detection (the agent) and enforcement (the edge agents), on a smaller scale and fully self-hosted: one program with a built-in UI, no cloud service and no account. You can still use CrowdSec's blocklists in Barbican, through a blocklist integration URL from a CrowdSec console account.
 
 Pick CrowdSec if you want community intelligence, its large library of scenarios, or a WAF. Pick Barbican if you want one self-contained program you can read and configure in an afternoon, with router enforcement and country blocking included.
 
@@ -63,8 +63,8 @@ These are problems every tool in this space runs into, and what Barbican does ab
 - **Routers have little memory and flash that wears out.** The edge agent is a static binary of a few megabytes that uses 6 to 10 MB of memory. It writes its state to flash only when it stops cleanly, in compact binary files, and puts the blocks back at boot before the network comes up. It can leave out IPv6 and the lists entirely. See [Resource use](/reference/resources/).
 - **Reverse proxies hide the client.** Bans are only useful where the attacker's connection arrives. Barbican's edge agent can run on the box that terminates TLS, and rules see the client address the proxy logged, not its own. See [Planning a deployment](/guides/deployment/).
 - **Several servers, one attacker.** With one agent and logs shipped to it, an address that probes two servers is counted once, against one set of rules, lists and trusted logins.
-- **Locking yourself out.** Logins make an address trusted, private networks are exempt by default, and everything can run in dry run first, on the agent and on each edge.
-- **Something else flushes the firewall.** The agent notices within a minute, from the ruleset's generation counter, and puts its table back.
+- **Locking yourself out.** Logins make an address trusted, private networks are exempt by default, and every edge can run in dry run first.
+- **Something else flushes the firewall.** The edge notices within a minute, from the ruleset's generation counter, and puts its table back.
 
 ## What Barbican doesn't have
 

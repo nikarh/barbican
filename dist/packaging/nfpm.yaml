@@ -1,4 +1,4 @@
-# nfpm config of the agent's .deb and Arch Linux packages, built by scripts/package.sh from a release binary
+# nfpm config of the hub's .deb and Arch Linux packages, built by scripts/package.sh from a release binary
 # (static, so no library dependencies). That script sets the variables and stages the files in target/package.
 name: barbican
 arch: ${BARBICAN_ARCH}
@@ -9,21 +9,17 @@ release: 1
 section: net
 priority: optional
 maintainer: Nikolay Arhipov <nikarh@users.noreply.github.com>
-description: Bans addresses that abuse services, from their logs, with nftables; with a web UI, country blocks and blocklists
+description: The barbican hub - decides what to ban from services' logs, with a web UI, country blocks and blocklists; barbican-edge applies it
 homepage: https://github.com/nikarh/barbican
 license: MIT OR Apache-2.0
 
 overrides:
   deb:
-    depends:
-      - nftables
     scripts:
       postinstall: dist/packaging/deb/postinst
       preremove: dist/packaging/deb/prerm
       postremove: dist/packaging/deb/postrm
   archlinux:
-    depends:
-      - nftables
     scripts:
       postinstall: dist/packaging/arch/post_install.sh
       preremove: dist/packaging/arch/pre_remove.sh

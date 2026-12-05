@@ -5,9 +5,9 @@ sidebar:
   order: 1
 ---
 
-`/etc/barbican/config.toml` (or `--config <path>`, or `$BARBICAN_CONFIG`) says where logs come from, where the UI and the edge API listen, and how the firewall is set up. Rules, ban lengths, countries, the allow and deny lists and feeds are not here: they are edited in the UI and kept in the database.
+`/etc/barbican/config.toml` (or `--config <path>`, or `$BARBICAN_CONFIG`) says where logs come from, and where the UI and the edge API listen. Rules, ban lengths, countries, the allow and deny lists and feeds are not here: they are edited in the UI and kept in the database.
 
-Every table is optional, and unknown settings are an error. A change takes effect when the agent restarts (`systemctl restart barbican`). The packages install an example, [`dist/config.toml`](https://github.com/nikarh/barbican/blob/main/dist/config.toml), and keep your edits on upgrades.
+Every table is optional, and unknown settings are an error. A change takes effect when the hub restarts (`systemctl restart barbican`). The packages install an example, [`dist/config.toml`](https://github.com/nikarh/barbican/blob/main/dist/config.toml), and keep your edits on upgrades.
 
 ```toml title="/etc/barbican/config.toml"
 [database]
@@ -20,12 +20,13 @@ user_header = "Remote-User"
 
 [edge]
 listen = "0.0.0.0:7380"
+socket = "/run/barbican/edge.sock"
+[[edge.client]]
+name = "host"
+token = "a token of at least 16 characters"
 [[edge.client]]
 name = "router"
 token_file = "/etc/barbican/edge-router.token"
-
-[firewall]
-enabled = true
 
 [geoip]
 download = true
@@ -56,13 +57,14 @@ Without `[ui]` there is no UI. The UI is full control over the hub and has no lo
 
 ## edge
 
-Without `[edge]` no edge can follow this agent. See [Edge agents](/edge/overview/).
+The hub never changes a firewall: the edges that follow it apply its blocks, the one on its own host too. Without `[edge]` no edge can follow it, and nothing is blocked. See [Edges](/edge/overview/).
 
 | Setting | Default | |
 | --- | --- | --- |
 | `listen` | | The address of the edge API for edges on other machines, TLS only, such as `0.0.0.0:7380` |
-| `socket` | | A unix socket the edge API is served on too, without TLS, for an edge on the same host, such as `/run/barbican/edge.sock`. Anyone who can reach the socket may connect (mode 0666): its directory decides who can, a client's token who may follow. The edge checks that the socket belongs to the agent's user. At least one of `listen` and `socket` |
+| `socket` | | A unix socket the edge API is served on too, without TLS, for an edge on the same host, such as `/run/barbican/edge.sock`. Anyone who can reach the socket may connect (mode 0666): its directory decides who can, a client's token who may follow. The edge checks that the socket belongs to the hub's user. At least one of `listen` and `socket` |
 | `cert`, `key` | made on the first start | With `listen`: its TLS certificate and key (PEM), both or neither. Without them, a self-signed pair is made next to the database (`edge-cert.pem`, `edge-key.pem`); edges pin it by its fingerprint (`barbican edge-fingerprint`) |
+| `batch_interval_ms` | `200` | Milliseconds. A change after a quiet moment (a ban, a lift, an edit of a list) goes to the edges at once; the changes that follow within this time wait until it has passed and go together, so a burst costs a few updates rather than one per change. `0`: each at once |
 | `client` | | `[[edge.client]]` tables, one per edge |
 
 Each `[[edge.client]]`:
@@ -74,15 +76,7 @@ Each `[[edge.client]]`:
 
 ## firewall
 
-| Setting | Default | |
-| --- | --- | --- |
-| `enabled` | `true` | `false`: decide and record everything, change nothing (as `--dry-run`) |
-| `table` | `barbican` | The `inet` table Barbican owns: letters, digits, `_` and `-` |
-| `priority` | `-190` | Of its prerouting chain: after connection tracking (-200), before NAT (-100) |
-| `nft` | `nft` | The nft program, for making the table (elements are changed over netlink) |
-| `ipv6` | `true` | `false`: nothing of IPv6 goes into nftables. Its country and blocklist ranges take about as much kernel memory as IPv4's (roughly 140 bytes each on x86-64, about 8 MB for Africa, Asia and South America), for nothing on a host without IPv6. The agent then computes IPv6 country and blocklist prefixes only once an edge that loads IPv6 connects |
-| `check_interval` | `60` | Seconds between checks whether another program changed nftables, and readings of the drop counters; at least 1 |
-| `batch_interval_ms` | `200` | Milliseconds. A change after a quiet moment (a ban, a lift, an edit of a list) goes into nftables and to the edges at once; the changes that follow within this time wait until it has passed and go together, so a burst costs a few updates rather than one per change. `0`: each at once |
+Gone: the hub no longer changes the firewall, and refuses to start with `[firewall]` in its configuration. `barbican-edge` applies its blocks, with its own [table, priority and IPv6 options](/edge/configuration/); `batch_interval_ms` is under [`[edge]`](#edge) now. See [Upgrading from the hub's own firewall](/install/upgrading/).
 
 ## geoip
 

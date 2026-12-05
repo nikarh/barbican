@@ -1,5 +1,5 @@
-//! Running the agent: loading the state, putting the firewall in place before saying it is ready (to systemd), then
-//! the log sources, the engine, the UI, the edge API, and the periodic work.
+//! Running the hub: loading the state and putting it in the edges' journal before saying it is ready (to systemd),
+//! then the log sources, the engine, the UI, the edge API, and the periodic work.
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -15,7 +15,7 @@ use crate::feeds::{Content, FeedDef, Loaded, Parsed};
 use crate::geo::Geo;
 use crate::rules::{Policy, Rule};
 use crate::state::{Bans, Feed, Trusted};
-use crate::{engine, firewall, geo, source};
+use crate::{engine, geo, publish, source};
 
 pub const POLICY: &str = "policy";
 const SEEDED: &str = "seeded";
@@ -142,8 +142,8 @@ pub async fn reload_network_feeds(app: &Arc<App>) {
             }
         }
     }
-    firewall::rebuild_rules(app);
-    firewall::refresh_lists(app);
+    publish::rebuild_rules(app);
+    publish::refresh_lists(app);
 }
 
 pub async fn load(app: &Arc<App>) -> Result<(), String> {
@@ -247,7 +247,7 @@ async fn geo_updates(app: Arc<App>) {
                 *current = Arc::new(geo);
             }
             prepare_coverage(&app);
-            firewall::refresh_countries(&app).await;
+            publish::refresh_countries(&app).await;
             reload_network_feeds(&app).await;
         }
         tokio::time::sleep(geo::CHECK_EVERY).await;
@@ -366,8 +366,8 @@ fn record_outcomes(app: &Arc<App>, now: i64, outcomes: Vec<(i64, Result<Option<L
             }
         }
     }
-    firewall::rebuild_rules(app);
-    firewall::refresh_lists(app);
+    publish::rebuild_rules(app);
+    publish::refresh_lists(app);
 }
 
 /// The feed and the other enabled feeds of the same URL (and credentials).
@@ -493,7 +493,7 @@ async fn prune(app: Arc<App>) {
 async fn recompute_countries(app: Arc<App>) {
     loop {
         app.countries_wake.notified().await;
-        firewall::refresh_countries(&app).await;
+        publish::refresh_countries(&app).await;
     }
 }
 
@@ -537,13 +537,13 @@ fn notify_ready() {
     }
 }
 
-pub async fn run(config: Config, dry_run: bool) -> Result<(), String> {
+pub async fn run(config: Config) -> Result<(), String> {
     let db = Db::open(&config.database.path)
         .await
         .map_err(|e| format!("{}: {e}", config.database.path.display()))?;
     seed(&db).await?;
     let geo = open_geo(&config);
-    let app = App::new(config, db, crate::app::http_client(), dry_run);
+    let app = App::new(config, db, crate::app::http_client());
     if let Ok(mut current) = app.geo.write() {
         *current = Arc::new(geo);
     }
@@ -557,23 +557,31 @@ pub async fn run(config: Config, dry_run: bool) -> Result<(), String> {
         }
         Err(e) => tracing::warn!(error = %e, "Reading the drop totals failed; counting from now"),
     }
-    firewall::rebuild_rules(&app);
-    firewall::refresh_countries(&app).await;
+    publish::rebuild_rules(&app);
+    publish::refresh_countries(&app).await;
 
-    // Blocks are back in place before anything that could let traffic in starts.
-    let nft = firewall::new(&app);
-    if let Err(e) = firewall::setup(&app, nft.as_ref()).await {
-        return Err(format!("setting up the firewall: {e}"));
-    }
+    // The whole state is in the journal before an edge can connect: an edge takes what it is given as all there is.
+    publish::apply(&app);
     notify_ready();
     tracing::info!(
         version = crate::VERSION,
-        firewall = nft.is_some(),
+        edges = app.config.edge.as_ref().map_or(0, |e| e.clients.len()),
         sources = app.config.sources.len(),
         "Ready"
     );
+    if app
+        .config
+        .edge
+        .as_ref()
+        .is_none_or(|e| e.clients.is_empty())
+    {
+        tracing::warn!(
+            "No edge is configured ([[edge.client]]): bans are decided and recorded, but nothing blocks them. \
+             barbican-edge applies them: https://barbican.arhipov.net/edge/overview/"
+        );
+    }
 
-    tokio::spawn(firewall::run(Arc::clone(&app), nft));
+    tokio::spawn(publish::run(Arc::clone(&app)));
     let (tx, rx) = mpsc::channel(4_096);
     tokio::spawn(engine::Engine::new(Arc::clone(&app), app.rules.subscribe()).run(rx));
     source::start(&app, &tx).map_err(|e| e.to_string())?;
@@ -619,7 +627,7 @@ pub async fn run(config: Config, dry_run: bool) -> Result<(), String> {
     };
     tokio::select! {
         () = stop => {
-            tracing::info!("Stopping; the firewall's blocks stay in place");
+            tracing::info!("Stopping; the edges keep their blocks");
             source::save_cursors(&app).await;
             Ok(())
         }

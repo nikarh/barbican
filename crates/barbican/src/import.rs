@@ -96,12 +96,12 @@ pub async fn run(config: Config, inputs: &[ImportInput]) -> Result<Summary, Stri
         .map_err(|e| format!("{}: {e}", config.database.path.display()))?;
     crate::run::seed(&db).await?;
     let geo = crate::run::open_geo(&config);
-    let app = App::new(config, db, crate::app::http_client(), true);
+    let app = App::new(config, db, crate::app::http_client());
     if let Ok(mut current) = app.geo.write() {
         *current = Arc::new(geo);
     }
     crate::run::load(&app).await?;
-    crate::firewall::rebuild_rules(&app);
+    crate::publish::rebuild_rules(&app);
 
     let mut files = Vec::new();
     let mut prefilters = Vec::new();

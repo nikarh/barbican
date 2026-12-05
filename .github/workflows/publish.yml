@@ -69,7 +69,8 @@ jobs:
           mkdir -p out barbican
           cp "$bin" out/barbican-${{ matrix.arch }}-linux-musl
           cp "$bin-vlogs" out/barbican-vlogs-${{ matrix.arch }}-linux-musl
-          cp "$bin" "$bin-vlogs" dist/barbican.service dist/config.toml README.md LICENSE-MIT LICENSE-APACHE barbican/
+          cp "$bin" "$bin-vlogs" "$bin-edge" dist/barbican.service dist/config.toml dist/barbican-edge.service dist/edge.conf \
+            README.md LICENSE-MIT LICENSE-APACHE barbican/
           tar -czf out/barbican-${{ matrix.arch }}-linux-musl.tar.gz barbican
           scripts/package.sh ${{ matrix.arch }} "$bin" out
         env:
@@ -119,7 +120,7 @@ jobs:
           # The hub that only decides (no firewall of its own), with the UI for a trusted reverse proxy: here the
           # requests come from this runner, through Docker's bridge.
           mkdir -p ci
-          printf '[ui]\ntrusted_proxies = ["172.16.0.0/12"]\nuser_header = "Remote-User"\n[firewall]\nenabled = false\n[geoip]\ndownload = false\n' > ci/config.toml
+          printf '[ui]\ntrusted_proxies = ["172.16.0.0/12"]\nuser_header = "Remote-User"\n[geoip]\ndownload = false\n' > ci/config.toml
           docker run -d --name barbican --read-only --cap-drop=ALL --security-opt no-new-privileges \
             -v "$PWD/ci/config.toml:/etc/barbican/config.toml:ro" -p 127.0.0.1:8080:8080 barbican:ci
           ok=

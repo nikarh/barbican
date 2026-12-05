@@ -1,5 +1,5 @@
 //! The configuration file (`/etc/barbican/config.toml` by default): where logs come from, where the UI and the edge
-//! API listen, and the firewall. Rules and the ban policy are not here: they live in the database and are edited in
+//! API listen. Rules and the ban policy are not here: they live in the database and are edited in
 //! the UI.
 
 use std::net::SocketAddr;
@@ -35,8 +35,9 @@ pub struct Config {
     pub ui: Option<Ui>,
     /// The API edge agents follow. Without it no edge can follow this agent.
     pub edge: Option<Edge>,
+    /// Gone: the hub applied its blocks to nftables itself. Only kept to say so when a configuration still has it.
     #[serde(default)]
-    pub firewall: Firewall,
+    firewall: Option<toml::Value>,
     #[serde(default)]
     pub geoip: GeoIp,
     #[serde(default)]
@@ -103,9 +104,27 @@ pub struct Edge {
     /// self-signed one is made on the first start, next to the database.
     pub cert: Option<PathBuf>,
     pub key: Option<PathBuf>,
+    /// Milliseconds: a change after a quiet moment goes to the edges at once; the changes that follow it within this
+    /// time go together when it has passed. 0: each at once.
+    #[serde(default = "Edge::default_batch_interval_ms")]
+    pub batch_interval_ms: u64,
     /// Edge agents allowed to follow, each with its own token.
     #[serde(default, rename = "client")]
     pub clients: Vec<EdgeClient>,
+}
+
+impl Edge {
+    const fn default_batch_interval_ms() -> u64 {
+        200
+    }
+
+    /// How long changes are gathered before they go to the edges, without `[edge]` too.
+    #[must_use]
+    pub fn batch_interval(edge: Option<&Self>) -> std::time::Duration {
+        std::time::Duration::from_millis(
+            edge.map_or(Self::default_batch_interval_ms(), |e| e.batch_interval_ms),
+        )
+    }
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -114,41 +133,6 @@ pub struct EdgeClient {
     pub name: String,
     pub token: Option<String>,
     pub token_file: Option<PathBuf>,
-}
-
-#[derive(Debug, Clone, Deserialize)]
-#[serde(default, deny_unknown_fields)]
-pub struct Firewall {
-    /// Off: decide and record everything, but leave nftables alone (as `--dry-run` does).
-    pub enabled: bool,
-    pub table: String,
-    /// The chain's priority on the prerouting hook: after connection tracking (-200), before NAT (-100).
-    pub priority: i32,
-    /// The nft program.
-    pub nft: String,
-    /// Seconds between checks whether another program changed nftables (one small request each), and between
-    /// readings of the drop counters.
-    pub check_interval: u64,
-    /// Milliseconds: a change after a quiet moment is applied (and pushed to edges) at once; the changes that
-    /// follow it within this time are applied together when it has passed. 0: each at once.
-    pub batch_interval_ms: u64,
-    /// Block IPv6 too. Off, nothing of IPv6 goes into nftables: on a host without IPv6 its country and blocklist
-    /// prefixes would only take kernel memory (about as much as IPv4's).
-    pub ipv6: bool,
-}
-
-impl Default for Firewall {
-    fn default() -> Self {
-        Self {
-            enabled: true,
-            table: "barbican".to_owned(),
-            priority: -190,
-            nft: "nft".to_owned(),
-            check_interval: 60,
-            batch_interval_ms: 200,
-            ipv6: true,
-        }
-    }
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -363,20 +347,12 @@ impl Config {
                 }
             }
         }
-        if self.firewall.table.is_empty()
-            || !self
-                .firewall
-                .table
-                .chars()
-                .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
-        {
+        if self.firewall.is_some() {
             return Err(Error::Invalid(
-                "firewall.table: letters, digits, '_' and '-' only".to_owned(),
-            ));
-        }
-        if self.firewall.check_interval == 0 {
-            return Err(Error::Invalid(
-                "firewall.check_interval: at least 1 (seconds)".to_owned(),
+                "[firewall] is gone: the hub no longer changes the firewall, barbican-edge applies its blocks, on \
+                 this host too. Remove [firewall] (its batch_interval_ms is [edge] batch_interval_ms now) and see \
+                 https://barbican.arhipov.net/install/upgrading/"
+                    .to_owned(),
             ));
         }
         Ok(())
@@ -465,7 +441,6 @@ mod tests {
             &config.sources[3].input,
             Input::VictoriaLogs { .. }
         ));
-        assert!(config.firewall.enabled);
         assert_eq!(config.exempt.nets.len(), 5);
     }
 
@@ -552,20 +527,20 @@ mod tests {
             (None, Some(Path::new("/run/barbican/edge.sock")))
         );
         assert!(parse("[edge]\n[[edge.client]]\nname = \"r\"\ntoken = \"a\"").is_err());
-        assert!(
-            parse("[firewall]\ntable = \"a b\"\nenabled = true\npriority = 0\nnft = \"nft\"")
-                .is_err()
-        );
-        assert!(parse("[firewall]\ncheck_interval = 0").is_err());
         assert!(parse("unknown = 1").is_err());
     }
 
     #[test]
-    fn firewall_options_default_one_by_one() {
-        let config = parse("[firewall]\nenabled = false").unwrap();
-        assert!(!config.firewall.enabled);
-        assert_eq!(config.firewall.table, "barbican");
-        assert_eq!(config.firewall.check_interval, 60);
-        assert_eq!(config.firewall.batch_interval_ms, 200);
+    fn the_firewall_section_is_refused_with_where_to_go() {
+        let err = parse("[firewall]\nenabled = false")
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("barbican-edge"), "{err}");
+        assert!(err.contains("/install/upgrading/"), "{err}");
+        assert_eq!(Edge::batch_interval(None).as_millis(), 200);
+        let edge = parse("[edge]\nsocket = \"/run/barbican/edge.sock\"\nbatch_interval_ms = 0")
+            .unwrap()
+            .edge;
+        assert_eq!(Edge::batch_interval(edge.as_ref()).as_millis(), 0);
     }
 }

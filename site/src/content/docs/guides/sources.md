@@ -157,7 +157,7 @@ file = { path = "/var/log/app/app.log" }
 
 ## Permissions
 
-The unit runs Barbican as its own user (`DynamicUser`) with `CAP_NET_ADMIN` only:
+The hub's unit runs it as its own user (`DynamicUser`), without any capability:
 
 - **journald** sources work as they are: the unit puts the agent in the `systemd-journal` group.
 - **file** sources need the file to be readable by others, or a group the agent is in (`SupplementaryGroups=` in a drop-in for the unit).

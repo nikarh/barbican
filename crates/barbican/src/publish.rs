@@ -1,29 +1,15 @@
-//! Keeping nftables, and the edges' journal, equal to the state; and the parts of the state derived from others:
-//! the rule set sources match with, and the list sets (blocked countries and blocking feeds).
+//! Handing the state to the edges, through their journal, whenever it changes; and the parts of the state derived
+//! from others: the rule set sources match with, and the lists (blocked countries and blocking feeds).
 
+use std::sync::Arc;
 use std::sync::atomic::Ordering;
-use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use barbican_common::net::{Family, NetSet};
-use barbican_common::nft::{Firewall, NftCommand};
+use barbican_common::net::NetSet;
 
-use crate::api::FirewallStatus;
 use crate::app::{App, now};
 use crate::feeds::Content;
 use crate::rules::{AgentList, RuleSet};
-
-pub type Nft = Arc<Mutex<Firewall<NftCommand>>>;
-
-pub fn new(app: &App) -> Option<Nft> {
-    let config = &app.config.firewall;
-    (config.enabled && !app.dry_run).then(|| {
-        Arc::new(Mutex::new(
-            Firewall::new(NftCommand::new(&config.nft), &config.table, config.priority)
-                .with_ipv6(config.ipv6),
-        ))
-    })
-}
 
 /// Compiles the rules again (after rules, feeds, or the allow list changed) and hands them to the sources.
 ///
@@ -90,7 +76,7 @@ pub async fn refresh_countries(app: &Arc<App>) {
     };
     let geo = app.geo();
     let wanted = (countries.clone(), continents.clone());
-    // IPv6 only when the host or an edge loads it.
+    // IPv6 only once an edge that loads it connected.
     let ipv6 = app.ipv6_lists.load(Ordering::SeqCst);
     let nets = tokio::task::spawn_blocking(move || geo.networks_of(&countries, &continents, ipv6))
         .await
@@ -116,178 +102,50 @@ pub fn refresh_lists(app: &App) {
         *current = lists;
     }
     drop(state);
-    app.firewall_wake.notify_one();
+    app.publish_wake.notify_one();
 }
 
-/// Applies the state once: expires what ran out, reconciles nftables, and updates the edges' journal.
-pub async fn apply(app: &Arc<App>, nft: Option<&Nft>) {
+/// Puts the state in the edges' journal once, after expiring what ran out.
+pub fn apply(app: &App) {
     let now = now();
     let lists = app.lists.read().map(|l| l.clone()).unwrap_or_default();
-    let (desired, expired_rules) = {
+    let (block, allow, expired_rules) = {
         let Ok(mut state) = app.state.write() else {
             return;
         };
         let entries = state.entries.len();
         state.expire(now);
-        (
-            state.desired(now, &lists, app.config.firewall.ipv6),
-            entries != state.entries.len(),
-        )
+        let (block, allow) = state.blocks_and_allows(now);
+        (block, allow, entries != state.entries.len())
     };
     if expired_rules {
         // An allow entry that ran out no longer exempts its addresses.
         rebuild_rules(app);
     }
-
+    if let Ok(mut blocking) = app.blocking.lock() {
+        blocking.blocks = block.len() as u64;
+        blocking.listed = lists.nets.len() as u64;
+    }
     if let Ok(mut journal) = app.journal.lock()
-        && journal.set(&desired.block, &desired.allow, lists.reference())
+        && journal.set(&block, &allow, lists.reference())
     {
         app.journal_seq.send_replace(journal.seq());
     }
-
-    let blocks = desired.block.len() as u64;
-    // What the list sets hold: without IPv6, its prefixes aren't loaded.
-    let listed = if app.config.firewall.ipv6 {
-        desired.lists.len()
-    } else {
-        desired
-            .lists
-            .iter()
-            .filter(|n| n.family() == Family::V4)
-            .count()
-    } as u64;
-    let result = match nft {
-        None => Ok(None),
-        Some(nft) => {
-            let nft = Arc::clone(nft);
-            tokio::task::spawn_blocking(move || {
-                let mut fw = nft
-                    .lock()
-                    .map_err(|_| "the firewall's lock is poisoned".to_owned())?;
-                let unix = u64::try_from(now).unwrap_or(0);
-                let changes = fw.reconcile(&desired, unix).map_err(|e| e.to_string());
-                let counters = fw.counters().ok();
-                if let Some(e) = fw.take_notice() {
-                    tracing::warn!(error = %e, "nftables over netlink failed; using the nft program instead");
-                }
-                Ok::<_, String>(Some((changes?, counters)))
-            })
-            .await
-            .unwrap_or_else(|e| Err(e.to_string()))
-        }
-    };
-    if let Ok(mut status) = app.firewall.lock() {
-        status.blocks = blocks;
-        status.listed = listed;
-        match result {
-            Ok(Some((changes, counters))) => {
-                status.applied = Some(now);
-                status.error = None;
-                if let Some(c) = counters {
-                    set_dropped(
-                        &mut status,
-                        &crate::drops::record(app, crate::drops::HOST, now, c),
-                    );
-                }
-                if changes.added + changes.removed > 0 || changes.lists {
-                    tracing::debug!(
-                        added = changes.added,
-                        removed = changes.removed,
-                        lists = changes.lists,
-                        "Firewall updated"
-                    );
-                }
-            }
-            Ok(None) => status.applied = Some(now),
-            Err(e) => {
-                if status.error.as_deref() != Some(e.as_str()) {
-                    tracing::error!(error = %e, "Updating the firewall failed");
-                }
-                status.error = Some(e);
-            }
-        }
-    }
 }
 
-/// Shows this host's drop totals.
-fn set_dropped(status: &mut FirewallStatus, d: &crate::drops::Drops) {
-    status.dropped_blocked = d.total.blocked.packets;
-    status.dropped_listed = d.total.listed.packets;
-    status.dropped_since = Some(d.since);
-}
-
-/// Sets the table up. Run before the agent says it is ready, so blocks are in place before anything else starts.
-pub async fn setup(app: &Arc<App>, nft: Option<&Nft>) -> Result<(), String> {
-    if let Some(nft) = nft {
-        let nft = Arc::clone(nft);
-        tokio::task::spawn_blocking(move || {
-            nft.lock()
-                .map_err(|_| "the firewall's lock is poisoned".to_owned())?
-                .setup()
-                .map_err(|e| e.to_string())
-        })
-        .await
-        .map_err(|e| e.to_string())??;
-    }
-    apply(app, nft).await;
-    match app.firewall.lock().ok().and_then(|s| s.error.clone()) {
-        Some(e) => Err(e),
-        None => Ok(()),
-    }
-}
-
-/// Reads the drop counters, and expires bans in the state (the kernel lifts them by itself), when nothing changed.
-async fn idle(app: &Arc<App>, nft: Option<&Nft>) {
-    let now = now();
-    if let Ok(mut state) = app.state.write() {
-        state.expire_bans(now);
-    }
-    let Some(nft) = nft else { return };
-    let nft = Arc::clone(nft);
-    let counters = tokio::task::spawn_blocking(move || nft.lock().ok()?.counters().ok())
-        .await
-        .ok()
-        .flatten();
-    if let Ok(mut status) = app.firewall.lock()
-        && status.error.is_none()
-    {
-        status.applied = Some(now);
-        if let Some(c) = counters {
-            set_dropped(
-                &mut status,
-                &crate::drops::record(app, crate::drops::HOST, now, c),
-            );
-        }
-    }
-}
-
-/// Whether another program committed to nftables since the table was last applied (one small request asking for
-/// the ruleset's generation), so that it is applied again.
-async fn drifted(nft: Option<&Nft>) -> bool {
-    let Some(nft) = nft else { return false };
-    let nft = Arc::clone(nft);
-    tokio::task::spawn_blocking(move || nft.lock().is_ok_and(|fw| fw.check()))
-        .await
-        .unwrap_or(false)
-}
-
-/// How long a change waits before it is applied (and pushed to edges): not at all after a quiet `batch`, so a
+/// How long a change waits before it goes to the edges: not at all after a quiet `batch`, so a
 /// lone ban is in place at once; otherwise until `batch` after the last apply, so that a burst is applied in a few
 /// goes rather than one per change.
 fn hold(last_applied: Option<Instant>, batch: Duration) -> Duration {
     last_applied.map_or(Duration::ZERO, |t| batch.saturating_sub(t.elapsed()))
 }
 
-/// Applies the state whenever something changed, when an allow entry runs out (the kernel times bans out by
-/// itself), and when another program changed nftables (checked every minute).
-pub async fn run(app: Arc<App>, nft: Option<Nft>) {
-    // How often the drop counters are read, and whether another program changed the table checked (a flushed
-    // ruleset, a restarted firewall).
-    let tick = Duration::from_secs(app.config.firewall.check_interval);
-    let batch = Duration::from_millis(app.config.firewall.batch_interval_ms);
+/// Applies the state whenever something changed, and when an allow entry runs out (bans the edges' kernels time out
+/// by themselves; they are forgotten here every minute).
+pub async fn run(app: Arc<App>) {
+    let tick = Duration::from_secs(60);
+    let batch = crate::config::Edge::batch_interval(app.config.edge.as_ref());
     let mut last_applied = None;
-    // Whatever the table holds at the start.
-    app.firewall_wake.notify_one();
     loop {
         let due = app
             .state
@@ -298,21 +156,17 @@ pub async fn run(app: Arc<App>, nft: Option<Nft>) {
             Duration::from_secs(u64::try_from(at - now() + 1).unwrap_or(1)).min(tick)
         });
         let woken = tokio::select! {
-            () = app.firewall_wake.notified() => {
+            () = app.publish_wake.notified() => {
                 tokio::time::sleep(hold(last_applied, batch)).await;
                 true
             }
             () = tokio::time::sleep(wait) => false,
         };
         if woken || due.is_some_and(|at| at <= now()) {
-            apply(&app, nft.as_ref()).await;
+            apply(&app);
             last_applied = Some(Instant::now());
-        } else if drifted(nft.as_ref()).await {
-            tracing::debug!("nftables changed meanwhile: reading the table back");
-            apply(&app, nft.as_ref()).await;
-            last_applied = Some(Instant::now());
-        } else {
-            idle(&app, nft.as_ref()).await;
+        } else if let Ok(mut state) = app.state.write() {
+            state.expire_bans(now());
         }
     }
 }
@@ -341,6 +195,61 @@ mod tests {
     use crate::db::Db;
     use crate::feeds::{FeedDef, Loaded};
     use crate::state::Feed;
+
+    /// What the edges are handed: what is in force, with what ran out forgotten; and the counts the UI shows.
+    #[tokio::test]
+    async fn apply_hands_what_is_in_force_to_the_edges() {
+        let app = App::new(
+            toml::from_str("").unwrap(),
+            Db::memory().await,
+            crate::app::http_client(),
+        );
+        let now = now();
+        let n = |s: &str| s.parse::<Net>().unwrap();
+        let ban = |id, net: &str, until| crate::db::BanRow {
+            id,
+            net: n(net),
+            ip: None,
+            rule: None,
+            reason: String::new(),
+            created: 0,
+            until: Some(until),
+            lifted: None,
+            lifted_by: None,
+        };
+        let allow = |net: &str, until| crate::db::EntryRow {
+            id: 0,
+            net: n(net),
+            allow: true,
+            note: String::new(),
+            created: 0,
+            until,
+        };
+        {
+            let mut state = app.state.write().unwrap();
+            state.bans = crate::state::Bans::new(vec![
+                ban(1, "203.0.113.7", now + 3_600),
+                ban(2, "203.0.113.8", now - 1),
+            ]);
+            state.entries = vec![
+                allow("192.0.2.0/24", Some(now - 1)),
+                allow("198.51.100.0/24", None),
+            ];
+        }
+        apply(&app);
+        let journal = app.journal.lock().unwrap().since("", 0, 0);
+        let blocked: Vec<Net> = journal.block.iter().map(|b| b.net).collect();
+        assert_eq!(blocked, vec![n("203.0.113.7")]);
+        assert_eq!(journal.allow, vec![n("198.51.100.0/24")]);
+        let state = app.state.read().unwrap();
+        assert_eq!((state.bans.len(), state.entries.len()), (1, 1));
+        drop(state);
+        assert_eq!(app.blocking.lock().unwrap().blocks, 1);
+        // Nothing changed since: the edges aren't woken for nothing.
+        let seq = *app.journal_seq.borrow();
+        apply(&app);
+        assert_eq!(*app.journal_seq.borrow(), seq);
+    }
 
     /// A feed that blocks 198.51.100.0/24.
     fn blocking_feed() -> Feed {
@@ -373,7 +282,6 @@ mod tests {
             toml::from_str("").unwrap(),
             Db::memory().await,
             crate::app::http_client(),
-            true,
         );
         // Enough prefixes for merging them to take a while: separate /32s, not mergeable.
         let countries: Vec<Net> = (0..20_000u32)

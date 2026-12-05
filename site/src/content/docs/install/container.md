@@ -44,10 +44,6 @@ socket = "/run/barbican/edge.sock"
 name = "host"
 token = "a token of at least 16 characters"
 
-# The edge on the host applies the blocks: the hub leaves the firewall alone, and needs no capability.
-[firewall]
-enabled = false
-
 [[source]]
 name = "traefik"
 parser = "traefik"
@@ -66,6 +62,8 @@ file = { path = "/var/log/traefik/access.log" }
 - **Docker containers**: mount a read-only Docker API socket proxy and point `docker.socket` at it; see [Permissions](/guides/sources/#permissions). Never the Docker socket itself, which is root on the host.
 - **VictoriaLogs**: reached over the network, as anywhere.
 - **The journal**: not from the image, which has no `journalctl`. Run the hub from the packages on the host for journald sources.
+
+Moving a hub from the host into a container, with its bans and settings: [Upgrading from the hub's own firewall](/install/upgrading/#the-hub-moves-into-a-container).
 
 ## The edge on the host
 

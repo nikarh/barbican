@@ -373,7 +373,6 @@ pub struct EntrySaveParams {
 pub struct Meta {
     /// The agent's version: `0.2.0`, or `0.2.0-dev+<commit>` for a build of main.
     pub version: String,
-    pub dry_run: bool,
     pub sources: Vec<String>,
     pub has_countries: bool,
     pub has_asns: bool,
@@ -383,30 +382,18 @@ pub struct Meta {
     pub edge_fingerprint: Option<String>,
 }
 
+/// What the edges are given to block.
 #[derive(Debug, Serialize, Clone, Default)]
 #[cfg_attr(test, derive(TS), ts(export, export_to = "model.ts"))]
 #[serde(rename_all = "camelCase")]
-pub struct FirewallStatus {
-    /// Off: decisions are only recorded.
-    pub enabled: bool,
-    #[cfg_attr(test, ts(type = "number | null"))]
-    pub applied: Option<i64>,
-    pub error: Option<String>,
+pub struct Blocking {
     /// Addresses and prefixes blocked by bans and the deny list.
     #[cfg_attr(test, ts(type = "number"))]
     pub blocks: u64,
-    /// Prefixes of countries and blocking feeds that go into the list sets (without IPv6, its prefixes don't).
-    /// They are counted as the lists have them: the sets hold them merged into ranges, fewer elements.
+    /// Prefixes of countries and blocking feeds in the lists (of IPv6 only once an edge that loads it connected).
+    /// They are counted as the lists have them: edges hold them merged into ranges, fewer elements.
     #[cfg_attr(test, ts(type = "number"))]
     pub listed: u64,
-    /// Packets its firewall dropped for a ban, and for a country or a blocklist: in total, across restarts and
-    /// reboots, since `dropped_since`.
-    #[cfg_attr(test, ts(type = "number"))]
-    pub dropped_blocked: u64,
-    #[cfg_attr(test, ts(type = "number"))]
-    pub dropped_listed: u64,
-    #[cfg_attr(test, ts(type = "number | null"))]
-    pub dropped_since: Option<i64>,
 }
 
 #[derive(Debug, Serialize, Clone, Default)]
@@ -553,7 +540,7 @@ pub struct Overview {
     pub ips: i64,
     #[cfg_attr(test, ts(type = "number"))]
     pub trusted: i64,
-    pub firewall: FirewallStatus,
+    pub blocking: Blocking,
     pub sources: Vec<SourceStatus>,
     /// The last 30 days, oldest first.
     pub days: Vec<DayStat>,

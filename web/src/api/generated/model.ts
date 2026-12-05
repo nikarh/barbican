@@ -53,6 +53,20 @@ total: Extent,
 known: Extent, };
 
 /**
+ * What the edges are given to block.
+ */
+export type Blocking = { 
+/**
+ * Addresses and prefixes blocked by bans and the deny list.
+ */
+blocks: number, 
+/**
+ * Prefixes of countries and blocking feeds in the lists (of IPv6 only once an edge that loads it connected).
+ * They are counted as the lists have them: edges hold them merged into ranges, fewer elements.
+ */
+listed: number, };
+
+/**
  * The catalog entry a feed was added from.
  */
 export type CatalogRef = { source: string, item: string, };
@@ -369,26 +383,6 @@ delete: number[],
  */
 save: Array<FeedDef>, };
 
-export type FirewallStatus = { 
-/**
- * Off: decisions are only recorded.
- */
-enabled: boolean, applied: number | null, error: string | null, 
-/**
- * Addresses and prefixes blocked by bans and the deny list.
- */
-blocks: number, 
-/**
- * Prefixes of countries and blocking feeds that go into the list sets (without IPv6, its prefixes don't).
- * They are counted as the lists have them: the sets hold them merged into ranges, fewer elements.
- */
-listed: number, 
-/**
- * Packets its firewall dropped for a ban, and for a country or a blocklist: in total, across restarts and
- * reboots, since `dropped_since`.
- */
-droppedBlocked: number, droppedListed: number, droppedSince: number | null, };
-
 export type GeoDatabase = { 
 /**
  * Where it is read from; `null`: not configured.
@@ -499,7 +493,7 @@ export type Meta = {
 /**
  * The agent's version: `0.2.0`, or `0.2.0-dev+<commit>` for a build of main.
  */
-version: string, dryRun: boolean, sources: Array<string>, hasCountries: boolean, hasAsns: boolean, 
+version: string, sources: Array<string>, hasCountries: boolean, hasAsns: boolean, 
 /**
  * The edge API is enabled.
  */
@@ -524,7 +518,7 @@ v4: number, v6: number,
  */
 otherV4: number, otherV6: number, };
 
-export type Overview = { bansActive: number, bansToday: number, eventsToday: number, ips: number, trusted: number, firewall: FirewallStatus, sources: Array<SourceStatus>, 
+export type Overview = { bansActive: number, bansToday: number, eventsToday: number, ips: number, trusted: number, blocking: Blocking, sources: Array<SourceStatus>, 
 /**
  * The last 30 days, oldest first.
  */

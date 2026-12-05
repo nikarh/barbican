@@ -19,7 +19,7 @@ use crate::api::{
 use crate::app::{App, now};
 use crate::db::{self, BanRow, EntryRow};
 use crate::feeds::{Content, FeedDef};
-use crate::firewall::{rebuild_rules, refresh_lists};
+use crate::publish::{rebuild_rules, refresh_lists};
 use crate::rules::{Compiled, Policy, Rule};
 use crate::signal::Kind;
 use crate::state::Feed as StateFeed;
@@ -120,7 +120,6 @@ pub fn meta(app: &App) -> Meta {
     let geo = app.geo();
     Meta {
         version: crate::VERSION.to_owned(),
-        dry_run: !app.firewall.lock().is_ok_and(|f| f.enabled),
         sources: app.config.sources.iter().map(|s| s.name.clone()).collect(),
         has_countries: geo.has_countries(),
         has_asns: geo.has_asns(),
@@ -334,7 +333,7 @@ async fn overview(app: &Arc<App>) -> Result<Overview, RpcError> {
         events_today: events.today,
         ips,
         trusted,
-        firewall: app.firewall.lock().map(|f| f.clone()).unwrap_or_default(),
+        blocking: app.blocking.lock().map(|b| b.clone()).unwrap_or_default(),
         sources: sources(app),
         days,
         countries: countries
@@ -799,7 +798,7 @@ async fn ban_create(app: &Arc<App>, p: BanCreateParams) -> Result<crate::api::Ba
     if let Ok(mut state) = app.state.write() {
         state.bans.push(row);
     }
-    app.firewall_wake.notify_one();
+    app.publish_wake.notify_one();
     app.publish(Live::Ban { ban: ban.clone() });
     Ok(ban)
 }
@@ -814,7 +813,7 @@ async fn ban_lift(app: &Arc<App>, id: i64) -> Result<(), RpcError> {
     if let Ok(mut state) = app.state.write() {
         state.bans.retain(|b| b.id != id);
     }
-    app.firewall_wake.notify_one();
+    app.publish_wake.notify_one();
     app.publish(Live::Lift { id });
     Ok(())
 }
@@ -861,7 +860,7 @@ async fn entry_save(app: &Arc<App>, p: EntrySaveParams) -> Result<Entry, RpcErro
         state.entries.push(row.clone());
     }
     rebuild_rules(app);
-    app.firewall_wake.notify_one();
+    app.publish_wake.notify_one();
     Ok(entry(&row))
 }
 
@@ -873,7 +872,7 @@ async fn entry_delete(app: &Arc<App>, id: i64) -> Result<(), RpcError> {
         state.entries.retain(|e| e.id != id);
     }
     rebuild_rules(app);
-    app.firewall_wake.notify_one();
+    app.publish_wake.notify_one();
     Ok(())
 }
 
@@ -1023,7 +1022,7 @@ async fn coverage(app: &App, p: CoverageParams) -> Result<BlockCoverage, RpcErro
     if p.countries.len() + p.continents.len() > 300 {
         return Err(bad("too many countries and continents"));
     }
-    // IPv6 counts only when the host or an edge blocks it.
+    // IPv6 counts only when an edge blocks it.
     let ipv6 = app.ipv6_lists.load(std::sync::atomic::Ordering::SeqCst);
     let geo = app.geo();
     // The first question may make the summary it is answered from (a fifth of a second).

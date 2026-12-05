@@ -47,10 +47,29 @@ if [[ " ${suites[*]} " == *" router "* ]]; then
   router_up=$!
 fi
 
+# The hub as it was before barbican-edge applied its blocks (it changed nftables itself), for the server suite's
+# upgrade: built once from the last commit it was in, in a target directory of its own (the workspace's would take
+# its binary for this one's), with its unit.
+OLD_HUB=4998de5692e291c513f56999d5ce9651a5696a7c
+old="target/e2e-old/${OLD_HUB}"
+if [[ " ${suites[*]} " == *" server "* && ! -x "${old}/barbican-old" ]]; then
+  log "building the hub of before the edges applied its blocks"
+  git cat-file -e "${OLD_HUB}^{commit}" 2>/dev/null || git fetch -q --depth 1 origin "${OLD_HUB}"
+  rm -rf "${old}"
+  mkdir -p "${old}/src"
+  git archive "${OLD_HUB}" | tar -x -C "${old}/src"
+  mise x -- cargo zigbuild --locked --profile e2e --target "${TARGET}" -p barbican \
+    --manifest-path "${old}/src/Cargo.toml" --target-dir target/e2e-old/target
+  cp "${old}/src/dist/barbican.service" "${old}/barbican-old.service"
+  rm -rf "${old}/src"
+  mv "target/e2e-old/target/${TARGET}/e2e/barbican" "${old}/barbican-old"
+fi
+
 log "building static binaries"
 # The e2e profile: release builds' settings, the workspace's crates unoptimised (they compile twice as fast).
 mise x -- cargo zigbuild --locked --profile e2e --target "${TARGET}" -p barbican -p barbican-edge
 bin="target/${TARGET}/e2e"
+
 
 # The country database, refreshed once a month (DB-IP's free database, CC BY 4.0).
 geo="${STATE_DIR}/dbip-country-lite.mmdb"
@@ -78,8 +97,10 @@ wait "${server_up}"
 
 log "copying into the server VM"
 # In one stream, flat (each file under its own name).
-tar -c --transform 's#.*/##' "${bin}/barbican" "${bin}/barbican-edge" "${bin}/barbican-edge-ipset" e2e/rpc.py e2e/server.sh \
-  dist/barbican.service dist/barbican-edge.service dist/edge.conf Dockerfile.ci -C "$(dirname "${geo}")" "$(basename "${geo}")" |
+old_files=()
+[[ ! -x "${old}/barbican-old" ]] || old_files=("${old}/barbican-old" "${old}/barbican-old.service")
+tar -c --transform 's#.*/##' "${bin}/barbican" "${bin}/barbican-edge" "${bin}/barbican-edge-ipset" "${old_files[@]}" \
+  e2e/rpc.py e2e/server.sh dist/barbican.service dist/barbican-edge.service dist/edge.conf Dockerfile.ci -C "$(dirname "${geo}")" "$(basename "${geo}")" |
   "${vm}" server ssh 'sudo mkdir -p /opt/barbican && sudo chown debian /opt/barbican && tar -x -C /opt/barbican'
 
 status=0
