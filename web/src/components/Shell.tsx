@@ -13,6 +13,7 @@ import { href, type Screen } from '../lib/router'
 import { useTabBarAutoHide } from '../lib/useTabBarAutoHide'
 import { ConnectionBanner } from './ConnectionBanner'
 import classes from './Shell.module.css'
+import { Version } from './Version'
 
 interface Tab {
   screen: Screen
@@ -89,6 +90,7 @@ export function Shell({ screen, children }: { screen: Screen; children: ReactNod
               Dry run
             </span>
           )}
+          {meta.data !== undefined && <Version meta={meta.data} />}
           {/* A dot, its colour the connection's state; it pulses each time the agent pushes an update. The
               remount (key) restarts the pulse. */}
           <div className={classes.connection} role="status" title={status} aria-label={status}>

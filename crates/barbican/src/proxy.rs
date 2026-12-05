@@ -29,6 +29,10 @@ use barbican_common::net::Net;
 
 use crate::api::{ProxyProblem, ProxyProblemKind, ProxyStatus};
 
+/// The header the proxy adds to what it passes to the agent: its own version, which the agent tells the UI. A copy the
+/// browser sent is dropped.
+pub const VERSION_HEADER: &str = "x-barbican-proxy-version";
+
 /// How long `/api/proxy` waits for the agent's `/healthz`.
 const PROBE_TIMEOUT: Duration = Duration::from_secs(3);
 
@@ -245,8 +249,11 @@ async fn pass(proxy: &Proxy, request: &mut Request) -> Result<Response, ProxyPro
             .map_or("/", axum::http::uri::PathAndQuery::as_str),
     );
     for (name, value) in request.headers() {
-        outgoing = outgoing.header(name, value);
+        if name != VERSION_HEADER {
+            outgoing = outgoing.header(name, value);
+        }
     }
+    outgoing = outgoing.header(VERSION_HEADER, crate::VERSION);
     let body = std::mem::replace(request.body_mut(), Body::empty());
     let outgoing = outgoing.body(body).map_err(|e| ProxyProblem {
         kind: ProxyProblemKind::Other,
