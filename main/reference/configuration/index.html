@@ -266,7 +266,9 @@
 <p>A lower limit takes less memory per source and less time for the longest lines, at the cost of skipping more of the requests a client makes long on purpose: probes padded to several KiB are common. <code dir="auto">import</code> uses it too; <code dir="auto">parse</code> and <code dir="auto">replay</code>, which read no configuration, use 64.</p>
 <div class="sl-heading-wrapper level-h2"><h2 id="syslog-journal_remote">syslog, journal_remote</h2><a class="sl-anchor-link" href="#syslog-journal_remote"><span aria-hidden="true" class="sl-anchor-icon"><svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor"><path d="m12.11 15.39-3.88 3.88a2.52 2.52 0 0 1-3.5 0 2.47 2.47 0 0 1 0-3.5l3.88-3.88a1 1 0 1 0-1.42-1.42l-3.88 3.89a4.48 4.48 0 0 0 6.33 6.33l3.89-3.88a1 1 0 0 0-1.42-1.42m8.58-12.08a4.49 4.49 0 0 0-6.33 0l-3.89 3.88a1 1 0 1 0 1.42 1.42l3.88-3.88a2.52 2.52 0 0 1 3.5 0 2.47 2.47 0 0 1 0 3.5l-3.88 3.88a1 1 0 0 0 0 1.42 1 1 0 0 0 1.42 0l3.88-3.89a4.49 4.49 0 0 0 0-6.33M8.83 15.17a1 1 0 0 0 .71.29 1 1 0 0 0 .71-.29l4.92-4.92a1 1 0 1 0-1.42-1.42l-4.92 4.92a1 1 0 0 0 0 1.42"></path></svg></span><span class="sr-only" data-pagefind-ignore>Section titled “syslog, journal_remote”</span></a></div>
 <p>Listeners that other machines send their logs to: <code dir="auto">[syslog]</code> takes syslog over TCP (RFC 6587; RFC 5424 or RFC 3164 messages), in TLS with <code dir="auto">cert</code> and <code dir="auto">key</code> (RFC 5425); <code dir="auto">[journal_remote]</code> takes what <code dir="auto">systemd-journal-upload</code> sends, over HTTP, or HTTPS with <code dir="auto">cert</code> and <code dir="auto">key</code>. Sources read them with <code dir="auto">syslog</code> and <code dir="auto">journal_remote</code> inputs; a listener without such sources isn’t started. See <a href="/main/guides/sources/#receivers">Receivers</a>.</p>
-<div class="expressive-code"><figure class="frame not-content"><figcaption class="header"></figcaption><pre data-language="toml"><code><div class="ec-line"><div class="code"><span style="--0:#E6EDF3;--1:#1F2328">[</span><span style="--0:#FFA657;--1:#953800">syslog</span><span style="--0:#E6EDF3;--1:#1F2328">]</span></div></div><div class="ec-line"><div class="code"><span style="--0:#E6EDF3;--1:#1F2328">listen = </span><span style="--0:#A5D6FF;--1:#0A3069">"0.0.0.0:6514"</span></div></div><div class="ec-line"><div class="code"><span style="--0:#E6EDF3;--1:#1F2328">cert = </span><span style="--0:#A5D6FF;--1:#0A3069">"/etc/barbican/receiver.pem"</span></div></div><div class="ec-line"><div class="code"><span style="--0:#E6EDF3;--1:#1F2328">key = </span><span style="--0:#A5D6FF;--1:#0A3069">"/etc/barbican/receiver.key"</span></div></div><div class="ec-line"><div class="code"><span style="--0:#E6EDF3;--1:#1F2328">client_ca = </span><span style="--0:#A5D6FF;--1:#0A3069">"/etc/barbican/senders-ca.pem"</span></div></div><div class="ec-line"><div class="code"><span style="--0:#E6EDF3;--1:#1F2328">allow = [</span><span style="--0:#A5D6FF;--1:#0A3069">"192.0.2.0/24"</span><span style="--0:#E6EDF3;--1:#1F2328">]</span></div></div></code></pre><div class="copy"><div aria-live="polite"></div><button title="Copy to clipboard" data-copied="Copied!" data-code="[syslog]listen = &quot;0.0.0.0:6514&quot;cert = &quot;/etc/barbican/receiver.pem&quot;key = &quot;/etc/barbican/receiver.key&quot;client_ca = &quot;/etc/barbican/senders-ca.pem&quot;allow = [&quot;192.0.2.0/24&quot;]"><div></div></button></div></figure></div>
+<div class="expressive-code"><figure class="frame not-content"><figcaption class="header"></figcaption><pre data-language="toml"><code><div class="ec-line"><div class="code"><span style="--0:#E6EDF3;--1:#1F2328">[</span><span style="--0:#FFA657;--1:#953800">syslog</span><span style="--0:#E6EDF3;--1:#1F2328">]</span></div></div><div class="ec-line"><div class="code"><span style="--0:#E6EDF3;--1:#1F2328">listen = </span><span style="--0:#A5D6FF;--1:#0A3069">"0.0.0.0:6514"</span></div></div><div class="ec-line"><div class="code"><span style="--0:#E6EDF3;--1:#1F2328">cert = </span><span style="--0:#A5D6FF;--1:#0A3069">"/etc/barbican/receiver.pem"</span></div></div><div class="ec-line"><div class="code"><span style="--0:#E6EDF3;--1:#1F2328">key = </span><span style="--0:#A5D6FF;--1:#0A3069">"/etc/barbican/receiver.key"</span></div></div><div class="ec-line"><div class="code"><span style="--0:#E6EDF3;--1:#1F2328">client_ca = </span><span style="--0:#A5D6FF;--1:#0A3069">"/etc/barbican/senders-ca.pem"</span></div></div><div class="ec-line"><div class="code">
+</div></div><div class="ec-line"><div class="code"><span style="--0:#E6EDF3;--1:#1F2328">[[</span><span style="--0:#FFA657;--1:#953800">syslog</span><span style="--0:#E6EDF3;--1:#1F2328">.</span><span style="--0:#FFA657;--1:#953800">sender</span><span style="--0:#E6EDF3;--1:#1F2328">]]</span></div></div><div class="ec-line"><div class="code"><span style="--0:#E6EDF3;--1:#1F2328">certificate = </span><span style="--0:#A5D6FF;--1:#0A3069">"web1.example.com"</span></div></div><div class="ec-line"><div class="code"><span style="--0:#E6EDF3;--1:#1F2328">hosts = [</span><span style="--0:#A5D6FF;--1:#0A3069">"web1"</span><span style="--0:#E6EDF3;--1:#1F2328">]</span></div></div><div class="ec-line"><div class="code">
+</div></div><div class="ec-line"><div class="code"><span style="--0:#E6EDF3;--1:#1F2328">[[</span><span style="--0:#FFA657;--1:#953800">syslog</span><span style="--0:#E6EDF3;--1:#1F2328">.</span><span style="--0:#FFA657;--1:#953800">sender</span><span style="--0:#E6EDF3;--1:#1F2328">]]</span></div></div><div class="ec-line"><div class="code"><span style="--0:#E6EDF3;--1:#1F2328">certificate = </span><span style="--0:#A5D6FF;--1:#0A3069">"relay.example.com"</span></div></div><div class="ec-line"><div class="code"><span style="--0:#E6EDF3;--1:#1F2328">addresses = [</span><span style="--0:#A5D6FF;--1:#0A3069">"192.0.2.10"</span><span style="--0:#E6EDF3;--1:#1F2328">]</span></div></div><div class="ec-line"><div class="code"><span style="--0:#E6EDF3;--1:#1F2328">hosts = [</span><span style="--0:#A5D6FF;--1:#0A3069">"*"</span><span style="--0:#E6EDF3;--1:#1F2328">]</span></div></div></code></pre><div class="copy"><div aria-live="polite"></div><button title="Copy to clipboard" data-copied="Copied!" data-code="[syslog]listen = &quot;0.0.0.0:6514&quot;cert = &quot;/etc/barbican/receiver.pem&quot;key = &quot;/etc/barbican/receiver.key&quot;client_ca = &quot;/etc/barbican/senders-ca.pem&quot;[[syslog.sender]]certificate = &quot;web1.example.com&quot;hosts = [&quot;web1&quot;][[syslog.sender]]certificate = &quot;relay.example.com&quot;addresses = [&quot;192.0.2.10&quot;]hosts = [&quot;*&quot;]"><div></div></button></div></figure></div>
 <table>
 <thead>
 <tr>
@@ -284,7 +286,7 @@
 <tr>
 <td><code dir="auto">cert</code>, <code dir="auto">key</code></td>
 <td>none</td>
-<td>The TLS certificate (PEM, with its chain) and key. Without them the listener is plain TCP, and anyone on the way can read and change what is sent</td>
+<td>The TLS certificate (PEM, with its chain) and key. Without them the listener is plain TCP, and anyone on the way can read and change what is sent: leave them out only for senders on the same host</td>
 </tr>
 <tr>
 <td><code dir="auto">client_ca</code></td>
@@ -292,13 +294,40 @@
 <td>Senders must present a certificate signed by one of these authorities (PEM). Needs <code dir="auto">cert</code> and <code dir="auto">key</code></td>
 </tr>
 <tr>
-<td><code dir="auto">allow</code></td>
-<td>none</td>
-<td>The addresses senders may connect from; others are hung up on before anything is read</td>
+<td><code dir="auto">sender</code></td>
+<td></td>
+<td><code dir="auto">[[syslog.sender]]</code> tables, at least one: who may send, and for which hosts</td>
 </tr>
 </tbody>
 </table>
-<p>Whoever can send lines can have addresses banned (not exempt or allow-listed ones), so <code dir="auto">allow</code>, <code dir="auto">client_ca</code> or both are required. With both, a sender needs both.</p>
+<p>Each sender:</p>
+<table>
+<thead>
+<tr>
+<th>Setting</th>
+<th>Default</th>
+<th></th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code dir="auto">hosts</code></td>
+<td></td>
+<td>The host names its messages may give (syslog’s hostname, the journal’s <code dir="auto">_HOSTNAME</code>), in any case. <code dir="auto">*</code> for any, and for messages that give none: a relay’s</td>
+</tr>
+<tr>
+<td><code dir="auto">addresses</code></td>
+<td>none</td>
+<td>The addresses it connects from</td>
+</tr>
+<tr>
+<td><code dir="auto">certificate</code></td>
+<td>none</td>
+<td>A DNS name its certificate (signed by <code dir="auto">client_ca</code>) is for, among its subject alternative names</td>
+</tr>
+</tbody>
+</table>
+<p>Whoever can send lines can have addresses banned (not exempt or allow-listed ones), so a sender is known by <code dir="auto">addresses</code>, <code dir="auto">certificate</code> or both (then it needs both), and only its own hosts’ messages are taken. A connection that is no sender is hung up on, before anything is read when its address is none of the senders’. A message of a host its sender doesn’t send for is dropped, with a warning once per connection. A connection that is more than one sender sends for all their hosts.</p>
 <div class="sl-heading-wrapper level-h2"><h2 id="source">source</h2><a class="sl-anchor-link" href="#source"><span aria-hidden="true" class="sl-anchor-icon"><svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor"><path d="m12.11 15.39-3.88 3.88a2.52 2.52 0 0 1-3.5 0 2.47 2.47 0 0 1 0-3.5l3.88-3.88a1 1 0 1 0-1.42-1.42l-3.88 3.89a4.48 4.48 0 0 0 6.33 6.33l3.89-3.88a1 1 0 0 0-1.42-1.42m8.58-12.08a4.49 4.49 0 0 0-6.33 0l-3.89 3.88a1 1 0 1 0 1.42 1.42l3.88-3.88a2.52 2.52 0 0 1 3.5 0 2.47 2.47 0 0 1 0 3.5l-3.88 3.88a1 1 0 0 0 0 1.42 1 1 0 0 0 1.42 0l3.88-3.89a4.49 4.49 0 0 0 0-6.33M8.83 15.17a1 1 0 0 0 .71.29 1 1 0 0 0 .71-.29l4.92-4.92a1 1 0 1 0-1.42-1.42l-4.92 4.92a1 1 0 0 0 0 1.42"></path></svg></span><span class="sr-only" data-pagefind-ignore>Section titled “source”</span></a></div>
 <p><code dir="auto">[[source]]</code> tables, one per log. See <a href="/main/guides/sources/">Sources and parsers</a>.</p>
 <table>
