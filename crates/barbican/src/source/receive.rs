@@ -410,7 +410,8 @@ pub mod tests {
     fn authority() -> CertifiedIssuer<'static, KeyPair> {
         let mut params = CertificateParams::new(Vec::<String>::new()).unwrap();
         params.is_ca = IsCa::Ca(BasicConstraints::Unconstrained);
-        CertifiedIssuer::self_signed(params, KeyPair::generate().unwrap()).unwrap()
+        CertifiedIssuer::self_signed(params, KeyPair::generate_for(&rcgen::PKCS_ED25519).unwrap())
+            .unwrap()
     }
 
     /// A sender's certificate for `name`, signed by `by`.
@@ -420,7 +421,7 @@ pub mod tests {
     ) -> (CertificateDer<'static>, PrivateKeyDer<'static>) {
         let mut params = CertificateParams::new(vec![name.to_owned()]).unwrap();
         params.extended_key_usages = vec![ExtendedKeyUsagePurpose::ClientAuth];
-        let key = KeyPair::generate().unwrap();
+        let key = KeyPair::generate_for(&rcgen::PKCS_ED25519).unwrap();
         let cert = params.signed_by(&key, by).unwrap();
         (
             cert.der().clone(),
@@ -438,7 +439,7 @@ pub mod tests {
             ));
             std::fs::create_dir_all(&dir).unwrap();
             let authority = authority();
-            let key = KeyPair::generate().unwrap();
+            let key = KeyPair::generate_for(&rcgen::PKCS_ED25519).unwrap();
             let cert = CertificateParams::new(vec!["localhost".to_owned()])
                 .unwrap()
                 .signed_by(&key, &authority)

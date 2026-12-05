@@ -63,7 +63,7 @@ The hub never changes a firewall: the edges that follow it apply its blocks, the
 | --- | --- | --- |
 | `listen` | | The address of the edge API for edges on other machines, TLS only, such as `0.0.0.0:7380` |
 | `socket` | | A unix socket the edge API is served on too, without TLS, for an edge on the same host, such as `/run/barbican/edge.sock`. Anyone who can reach the socket may connect (mode 0666): its directory decides who can, a client's token who may follow. The edge checks that the socket belongs to the hub's user. At least one of `listen` and `socket` |
-| `cert`, `key` | made on the first start | With `listen`: its TLS certificate and key (PEM), both or neither. Without them, a self-signed pair is made next to the database (`edge-cert.pem`, `edge-key.pem`); edges pin it by its fingerprint (`barbican edge-fingerprint`) |
+| `cert`, `key` | made on the first start | With `listen`: its TLS certificate and key (PEM), both or neither. Without them, a self-signed Ed25519 pair is made next to the database (`edge-cert.pem`, `edge-key.pem`); edges pin it by its fingerprint (`barbican edge-fingerprint`). A pair made earlier is kept: hubs made ECDSA P-256 ones before. To get an Ed25519 one, stop the hub, delete both files, start it, and give the edges the new fingerprint |
 | `batch_interval_ms` | `200` | Milliseconds. A change after a quiet moment (a ban, a lift, an edit of a list) goes to the edges at once; the changes that follow within this time wait until it has passed and go together, so a burst costs a few updates rather than one per change. `0`: each at once |
 | `client` | | `[[edge.client]]` tables, one per edge |
 

@@ -670,10 +670,10 @@ pki=/etc/barbican/receivers
 rm -rf "${pki}" && mkdir -p "${pki}"
 (
   cd "${pki}"
-  openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -keyout ca.key -out ca.pem -days 2 \
+  openssl req -x509 -newkey ed25519 -nodes -keyout ca.key -out ca.pem -days 2 \
     -subj /CN=e2e-ca -addext basicConstraints=critical,CA:TRUE -addext keyUsage=critical,keyCertSign 2>/dev/null
   for name in hub sender; do
-    openssl req -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -keyout "${name}.key" -out "${name}.csr" \
+    openssl req -newkey ed25519 -nodes -keyout "${name}.key" -out "${name}.csr" \
       -subj "/CN=${name}" 2>/dev/null
   done
   openssl x509 -req -in hub.csr -CA ca.pem -CAkey ca.key -out hub.pem -days 2 \

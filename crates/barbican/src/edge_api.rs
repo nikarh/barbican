@@ -69,6 +69,27 @@ fn read(cert: &Path, key: &Path) -> Result<Identity, String> {
     })
 }
 
+/// A self-signed certificate and its key (PEM), Ed25519.
+fn make() -> Result<(String, String), String> {
+    let key = rcgen::KeyPair::generate_for(&rcgen::PKCS_ED25519).map_err(|e| e.to_string())?;
+    let cert = rcgen::CertificateParams::new(vec!["barbican".to_owned()])
+        .and_then(|params| params.self_signed(&key))
+        .map_err(|e| e.to_string())?;
+    Ok((cert.pem(), key.serialize_pem()))
+}
+
+/// The TLS configuration the edge API serves `identity` with.
+fn server_config(identity: Identity) -> Result<rustls::ServerConfig, String> {
+    rustls::ServerConfig::builder_with_provider(Arc::new(
+        rustls::crypto::aws_lc_rs::default_provider(),
+    ))
+    .with_safe_default_protocol_versions()
+    .map_err(|e| e.to_string())?
+    .with_no_client_auth()
+    .with_single_cert(identity.certs, identity.key)
+    .map_err(|e| format!("the edge API's certificate: {e}"))
+}
+
 /// The edge API's certificate and key: read, or, when neither is configured and none was made yet, made now
 /// (self-signed, valid for as long as anyone cares) and stored next to the database.
 pub fn identity(
@@ -80,8 +101,7 @@ pub fn identity(
     if cert.exists() || edge.cert.is_some() || !create {
         return read(&cert, &key);
     }
-    let made = rcgen::generate_simple_self_signed(vec!["barbican".to_owned()])
-        .map_err(|e| e.to_string())?;
+    let (made_cert, made_key) = make()?;
     let write = |path: &Path, text: &str, mode: u32| {
         use std::os::unix::fs::OpenOptionsExt;
         std::fs::OpenOptions::new()
@@ -92,8 +112,8 @@ pub fn identity(
             .and_then(|mut f| std::io::Write::write_all(&mut f, text.as_bytes()))
             .map_err(|e| format!("{}: {e}", path.display()))
     };
-    write(&key, &made.signing_key.serialize_pem(), 0o600)?;
-    write(&cert, &made.cert.pem(), 0o644)?;
+    write(&key, &made_key, 0o600)?;
+    write(&cert, &made_cert, 0o644)?;
     tracing::info!(cert = %cert.display(), "Made a certificate for the edge API");
     read(&cert, &key)
 }
@@ -582,15 +602,7 @@ async fn serve_tls(
     let identity = identity(&edge.app.config, config, true)?;
     tracing::info!(fingerprint = %identity.fingerprint, "Edge API certificate");
     let _ = edge.app.edge_fingerprint.set(identity.fingerprint.clone());
-    let tls = rustls::ServerConfig::builder_with_provider(Arc::new(
-        rustls::crypto::aws_lc_rs::default_provider(),
-    ))
-    .with_safe_default_protocol_versions()
-    .map_err(|e| e.to_string())?
-    .with_no_client_auth()
-    .with_single_cert(identity.certs, identity.key)
-    .map_err(|e| format!("the edge API's certificate: {e}"))?;
-    let acceptor = tokio_rustls::TlsAcceptor::from(Arc::new(tls));
+    let acceptor = tokio_rustls::TlsAcceptor::from(Arc::new(server_config(identity)?));
     let listener = crate::run::bind(listen, "Edge API (TLS)").await;
     loop {
         let Ok((tcp, peer)) = listener.accept().await else {
@@ -612,6 +624,99 @@ async fn serve_tls(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Records what the hub signed the handshake with, and checks the signature as an edge does.
+    #[derive(Debug)]
+    struct Signed(std::sync::Mutex<Option<rustls::SignatureScheme>>);
+
+    impl rustls::client::danger::ServerCertVerifier for Signed {
+        fn verify_server_cert(
+            &self,
+            _: &CertificateDer<'_>,
+            _: &[CertificateDer<'_>],
+            _: &rustls::pki_types::ServerName<'_>,
+            _: &[u8],
+            _: rustls::pki_types::UnixTime,
+        ) -> Result<rustls::client::danger::ServerCertVerified, rustls::Error> {
+            Ok(rustls::client::danger::ServerCertVerified::assertion())
+        }
+
+        fn verify_tls12_signature(
+            &self,
+            _: &[u8],
+            _: &CertificateDer<'_>,
+            _: &rustls::DigitallySignedStruct,
+        ) -> Result<rustls::client::danger::HandshakeSignatureValid, rustls::Error> {
+            Err(rustls::Error::General("TLS 1.2".to_owned()))
+        }
+
+        fn verify_tls13_signature(
+            &self,
+            message: &[u8],
+            cert: &CertificateDer<'_>,
+            dss: &rustls::DigitallySignedStruct,
+        ) -> Result<rustls::client::danger::HandshakeSignatureValid, rustls::Error> {
+            *self.0.lock().unwrap() = Some(dss.scheme);
+            rustls::crypto::verify_tls13_signature(
+                message,
+                cert,
+                dss,
+                &rustls::crypto::aws_lc_rs::default_provider().signature_verification_algorithms,
+            )
+        }
+
+        fn supported_verify_schemes(&self) -> Vec<rustls::SignatureScheme> {
+            rustls::crypto::aws_lc_rs::default_provider()
+                .signature_verification_algorithms
+                .supported_schemes()
+        }
+    }
+
+    #[tokio::test]
+    async fn the_certificate_made_is_ed25519_and_served() {
+        let dir =
+            std::env::temp_dir().join(format!("barbican-edge-identity-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let (cert, key) = make().unwrap();
+        let paths = (dir.join("cert.pem"), dir.join("key.pem"));
+        std::fs::write(&paths.0, cert).unwrap();
+        std::fs::write(&paths.1, key).unwrap();
+        let identity = read(&paths.0, &paths.1).unwrap();
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert!(matches!(identity.key, PrivateKeyDer::Pkcs8(_)));
+        let served = identity.certs[0].clone();
+        let acceptor = tokio_rustls::TlsAcceptor::from(Arc::new(server_config(identity).unwrap()));
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let to = listener.local_addr().unwrap();
+        tokio::spawn(async move {
+            let (tcp, _) = listener.accept().await.unwrap();
+            let mut tls = acceptor.accept(tcp).await.unwrap();
+            let _ = tls.write_all(b"x").await;
+        });
+        let signed = Arc::new(Signed(std::sync::Mutex::new(None)));
+        let client = rustls::ClientConfig::builder_with_provider(Arc::new(
+            rustls::crypto::aws_lc_rs::default_provider(),
+        ))
+        .with_safe_default_protocol_versions()
+        .unwrap()
+        .dangerous()
+        .with_custom_certificate_verifier(Arc::clone(&signed) as _)
+        .with_no_client_auth();
+        let tcp = tokio::net::TcpStream::connect(to).await.unwrap();
+        let mut tls = tokio_rustls::TlsConnector::from(Arc::new(client))
+            .connect("barbican".try_into().unwrap(), tcp)
+            .await
+            .unwrap();
+        let mut byte = [0];
+        tls.read_exact(&mut byte).await.unwrap();
+        let (_, session) = tls.get_ref();
+        assert_eq!(session.peer_certificates().unwrap()[0], served);
+        assert_eq!(
+            *signed.0.lock().unwrap(),
+            Some(rustls::SignatureScheme::ED25519)
+        );
+    }
 
     #[test]
     fn an_edge_without_ipv6_gets_none() {

@@ -95,7 +95,7 @@ hosts = ["web2"]
 A sender's certificate has its name among its subject alternative names (the subject's common name isn't looked at), and is for client authentication. With OpenSSL, signed by the authority in `client_ca`:
 
 ```bash
-openssl req -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -keyout sender.key -out sender.csr -subj /CN=web1
+openssl req -newkey ed25519 -nodes -keyout sender.key -out sender.csr -subj /CN=web1
 openssl x509 -req -in sender.csr -CA senders-ca.pem -CAkey senders-ca.key -out sender.pem -days 825 \
   -extfile <(printf 'subjectAltName=DNS:web1.example.com\nextendedKeyUsage=clientAuth\n')
 ```
