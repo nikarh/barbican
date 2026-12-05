@@ -9,10 +9,12 @@
 //!           (IPv4 in the first 4 bytes, the rest zero; host bits zero; no IPv4-mapped IPv6 addresses)
 //! block   = net, until: u64 (0: never)                                       26 bytes
 //!
-//! HELLO    0x01  edge → agent   protocol: u16, flags: u8 (1 enforcing, 2 wants lists, 4 wants IPv6), seq: u64, epoch: string,
-//!                               list version: string, token: string, edge version: string, backend: string
-//! WELCOME  0x02  agent → edge   protocol: u16, client name: string, agent version: string
-//! REFUSE   0x03  agent → edge   reason: string; the agent closes the connection after it
+//! HELLO    0x01  edge → agent   revision: u16, oldest: u16, flags: u8 (1 enforcing, 2 wants lists, 4 wants IPv6),
+//!                               seq: u64, epoch: string, list version: string, token: string, edge version: string,
+//!                               backend: string
+//! WELCOME  0x02  agent → edge   revision: u16, oldest: u16, client name: string, agent version: string
+//! REFUSE   0x03  agent → edge   reason: string, then (from revision 3, not to older edges) revision: u16, oldest: u16;
+//!                               the agent closes the connection after it
 //! PING     0x04  both ways      nothing
 //! CHANGES  0x10  agent → edge   flags: u8 (1 full, 2 more follow), seq: u64, now: u64, epoch: string,
 //!                               counts: 4 × u32, blocks, unblocks (nets), allows (nets), unallows (nets)
@@ -24,6 +26,14 @@
 //! extension = tag: u16, n: u32, n bytes                     (unknown tags are skipped: room to grow)
 //! ```
 //!
+//! `revision` and `oldest` are what [`Speaks`] holds. Revision 2's hello and welcome have no `oldest`: a revision of
+//! 2 or less is read without it. Their start (the type, then the revision) never changes, so any two sides can tell
+//! why they don't fit.
+//!
+//! What a receiver doesn't know it skips: frame types (decoded as [`Frame::Unknown`]), flag bits, and bytes past the
+//! fields it knows (a status report's are its extensions, which must be well-formed). That is how later revisions
+//! add to the protocol without breaking older peers (see [`REVISION`](super::REVISION)).
+//!
 //! A frame holds at most [`MAX_RECORDS`] nets or blocks: larger changes and lists come in several frames, the
 //! changes with `more` set on all but the last, the list with increasing offsets and `last` on the final one. The
 //! receiver applies them once all arrived.
@@ -34,7 +44,7 @@
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 use std::time::Duration;
 
-use super::{Changes, EdgeBlock, PROTOCOL_VERSION};
+use super::{Changes, EdgeBlock, Speaks};
 use crate::net::Net;
 use crate::nft::{Counter, Counters};
 
@@ -84,14 +94,8 @@ pub enum Error {
     TooLarge(usize),
     #[error("an empty frame")]
     Empty,
-    #[error("an unknown frame type {0:#04x}")]
-    UnknownType(u8),
-    #[error("protocol {0} (this side speaks {PROTOCOL_VERSION})")]
-    Protocol(u16),
     #[error("{0}")]
     Invalid(&'static str),
-    #[error("{0} bytes past the frame's content")]
-    Trailing(usize),
 }
 
 /// The length a frame's 4-byte header announces: how many bytes follow it.
@@ -116,6 +120,7 @@ pub fn complete(buf: &[u8]) -> Result<Option<usize>, Error> {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Hello<'a> {
+    pub speaks: Speaks,
     /// The firewall is changed; otherwise the edge runs dry.
     pub enforcing: bool,
     /// It wants the agent's list (countries and blocklists).
@@ -134,6 +139,8 @@ pub struct Hello<'a> {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Welcome<'a> {
+    /// What the agent speaks, as [`Speaks::towards`] the edge says.
+    pub speaks: Speaks,
     /// What the agent calls this edge.
     pub client: &'a str,
     pub version: &'a str,
@@ -211,14 +218,23 @@ pub struct Status<'a> {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Refuse<'a> {
+    pub reason: &'a str,
+    /// What the agent speaks; `None` from agents of revision 2, and to edges of it.
+    pub speaks: Option<Speaks>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Frame<'a> {
     Hello(Hello<'a>),
     Welcome(Welcome<'a>),
-    Refuse(&'a str),
+    Refuse(Refuse<'a>),
     Ping,
     Changes(ChangesFrame<'a>),
     List(ListFrame<'a>),
     Status(Status<'a>),
+    /// A type of a later revision: skipped.
+    Unknown(u8),
 }
 
 /// Checked nets, iterated in place.
@@ -341,13 +357,20 @@ impl<'a> Reader<'a> {
             .map_err(|_| Error::Invalid("a string that isn't UTF-8"))
     }
 
+    /// Flags, without those of later revisions.
     fn flags(&mut self, known: u8) -> Result<u8, Error> {
-        let flags = self.u8()?;
-        if flags & !known == 0 {
-            Ok(flags)
+        Ok(self.u8()? & known)
+    }
+
+    /// The revisions a hello or welcome starts with.
+    fn speaks(&mut self) -> Result<Speaks, Error> {
+        let revision = self.u16()?;
+        let oldest = if revision <= Speaks::LEGACY.revision {
+            revision
         } else {
-            Err(Error::Invalid("unknown flags"))
-        }
+            self.u16()?
+        };
+        Ok(Speaks { revision, oldest })
     }
 
     /// `count` records of `N` bytes, each checked by `check`.
@@ -365,13 +388,6 @@ impl<'a> Reader<'a> {
             check(record)?;
         }
         Ok(records)
-    }
-
-    fn finish(self) -> Result<(), Error> {
-        match self.0.len() {
-            0 => Ok(()),
-            n => Err(Error::Trailing(n)),
-        }
     }
 }
 
@@ -548,15 +564,14 @@ pub fn decode(frame: &[u8]) -> Result<Frame<'_>, Error> {
         return Err(Error::TooLarge(frame.len()));
     }
     let mut r = Reader(payload);
-    let decoded = match kind {
+    // What follows the fields read here is a later revision's: skipped.
+    Ok(match kind {
         kind::HELLO => {
-            let protocol = r.u16()?;
-            if u32::from(protocol) != PROTOCOL_VERSION {
-                return Err(Error::Protocol(protocol));
-            }
+            let speaks = r.speaks()?;
             let flags = r.flags(HELLO_ENFORCING | HELLO_LISTS | HELLO_IPV6)?;
             let seq = r.u64()?;
             Frame::Hello(Hello {
+                speaks,
                 enforcing: flags & HELLO_ENFORCING != 0,
                 lists: flags & HELLO_LISTS != 0,
                 ipv6: flags & HELLO_IPV6 != 0,
@@ -568,25 +583,29 @@ pub fn decode(frame: &[u8]) -> Result<Frame<'_>, Error> {
                 backend: r.str()?,
             })
         }
-        kind::WELCOME => {
-            let protocol = r.u16()?;
-            if u32::from(protocol) != PROTOCOL_VERSION {
-                return Err(Error::Protocol(protocol));
-            }
-            Frame::Welcome(Welcome {
-                client: r.str()?,
-                version: r.str()?,
-            })
+        kind::WELCOME => Frame::Welcome(Welcome {
+            speaks: r.speaks()?,
+            client: r.str()?,
+            version: r.str()?,
+        }),
+        kind::REFUSE => {
+            let reason = r.str()?;
+            let speaks = if r.0.is_empty() {
+                None
+            } else {
+                Some(Speaks {
+                    revision: r.u16()?,
+                    oldest: r.u16()?,
+                })
+            };
+            Frame::Refuse(Refuse { reason, speaks })
         }
-        kind::REFUSE => Frame::Refuse(r.str()?),
         kind::PING => Frame::Ping,
         kind::CHANGES => changes(&mut r)?,
         kind::LIST => list(&mut r)?,
         kind::STATUS => status(&mut r)?,
-        other => return Err(Error::UnknownType(other)),
-    };
-    r.finish()?;
-    Ok(decoded)
+        other => Frame::Unknown(other),
+    })
 }
 
 /// Writes frames into a buffer (several may follow each other in it).
@@ -615,6 +634,13 @@ fn put_str(out: &mut Vec<u8>, s: &str) {
     out.extend_from_slice(bytes);
 }
 
+fn put_speaks(out: &mut Vec<u8>, speaks: Speaks) {
+    out.extend_from_slice(&speaks.revision.to_le_bytes());
+    if speaks.revision > Speaks::LEGACY.revision {
+        out.extend_from_slice(&speaks.oldest.to_le_bytes());
+    }
+}
+
 fn put_u32(out: &mut Vec<u8>, n: usize) {
     out.extend_from_slice(&u32::try_from(n).unwrap_or(u32::MAX).to_le_bytes());
 }
@@ -641,11 +667,7 @@ fn put_net(out: &mut Vec<u8>, net: Net) {
 impl Hello<'_> {
     pub fn encode(&self, out: &mut Vec<u8>) {
         let start = begin(out, kind::HELLO);
-        out.extend_from_slice(
-            &u16::try_from(PROTOCOL_VERSION)
-                .unwrap_or(u16::MAX)
-                .to_le_bytes(),
-        );
+        put_speaks(out, self.speaks);
         let mut flags = 0;
         if self.enforcing {
             flags |= HELLO_ENFORCING;
@@ -674,21 +696,24 @@ impl Hello<'_> {
 impl Welcome<'_> {
     pub fn encode(&self, out: &mut Vec<u8>) {
         let start = begin(out, kind::WELCOME);
-        out.extend_from_slice(
-            &u16::try_from(PROTOCOL_VERSION)
-                .unwrap_or(u16::MAX)
-                .to_le_bytes(),
-        );
+        put_speaks(out, self.speaks);
         put_str(out, self.client);
         put_str(out, self.version);
         end(out, start);
     }
 }
 
-pub fn encode_refuse(out: &mut Vec<u8>, reason: &str) {
-    let start = begin(out, kind::REFUSE);
-    put_str(out, reason);
-    end(out, start);
+impl Refuse<'_> {
+    pub fn encode(&self, out: &mut Vec<u8>) {
+        let start = begin(out, kind::REFUSE);
+        put_str(out, self.reason);
+        // Revision 2's edges read nothing past the reason, and refuse a refusal that has more: none for them.
+        if let Some(speaks) = self.speaks {
+            out.extend_from_slice(&speaks.revision.to_le_bytes());
+            out.extend_from_slice(&speaks.oldest.to_le_bytes());
+        }
+        end(out, start);
+    }
 }
 
 pub fn encode_ping(out: &mut Vec<u8>) {
@@ -886,6 +911,7 @@ mod tests {
     #[test]
     fn hello_round_trip() {
         let hello = Hello {
+            speaks: Speaks::THIS,
             enforcing: true,
             lists: false,
             ipv6: true,
@@ -899,30 +925,47 @@ mod tests {
         let mut buf = Vec::new();
         hello.encode(&mut buf);
         assert_eq!(one(&buf), Frame::Hello(hello));
-        // Another protocol is told apart before anything else is read.
-        let mut other = buf.clone();
-        other[5] = 99;
-        assert_eq!(decode(&other[4..]), Err(Error::Protocol(99)));
+        // Revision 2's layout, without `oldest`.
+        let legacy = Hello {
+            speaks: Speaks::LEGACY,
+            ..hello
+        };
+        let mut buf = Vec::new();
+        legacy.encode(&mut buf);
+        assert_eq!(buf.len(), {
+            let mut b = Vec::new();
+            hello.encode(&mut b);
+            b.len() - 2
+        });
+        assert_eq!(one(&buf), Frame::Hello(legacy));
     }
 
     #[test]
     fn small_frames_round_trip() {
-        let mut buf = Vec::new();
-        Welcome {
+        let welcome = Welcome {
+            speaks: Speaks::THIS,
             client: "router",
             version: "0.1.0",
-        }
-        .encode(&mut buf);
-        encode_refuse(&mut buf, "unknown token");
+        };
+        let refuse = Refuse {
+            reason: "unknown token",
+            speaks: Some(Speaks::THIS),
+        };
+        let legacy_refuse = Refuse {
+            reason: "unknown token",
+            speaks: None,
+        };
+        let mut buf = Vec::new();
+        welcome.encode(&mut buf);
+        refuse.encode(&mut buf);
+        legacy_refuse.encode(&mut buf);
         encode_ping(&mut buf);
         assert_eq!(
             frames(&buf),
             vec![
-                Frame::Welcome(Welcome {
-                    client: "router",
-                    version: "0.1.0"
-                }),
-                Frame::Refuse("unknown token"),
+                Frame::Welcome(welcome),
+                Frame::Refuse(refuse),
+                Frame::Refuse(legacy_refuse),
                 Frame::Ping
             ]
         );
@@ -1097,8 +1140,6 @@ mod tests {
         assert!(matches!(frame_len([0, 0, 0, 1]), Err(Error::TooLarge(_))));
         assert_eq!(complete(&[5, 0, 0, 0, 1]), Ok(None));
         assert_eq!(decode(&[]), Err(Error::Empty));
-        assert_eq!(decode(&[0x77]), Err(Error::UnknownType(0x77)));
-        assert_eq!(decode(&[kind::PING, 0]), Err(Error::Trailing(1)));
 
         let mut journal = Journal::new("e".to_owned(), 10);
         journal.set(
@@ -1138,7 +1179,6 @@ mod tests {
             matches!(corrupt(record + 7, 1), Err(Error::Invalid(_))),
             "v4 tail"
         );
-        assert!(matches!(corrupt(1, 0x80), Err(Error::Invalid(_))), "flags");
         // A count larger than what follows.
         let counts = 1 + 1 + 8 + 8 + 2 + 1;
         assert_eq!(corrupt(counts, 2), Err(Error::Truncated));
@@ -1232,5 +1272,170 @@ mod tests {
                 buf.len()
             ),
         );
+    }
+
+    // Frames as an edge or agent of revision 2 wrote them (`fixtures/r2-*.bin`): this side still reads them as long
+    // as it works with revision 2. Raising `OLDEST` past 2 fails to compile here: drop these tests and the fixtures.
+    const _: () = assert!(super::super::OLDEST <= 2);
+
+    fn fixture(name: &str) -> Vec<u8> {
+        let path = format!(
+            "{}/src/edge/fixtures/r2-{name}.bin",
+            env!("CARGO_MANIFEST_DIR")
+        );
+        std::fs::read(&path).unwrap()
+    }
+
+    #[test]
+    fn reads_revision_2_handshakes() {
+        let buf = fixture("hello");
+        let Frame::Hello(h) = one(&buf) else {
+            panic!("not a hello")
+        };
+        assert_eq!(h.speaks, Speaks::LEGACY);
+        assert!(h.enforcing && h.lists && !h.ipv6);
+        assert_eq!((h.epoch, h.seq, h.list_version), ("e1", 42, "lv1"));
+        assert_eq!(
+            (h.token, h.version, h.backend),
+            (
+                "token-0123456789abcdef",
+                "0.1.1",
+                "nftables table inet barbican"
+            )
+        );
+        let buf = fixture("welcome");
+        assert_eq!(
+            one(&buf),
+            Frame::Welcome(Welcome {
+                speaks: Speaks::LEGACY,
+                client: "router",
+                version: "0.1.1"
+            })
+        );
+        let buf = fixture("refuse");
+        assert_eq!(
+            one(&buf),
+            Frame::Refuse(Refuse {
+                reason: "unknown token",
+                speaks: None
+            })
+        );
+        assert_eq!(one(&fixture("ping")), Frame::Ping);
+    }
+
+    #[test]
+    fn reads_revision_2_content() {
+        let buf = fixture("changes");
+        let Frame::Changes(c) = one(&buf) else {
+            panic!("not changes")
+        };
+        assert!(c.full && !c.more);
+        assert_eq!((c.seq, c.now, c.epoch), (43, 1_800_000_000, "e1"));
+        assert_eq!(
+            c.blocks.iter().collect::<Vec<_>>(),
+            vec![
+                EdgeBlock {
+                    net: net("192.0.2.1"),
+                    until: Some(1_800_000_600)
+                },
+                EdgeBlock {
+                    net: net("2001:db8::/48"),
+                    until: None
+                }
+            ]
+        );
+        assert_eq!(
+            c.unblocks.iter().collect::<Vec<_>>(),
+            vec![net("198.51.100.7")]
+        );
+        assert_eq!(
+            c.allows.iter().collect::<Vec<_>>(),
+            vec![net("203.0.113.0/24")]
+        );
+        assert_eq!(
+            c.unallows.iter().collect::<Vec<_>>(),
+            vec![net("2001:db8:1::1")]
+        );
+        let buf = fixture("list");
+        let Frame::List(l) = one(&buf) else {
+            panic!("not a list")
+        };
+        assert_eq!(
+            assemble_list([l]).unwrap(),
+            (
+                "lv2".to_owned(),
+                vec![
+                    net("192.0.2.0/24"),
+                    net("198.51.100.0/24"),
+                    net("2001:db8::/32")
+                ]
+            )
+        );
+        let buf = fixture("status");
+        let Frame::Status(s) = one(&buf) else {
+            panic!("not a status")
+        };
+        assert_eq!(
+            (
+                s.report.blocks,
+                s.report.listed,
+                s.report.dropped.listed.bytes
+            ),
+            (2, 3, 420)
+        );
+        assert_eq!(s.upstreams.len(), 2);
+        assert_eq!(s.extensions.iter().count(), 0);
+    }
+
+    /// What a later revision may add: fields after the known ones, flags, frame types. All skipped.
+    #[test]
+    fn skips_what_later_revisions_add() {
+        let with = |buf: &[u8], extra: &[u8], flag_at: Option<usize>| -> Vec<u8> {
+            let mut b = buf[4..].to_vec();
+            if let Some(at) = flag_at {
+                b[at] |= 0x80;
+            }
+            b.extend_from_slice(extra);
+            b
+        };
+        let mut buf = Vec::new();
+        let hello = Hello {
+            speaks: Speaks {
+                revision: 9,
+                oldest: 3,
+            },
+            enforcing: false,
+            lists: true,
+            ipv6: true,
+            epoch: "e",
+            seq: 1,
+            list_version: "",
+            token: "t",
+            version: "9.0",
+            backend: "b",
+        };
+        hello.encode(&mut buf);
+        // type, revision, oldest, then the flags.
+        let later = with(&buf, &[1, 2, 3, 4], Some(5));
+        assert_eq!(decode(&later), Ok(Frame::Hello(hello)));
+
+        let mut buf = Vec::new();
+        let mut journal = crate::edge::Journal::new("e".to_owned(), 10);
+        journal.set(
+            &[Block {
+                net: net("192.0.2.0/24"),
+                until: None,
+            }],
+            &[],
+            ListRef::default(),
+        );
+        encode_changes(&mut buf, &journal.since("", 0, 0));
+        let plain = decode(&buf[4..]).unwrap();
+        // type, then the flags.
+        let later = with(&buf, &[9; 30], Some(1));
+        assert_eq!(decode(&later), Ok(plain));
+
+        assert_eq!(decode(&[0x77, 1, 2, 3]), Ok(Frame::Unknown(0x77)));
+        assert_eq!(decode(&[kind::PING, 0]), Ok(Frame::Ping));
     }
 }

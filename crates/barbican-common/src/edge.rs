@@ -25,8 +25,129 @@ use serde::{Deserialize, Serialize};
 use crate::net::Net;
 use crate::nft::Block;
 
-/// Bumped on incompatible changes. An agent refuses edges that speak another one, telling them which it speaks.
-pub const PROTOCOL_VERSION: u32 = 2;
+/// The protocol's revision: bumped on every change to it, compatible or not.
+///
+/// What a change may do without breaking older peers: append fields to a frame (receivers ignore bytes past the
+/// fields they know; a status report grows by its extensions), add frame types (ignored by receivers that don't
+/// know them) and add flags (unknown bits are ignored). Whatever a peer must not ignore (a new kind of block, say)
+/// is sent only to peers whose revision has it: [`Speaks::common`] says which that is.
+pub const REVISION: u16 = 3;
+/// The oldest revision of the other side this side works with. A change that removes something or changes what it
+/// means raises it past the revisions it breaks; a change that only adds leaves it.
+///
+/// Revision 2 had no revisions, only a version both sides had to share, and the layout of hellos and welcomes
+/// without `oldest`: an agent still speaks it to edges of that revision (an agent of revision 2 refuses edges of
+/// any other).
+pub const OLDEST: u16 = 2;
+/// What each revision added: what a peer of an older revision goes without, for the warning that says so.
+pub const ADDED: &[(u16, &str)] = &[(
+    3,
+    "telling working version differences from incompatible ones",
+)];
+
+/// The revisions one side speaks: its own, and the oldest of the other side's it works with.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Speaks {
+    pub revision: u16,
+    pub oldest: u16,
+}
+
+/// How two sides' revisions fit together, as one of them sees it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Fit {
+    Same,
+    /// They work together; the peer is older and should be updated.
+    PeerOlder,
+    /// They work together; this side is older and should be updated.
+    PeerNewer,
+    /// The peer is too old for this side: it must be updated.
+    PeerTooOld,
+    /// This side is too old for the peer: it must be updated.
+    PeerTooNew,
+}
+
+impl Speaks {
+    /// This build's.
+    pub const THIS: Self = Self {
+        revision: REVISION,
+        oldest: OLDEST,
+    };
+    /// Revision 2's, which had neither.
+    pub const LEGACY: Self = Self {
+        revision: 2,
+        oldest: 2,
+    };
+
+    #[must_use]
+    pub fn fit(self, peer: Self) -> Fit {
+        if peer.revision < self.oldest {
+            Fit::PeerTooOld
+        } else if self.revision < peer.oldest {
+            Fit::PeerTooNew
+        } else if peer.revision < self.revision {
+            Fit::PeerOlder
+        } else if peer.revision > self.revision {
+            Fit::PeerNewer
+        } else {
+            Fit::Same
+        }
+    }
+
+    /// The revision both speak: what may be sent to the peer.
+    #[must_use]
+    pub fn common(self, peer: Self) -> u16 {
+        self.revision.min(peer.revision)
+    }
+
+    /// What to say to the peer about itself, in the layout its revision reads.
+    #[must_use]
+    pub fn towards(self, peer: Self) -> Self {
+        if peer.revision <= Self::LEGACY.revision {
+            Self::LEGACY
+        } else {
+            self
+        }
+    }
+
+    /// Why the two don't work together, or what the older one goes without when they do; `None` when they speak
+    /// the same revision. `me` and `peer` name the two sides: `"agent"`, `"edge"`.
+    #[must_use]
+    pub fn note(self, peer: Self, me: &str, theirs: &str) -> Option<String> {
+        let (mine, other) = (self.revision, peer.revision);
+        Some(match self.fit(peer) {
+            Fit::Same => return None,
+            Fit::PeerTooOld => format!(
+                "the {theirs} speaks edge protocol revision {other}, this {me} works with {} and later: update the \
+                 {theirs}",
+                self.oldest
+            ),
+            Fit::PeerTooNew => format!(
+                "the {theirs} works with edge protocol revision {} and later, this {me} speaks {mine}: update this \
+                 {me}",
+                peer.oldest
+            ),
+            Fit::PeerOlder => mismatch(other, mine, theirs, me, theirs),
+            Fit::PeerNewer => mismatch(mine, other, me, theirs, me),
+        })
+    }
+}
+
+fn mismatch(older: u16, newer: u16, older_name: &str, newer_name: &str, update: &str) -> String {
+    let missing: Vec<&str> = ADDED
+        .iter()
+        .filter(|(r, _)| *r > older && *r <= newer)
+        .map(|(_, what)| *what)
+        .collect();
+    let mut note = format!(
+        "the {older_name} speaks edge protocol revision {older}, the {newer_name} {newer}: they work together, but \
+         update the {update}"
+    );
+    if !missing.is_empty() {
+        note.push_str(" for: ");
+        note.push_str(&missing.join("; "));
+    }
+    note
+}
 
 /// A block as sent to edges.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -516,5 +637,49 @@ mod tests {
         assert_eq!(parse_list(&body).unwrap(), ("abc".to_owned(), nets));
         assert!(parse_list("198.51.100.0/24\n").is_err());
         assert!(parse_list("# barbican list x\nnope\n").is_err());
+    }
+
+    #[test]
+    fn revisions_fit() {
+        let s = |revision, oldest| Speaks { revision, oldest };
+        let agent = s(5, 3);
+        assert_eq!(agent.fit(s(5, 3)), Fit::Same);
+        // Older, but not older than the agent works with.
+        assert_eq!(agent.fit(s(3, 3)), Fit::PeerOlder);
+        assert_eq!(agent.common(s(3, 3)), 3);
+        assert_eq!(agent.fit(s(2, 2)), Fit::PeerTooOld);
+        // Newer, and still working with this one.
+        assert_eq!(agent.fit(s(7, 4)), Fit::PeerNewer);
+        assert_eq!(agent.common(s(7, 4)), 5);
+        assert_eq!(agent.fit(s(7, 6)), Fit::PeerTooNew);
+        // Both see the same.
+        assert_eq!(s(7, 4).fit(agent), Fit::PeerOlder);
+        assert_eq!(s(7, 6).fit(agent), Fit::PeerTooOld);
+
+        // Revision 2 is answered in its own layout.
+        assert_eq!(Speaks::THIS.towards(Speaks::LEGACY), Speaks::LEGACY);
+        assert_eq!(Speaks::THIS.towards(Speaks::THIS), Speaks::THIS);
+    }
+
+    #[test]
+    fn notes_say_which_side_to_update() {
+        let s = |revision, oldest| Speaks { revision, oldest };
+        assert_eq!(s(5, 3).note(s(5, 3), "agent", "edge"), None);
+        let older = s(REVISION, 2)
+            .note(Speaks::LEGACY, "agent", "edge")
+            .unwrap();
+        assert!(
+            older.contains("work together") && older.ends_with(ADDED[0].1),
+            "{older}"
+        );
+        assert!(older.contains("update the edge"), "{older}");
+        let newer = Speaks::LEGACY
+            .note(s(REVISION, 2), "agent", "edge")
+            .unwrap();
+        assert!(newer.contains("update the agent"), "{newer}");
+        let too_old = s(5, 4).note(s(3, 3), "agent", "edge").unwrap();
+        assert!(too_old.ends_with("update the edge"), "{too_old}");
+        let too_new = s(3, 3).note(s(5, 4), "edge", "agent").unwrap();
+        assert!(too_new.ends_with("update this edge"), "{too_new}");
     }
 }
