@@ -156,7 +156,7 @@ async fn follow(
     feeder.connected();
     let mut body = response.into_body();
     let mut demux = Demux::default();
-    let mut split = crate::lines::Splitter::new(crate::lines::MAX);
+    let mut split = crate::lines::Splitter::new(feeder.max_line());
     // The lines of what was received, `None` for one too long: no more than one frame's worth.
     let mut lines: Vec<Option<String>> = Vec::new();
     loop {

@@ -78,16 +78,16 @@ pub fn seconds(ns: i128) -> i64 {
 /// The biggest answer read: a page of the longest lines, as JSON, fits.
 const MAX_BODY: usize = 128 << 20;
 
-/// Drops the lines too long to parse, and warns about them.
-pub fn too_long(lines: &mut Vec<Line>, store: &str) {
+/// Drops the lines longer than `max_line`, and warns about them.
+pub fn too_long(lines: &mut Vec<Line>, max_line: usize, store: &str) {
     let before = lines.len();
-    lines.retain(|l| l.text.len() <= crate::lines::MAX);
+    lines.retain(|l| l.text.len() <= max_line);
     let dropped = before - lines.len();
     if dropped > 0 {
         tracing::warn!(
             dropped,
             "Skipped lines of {store} longer than {} KiB",
-            crate::lines::MAX / 1024
+            max_line / 1024
         );
     }
 }

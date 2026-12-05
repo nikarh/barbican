@@ -44,6 +44,8 @@ pub struct Config {
     pub docker: Docker,
     #[serde(default)]
     pub exempt: Exempt,
+    #[serde(default)]
+    pub lines: Lines,
     /// Syslog over TCP (and TLS), for sources with `syslog`.
     pub syslog: Option<Receiver>,
     /// What systemd-journal-upload sends, for sources with `journal_remote`.
@@ -172,6 +174,33 @@ impl Default for Docker {
         Self {
             socket: PathBuf::from("/run/docker.sock"),
         }
+    }
+}
+
+/// How lines are read.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Lines {
+    /// The longest line parsed, in KiB: longer ones are skipped. At most [`crate::lines::MAX`].
+    #[serde(default = "max_kib")]
+    pub max_kib: usize,
+}
+
+fn max_kib() -> usize {
+    crate::lines::MAX / 1024
+}
+
+impl Default for Lines {
+    fn default() -> Self {
+        Self { max_kib: max_kib() }
+    }
+}
+
+impl Lines {
+    /// The longest line parsed, in bytes.
+    #[must_use]
+    pub fn max(&self) -> usize {
+        self.max_kib.saturating_mul(1024)
     }
 }
 
@@ -433,6 +462,12 @@ impl Config {
     }
 
     fn validate(&self) -> Result<(), Error> {
+        if !(1..=max_kib()).contains(&self.lines.max_kib) {
+            return Err(Error::Invalid(format!(
+                "lines.max_kib: from 1 to {}",
+                max_kib()
+            )));
+        }
         let mut names = std::collections::HashSet::new();
         for source in &self.sources {
             if !names.insert(source.name.as_str()) {
@@ -647,6 +682,21 @@ mod tests {
                 panic!("{bad} must be refused");
             };
             assert!(message.starts_with("source \"l\": "), "{message}");
+        }
+    }
+
+    #[test]
+    fn the_longest_line_can_be_lowered_only() {
+        assert_eq!(parse("").unwrap().lines.max(), 64 * 1024);
+        assert_eq!(
+            parse("[lines]\nmax_kib = 16").unwrap().lines.max(),
+            16 * 1024
+        );
+        for kib in [0, 65] {
+            let Err(Error::Invalid(e)) = parse(&format!("[lines]\nmax_kib = {kib}")) else {
+                panic!("{kib} KiB taken");
+            };
+            assert_eq!(e, "lines.max_kib: from 1 to 64");
         }
     }
 

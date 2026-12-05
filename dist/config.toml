@@ -49,6 +49,10 @@ socket = "/run/docker.sock"
 [exempt]
 nets = ["10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "100.64.0.0/10", "fc00::/7"]
 
+# The longest line parsed, in KiB (at most 64): longer ones are skipped and warned about.
+# [lines]
+# max_kib = 64
+
 # Listeners other machines send their logs to, for sources with `syslog` or `journal_remote` inputs: syslog over
 # TCP (TLS with cert and key), and what systemd-journal-upload sends. Whoever can send can have addresses banned:
 # `allow` (the senders' addresses), `client_ca` (their certificates' authority) or both are required.

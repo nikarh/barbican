@@ -31,7 +31,7 @@ pub enum LogStore {
 impl LogStore {
     /// The store a source reads; `None` for an input that isn't one.
     #[must_use]
-    pub fn of(input: &Input) -> Option<Self> {
+    pub fn of(input: &Input, max_line: usize) -> Option<Self> {
         // Checked as the configuration was loaded.
         let headers = input.headers().unwrap_or_default();
         Some(match input.clone() {
@@ -39,6 +39,7 @@ impl LogStore {
                 url,
                 query,
                 headers,
+                max_line,
             }),
             Input::Loki {
                 url,
@@ -50,6 +51,7 @@ impl LogStore {
                 query,
                 headers,
                 delay: Duration::from_secs(delay_secs),
+                max_line,
             }),
             Input::Quickwit {
                 url,
@@ -67,6 +69,7 @@ impl LogStore {
                 message,
                 headers,
                 delay: Duration::from_secs(delay_secs),
+                max_line,
             }),
             Input::Docker { .. }
             | Input::File { .. }

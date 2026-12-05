@@ -11,11 +11,11 @@ Part of every line the hub reads is written by whoever it is about: a user name 
 
 Every input, live or in `import`, `replay` and `parse`, splits what it reads into lines the same way:
 
-- **At most 64 KiB of a line is held.** A longer line's bytes are dropped as they arrive, before its end is known, and the line is counted and skipped; the hub warns about it at most once a minute per source. Real log lines are a few hundred bytes; the longest in practice are web requests with long URLs or headers, some KiB.
+- **At most 64 KiB of a line is held**, or less with [`lines.max_kib`](/reference/configuration/#lines). A longer line's bytes are dropped as they arrive, before its end is known, and the line is counted and skipped; the hub warns about it at most once a minute per source. Real log lines are a few hundred bytes; the longest in practice are web requests with long URLs or headers, some KiB, and probes padded on purpose to several KiB.
 - **Bytes that aren't UTF-8 are replaced** (with U+FFFD), and the rest of the line is parsed. A NUL byte is a character like any other.
 - A line ends at a newline; a `\r` before it is dropped.
 
-What an input holds beyond that line:
+What an input holds beyond that line, for the default limit (what is counted in lines here shrinks with a lower one):
 
 | Input | Held |
 | --- | --- |
@@ -50,7 +50,7 @@ No built-in parser uses a regular expression. Each reads its fields in one pass,
 - **Authelia**, **Keycloak**: fields are read in turn, a quoted value whole with its escapes, so a value can't pass for a field after it.
 - **JSON** (Traefik, Authelia, authentik, SuperTokens, Keycloak's JSON): `serde_json` reads it, with its limit of 128 levels of nesting.
 
-Time is in proportion to a line's length at worst, and often less: Traefik doesn't read through a user agent, nor sshd through a user name, so a 64 KiB one costs them what a short one does.
+Time is in proportion to a line's length at worst (a limit of 32 KiB about halves the worst cases above), and often less: Traefik doesn't read through a user agent, nor sshd through a user name, so a 64 KiB one costs them what a short one does.
 
 ## Custom patterns
 

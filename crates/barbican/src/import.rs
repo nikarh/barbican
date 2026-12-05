@@ -42,7 +42,7 @@ pub struct Range {
 #[derive(Debug, Default)]
 pub struct Summary {
     pub lines: u64,
-    /// Without a time, or longer than [`crate::lines::MAX`].
+    /// Without a time, or longer than `lines.max_kib`.
     pub skipped: u64,
     pub hits: u64,
     pub bans: u64,
@@ -60,9 +60,9 @@ struct Lines<R> {
 }
 
 impl<R: std::io::BufRead> Lines<R> {
-    fn new(reader: R) -> Self {
+    fn new(reader: R, max_line: usize) -> Self {
         Self {
-            reader: crate::lines::Reader::new(reader, crate::lines::MAX),
+            reader: crate::lines::Reader::new(reader, max_line),
             next: None,
             spare: String::new(),
             ended: false,
@@ -303,10 +303,13 @@ async fn open(
     let prefilter = Prefilter::new(id, parser, app.rules.subscribe());
     if let Some(path) = &input.path {
         let file = std::fs::File::open(path).map_err(|e| format!("{}: {e}", path.display()))?;
-        let feed = Feed::File(Lines::new(std::io::BufReader::with_capacity(1 << 20, file)));
+        let feed = Feed::File(Lines::new(
+            std::io::BufReader::with_capacity(1 << 20, file),
+            app.config.lines.max(),
+        ));
         return Ok((Reader { source: id, feed }, prefilter, false));
     }
-    let store = LogStore::of(&source.input).ok_or_else(|| {
+    let store = LogStore::of(&source.input, app.config.lines.max()).ok_or_else(|| {
         format!(
             "{} doesn't read a log store: import a file for it, {}:<file>",
             source.name, source.name
@@ -404,7 +407,8 @@ pub async fn history(config: &Config, source: &str, range: Range) -> Result<u64,
         .find(|s| s.name == source)
         .ok_or_else(|| format!("no source {source:?} in the configuration"))?
         .input;
-    let store = LogStore::of(input).ok_or_else(|| format!("{source} doesn't read a log store"))?;
+    let store = LogStore::of(input, config.lines.max())
+        .ok_or_else(|| format!("{source} doesn't read a log store"))?;
     let until = range.until.unwrap_or_else(crate::app::now);
     let history = stores::history(
         Arc::new(store),
@@ -544,7 +548,12 @@ mod tests {
 
     #[tokio::test]
     async fn broken_lines_in_a_file_are_skipped_and_the_rest_imported() {
-        let app = hub(&loki_source("http://127.0.0.1:9")).await;
+        // Lines of more than a KiB are skipped.
+        let app = hub(&format!(
+            "[lines]\nmax_kib = 1\n{}",
+            loki_source("http://127.0.0.1:9")
+        ))
+        .await;
         let time = |at: i64| barbican_common::time::format_rfc3339_nanos(i128::from(at) * SECOND);
         let root = |at: i64, ip: &str| {
             format!(
@@ -556,7 +565,7 @@ mod tests {
         file.extend(root(NOW - 4 * DAY, "198.51.100.40").into_bytes());
         file.extend(b"\r\n\xff\xfe not text\n\0\0\0\n");
         file.extend(format!("{} ", time(NOW - 3 * DAY)).into_bytes());
-        file.extend(vec![b'a'; crate::lines::MAX + 1]);
+        file.extend(vec![b'a'; 1024]);
         file.push(b'\n');
         // The last line without its newline.
         file.extend(root(NOW - 2 * DAY, "198.51.100.41").into_bytes());

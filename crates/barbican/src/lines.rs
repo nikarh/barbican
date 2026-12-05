@@ -37,6 +37,12 @@ impl Splitter {
         }
     }
 
+    /// The longest line kept.
+    #[must_use]
+    pub fn max(&self) -> usize {
+        self.max
+    }
+
     fn append(&mut self, part: &[u8]) {
         if self.dropping {
             return;

@@ -15,10 +15,8 @@ use super::receive::{Connection, Listener, Routes};
 use crate::app::App;
 use crate::config::Receiver;
 
-/// The longest field kept, a message as long as a line. Longer ones (core dumps, say) are read past as they arrive.
-const MAX_FIELD: usize = crate::lines::MAX;
-/// The longest line of a text field kept: its name, `=` and the value.
-const MAX_LINE: usize = MAX_FIELD + 256;
+/// What a text field's line holds besides its value: its name and `=`.
+const NAME: usize = 256;
 const CONTENT_TYPE: &str = "application/vnd.fdo.journal";
 
 /// What a source takes: entries of a host, a unit (`sshd` for `sshd.service`) and a syslog identifier, any left
@@ -59,12 +57,12 @@ pub struct Entry {
     pub unit: Option<String>,
     pub identifier: Option<String>,
     pub message: Option<String>,
-    /// The message was longer than [`MAX_FIELD`], and skipped.
+    /// The message was longer than the reader's limit, and skipped.
     pub too_long: bool,
 }
 
 impl Entry {
-    /// A field longer than [`MAX_FIELD`] was read past.
+    /// A field longer than the reader's limit was read past.
     fn skipped(&mut self, name: &[u8]) {
         if name == b"MESSAGE" {
             self.message = None;
@@ -72,7 +70,7 @@ impl Entry {
         }
     }
 
-    fn set(&mut self, name: &[u8], value: &[u8]) {
+    fn set(&mut self, name: &[u8], value: &[u8], max: usize) {
         let text = || Some(String::from_utf8_lossy(value).into_owned());
         match name {
             b"__REALTIME_TIMESTAMP" => {
@@ -84,7 +82,7 @@ impl Entry {
             b"_HOSTNAME" => self.host = text(),
             b"_SYSTEMD_UNIT" => self.unit = text(),
             b"SYSLOG_IDENTIFIER" => self.identifier = text(),
-            b"MESSAGE" if value.len() > MAX_FIELD => self.skipped(name),
+            b"MESSAGE" if value.len() > max => self.skipped(name),
             b"MESSAGE" => self.message = text(),
             _ => {}
         }
@@ -93,8 +91,10 @@ impl Entry {
 
 /// The export format, read as it arrives: `NAME=text\n` fields, `NAME\n<little-endian u64 length><bytes>\n` ones
 /// (for values with newlines or that aren't text), an empty line after each entry.
-#[derive(Default)]
 pub struct Reader {
+    /// The longest field kept, a message as long as a line. Longer ones (core dumps, say) are read past as they
+    /// arrive.
+    max: usize,
     buffer: Vec<u8>,
     entry: Entry,
     fields: usize,
@@ -116,6 +116,18 @@ enum Skip {
 }
 
 impl Reader {
+    #[must_use]
+    pub fn new(max: usize) -> Self {
+        Self {
+            max,
+            buffer: Vec::new(),
+            entry: Entry::default(),
+            fields: 0,
+            skip: Skip::Nothing,
+            searched: 0,
+        }
+    }
+
     /// Takes the next bytes of the upload; the entries they complete go to `out`.
     pub fn feed(&mut self, mut bytes: &[u8], out: &mut Vec<Entry>) -> Result<(), String> {
         match self.skip {
@@ -150,10 +162,13 @@ impl Reader {
                 .and_then(|r| r.iter().position(|b| *b == b'\n'));
             let Some(newline) = newline.map(|n| from + n) else {
                 self.searched = rest.len();
-                if rest.len() > MAX_LINE {
+                if rest.len() > self.max + NAME {
                     // A text field too long to keep; a field's name is never this long.
                     let Some(equals) = rest.iter().position(|b| *b == b'=') else {
-                        break Err(format!("a field name longer than {MAX_LINE} bytes"));
+                        break Err(format!(
+                            "a field name longer than {} bytes",
+                            self.max + NAME
+                        ));
                     };
                     self.entry.skipped(rest.get(..equals).unwrap_or_default());
                     self.fields += 1;
@@ -175,7 +190,8 @@ impl Reader {
             }
             if let Some(equals) = line.iter().position(|b| *b == b'=') {
                 let (name, value) = line.split_at(equals);
-                self.entry.set(name, value.get(1..).unwrap_or_default());
+                self.entry
+                    .set(name, value.get(1..).unwrap_or_default(), self.max);
                 self.fields += 1;
                 at += newline + 1;
                 continue;
@@ -186,7 +202,7 @@ impl Reader {
             };
             let length = u64::from_le_bytes(*length);
             let value_at = at + newline + 1 + 8;
-            if let Some(length) = usize::try_from(length).ok().filter(|l| *l <= MAX_FIELD) {
+            if let Some(length) = usize::try_from(length).ok().filter(|l| *l <= self.max) {
                 let Some((value, end)) = after.split_at_checked(length) else {
                     break Ok(());
                 };
@@ -195,7 +211,7 @@ impl Reader {
                     Some(b'\n') => {}
                     Some(_) => break Err("a binary field doesn't end with a newline".to_owned()),
                 }
-                self.entry.set(line, value);
+                self.entry.set(line, value, self.max);
                 self.fields += 1;
                 at = value_at + length + 1;
                 continue;
@@ -254,6 +270,7 @@ async fn send(routes: &Routes<Filter>, entries: &mut Vec<Entry>) -> bool {
 
 async fn upload(
     routes: Arc<Routes<Filter>>,
+    max_line: usize,
     request: Request<Incoming>,
     peer: SocketAddr,
 ) -> Result<Response<Full<Bytes>>, Infallible> {
@@ -275,7 +292,7 @@ async fn upload(
         ));
     }
     let mut body = request.into_body();
-    let mut reader = Reader::default();
+    let mut reader = Reader::new(max_line);
     let mut entries = Vec::new();
     while let Some(frame) = body.frame().await {
         let frame = match frame {
@@ -301,9 +318,15 @@ async fn upload(
     Ok(respond(StatusCode::ACCEPTED, "OK."))
 }
 
-async fn connection(routes: Arc<Routes<Filter>>, stream: Connection, peer: SocketAddr) {
-    let service =
-        hyper::service::service_fn(move |request| upload(Arc::clone(&routes), request, peer));
+async fn connection(
+    routes: Arc<Routes<Filter>>,
+    stream: Connection,
+    peer: SocketAddr,
+    max_line: usize,
+) {
+    let service = hyper::service::service_fn(move |request| {
+        upload(Arc::clone(&routes), max_line, request, peer)
+    });
     if let Err(e) = hyper::server::conn::http1::Builder::new()
         .serve_connection(TokioIo::new(stream), service)
         .await
@@ -321,14 +344,14 @@ pub async fn run(app: Arc<App>, receiver: Receiver, routes: Routes<Filter>, name
         }
     };
     super::receive::status(&app, &names, None);
-    serve(listener, routes).await;
+    serve(listener, routes, app.config.lines.max()).await;
 }
 
-async fn serve(listener: Listener, routes: Routes<Filter>) {
+async fn serve(listener: Listener, routes: Routes<Filter>, max_line: usize) {
     let routes = Arc::new(routes);
     listener
         .serve("journal-remote", move |stream, peer| {
-            connection(Arc::clone(&routes), stream, peer)
+            connection(Arc::clone(&routes), stream, peer, max_line)
         })
         .await;
 }
@@ -339,6 +362,11 @@ mod tests {
 
     use super::super::receive::tests::{Pki, failed_root, hit, hub, receiver};
     use super::*;
+
+    /// A limit below the default, as `lines.max_kib` sets one.
+    const MAX_FIELD: usize = 1024;
+    /// The longest text field's line kept.
+    const MAX_LINE: usize = MAX_FIELD + NAME;
 
     async fn listen(
         receiver: Receiver,
@@ -352,7 +380,7 @@ mod tests {
         }
         let listener = Listener::bind(&receiver, "journal-remote").await.unwrap();
         let address = listener.address();
-        tokio::spawn(serve(listener, routes));
+        tokio::spawn(serve(listener, routes, MAX_FIELD));
         (address, rx)
     }
 
@@ -513,7 +541,7 @@ mod tests {
 
     /// The entries of `upload`, fed in pieces of `piece`.
     fn read(upload: &[u8], piece: usize) -> Result<Vec<Entry>, String> {
-        let mut reader = Reader::default();
+        let mut reader = Reader::new(MAX_FIELD);
         let mut out = Vec::new();
         for piece in upload.chunks(piece) {
             reader.feed(piece, &mut out)?;
@@ -546,7 +574,7 @@ mod tests {
             entry(1_800_000_002, "cron.service", "=at the start"),
         ];
         for chunk in [1, 2, 7, upload.len()] {
-            let mut reader = Reader::default();
+            let mut reader = Reader::new(MAX_FIELD);
             let mut out = Vec::new();
             for piece in upload.chunks(chunk) {
                 reader.feed(piece, &mut out).unwrap();
@@ -560,7 +588,7 @@ mod tests {
     fn the_last_entry_counts_without_its_empty_line() {
         let mut upload = export(1_800_000_000, "ssh.service", "x", false);
         upload.pop();
-        let mut reader = Reader::default();
+        let mut reader = Reader::new(MAX_FIELD);
         let mut out = Vec::new();
         reader.feed(&upload, &mut out).unwrap();
         assert_eq!(out, []);
