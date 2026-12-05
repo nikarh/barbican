@@ -121,6 +121,11 @@ export function EdgeCard({ e, now }: { e: EdgeStatus; now: number }) {
               Its firewall can’t be updated: {r.error}
             </Text>
           )}
+          {self?.connected === true && self.error !== null && (
+            <Text fz={13} c="var(--status-bad)" mt={8} style={{ overflowWrap: 'anywhere' }}>
+              It doesn’t take this agent’s changes: {self.error}
+            </Text>
+          )}
           <dl className={status.facts}>
             <Fact label="Firewall">
               {e.enforcing === false

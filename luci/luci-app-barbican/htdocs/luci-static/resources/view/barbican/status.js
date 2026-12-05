@@ -85,9 +85,9 @@ function upstreams(s) {
 		return E('tr', { 'class': 'tr' }, [
 			E('td', { 'class': 'td' }, [ E('strong', {}, u.name), E('br'), E('small', {}, u.url) ]),
 			E('td', { 'class': 'td' }, u.connected
-				? (u.protocol_note
-					? [ E('span', { 'style': 'color:#393' }, _('following')), E('br'), E('small', { 'style': 'color:#b80' }, u.protocol_note) ]
-					: E('span', { 'style': 'color:#393' }, _('following')))
+				? [ E('span', { 'style': 'color:#393' }, _('following')) ]
+					.concat(u.error ? [ E('br'), E('small', { 'style': 'color:#c33' }, u.error) ] : [])
+					.concat(u.protocol_note ? [ E('br'), E('small', { 'style': 'color:#b80' }, u.protocol_note) ] : [])
 				: E('span', { 'style': 'color:#c33' }, u.error || _('not reached yet'))),
 			E('td', { 'class': 'td' }, String(u.blocks)),
 			E('td', { 'class': 'td' }, String(u.allows)),
