@@ -121,6 +121,11 @@
 <td>Seconds between checks whether another program changed the firewall, and writes of the status (with the drop counters)</td>
 </tr>
 <tr>
+<td><code dir="auto">apply_interval_ms</code></td>
+<td><code dir="auto">300</code></td>
+<td>The least time between two updates of the firewall, in milliseconds. A change after a quiet moment is applied at once; the changes that follow within this time are applied together once it has passed, so a burst of bans costs the router a few updates rather than one per ban. Raise it on slow hardware (each update compares everything the agents send with the kernel’s sets); <code dir="auto">0</code> on a fast one</td>
+</tr>
+<tr>
 <td><code dir="auto">status</code></td>
 <td><code dir="auto">/var/run/barbican-edge.json</code> (<code dir="auto">/tmp/barbican-edge.json</code> for ipset)</td>
 <td>The status file, which <code dir="auto">status</code> and the LuCI pages read</td>
