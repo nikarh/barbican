@@ -40,7 +40,7 @@ Routers without a battery-backed clock boot with the wrong time until NTP fixes 
 
 ## The format and its cost
 
-The link uses a compact binary format of length-prefixed messages with fixed-size records: 18 bytes for an address or prefix, 26 for a ban with its end time. A full state of 25 000 bans and 100 000 list prefixes is 2.4 MB and takes under a millisecond to decode. A new ban reaches a router's firewall in about half a second, most of which is the edge waiting briefly to apply changes that arrive together in one go.
+The link uses a compact binary format of length-prefixed messages with fixed-size records: 18 bytes for an address or prefix, 26 for a ban with its end time. A full state of 25 000 bans and 100 000 list prefixes is 2.4 MB and takes under a millisecond to decode. A ban after a quiet moment reaches a router's firewall as soon as the agent decides it: neither side waits for more changes first. Bursts are batched on both sides. The agent sends the changes that follow within `firewall.batch_interval_ms` (200 ms by default, see [the configuration](/reference/configuration/#firewall)) together, and each edge updates its firewall at most every `apply_interval_ms` (300 ms by default, [its configuration](/edge/configuration/)), so a slow router takes a burst in a few updates rather than one per ban. Between updates an edge only takes changes into its copy of the agents' state, which costs next to nothing.
 
 | Message | Direction | Carries |
 | --- | --- | --- |

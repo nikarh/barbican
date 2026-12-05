@@ -38,6 +38,7 @@ config upstream 'office'
 | `state` | `/etc/barbican/state` (`/jffs/barbican/state` for ipset) | Where the state is saved; the lists go next to it, as `<state>.lists` |
 | `persist_interval` | `0` | Also save the state every this many seconds; `0`: only when the agent stops cleanly |
 | `check_interval` | `60` | Seconds between checks whether another program changed the firewall, and writes of the status (with the drop counters) |
+| `apply_interval_ms` | `300` | The least time between two updates of the firewall, in milliseconds. A change after a quiet moment is applied at once; the changes that follow within this time are applied together once it has passed, so a burst of bans costs the router a few updates rather than one per ban. Raise it on slow hardware (each update compares everything the agents send with the kernel's sets); `0` on a fast one |
 | `status` | `/var/run/barbican-edge.json` (`/tmp/barbican-edge.json` for ipset) | The status file, which `status` and the LuCI pages read |
 
 With nftables (`barbican-edge`):

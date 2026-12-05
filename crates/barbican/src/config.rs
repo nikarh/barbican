@@ -110,6 +110,9 @@ pub struct Firewall {
     /// Seconds between checks whether another program changed nftables (one small request each), and between
     /// readings of the drop counters.
     pub check_interval: u64,
+    /// Milliseconds: a change after a quiet moment is applied (and pushed to edges) at once; the changes that
+    /// follow it within this time are applied together when it has passed. 0: each at once.
+    pub batch_interval_ms: u64,
     /// Block IPv6 too. Off, nothing of IPv6 goes into nftables: on a host without IPv6 its country and blocklist
     /// prefixes would only take kernel memory (about as much as IPv4's).
     pub ipv6: bool,
@@ -123,6 +126,7 @@ impl Default for Firewall {
             priority: -190,
             nft: "nft".to_owned(),
             check_interval: 60,
+            batch_interval_ms: 200,
             ipv6: true,
         }
     }
@@ -515,5 +519,6 @@ mod tests {
         assert!(!config.firewall.enabled);
         assert_eq!(config.firewall.table, "barbican");
         assert_eq!(config.firewall.check_interval, 60);
+        assert_eq!(config.firewall.batch_interval_ms, 200);
     }
 }

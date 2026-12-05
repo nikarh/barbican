@@ -79,6 +79,7 @@ Each `[[edge.client]]`:
 | `nft` | `nft` | The nft program, for making the table (elements are changed over netlink) |
 | `ipv6` | `true` | `false`: nothing of IPv6 goes into nftables. Its country and blocklist ranges take about as much kernel memory as IPv4's (roughly 140 bytes each on x86-64, about 8 MB for Africa, Asia and South America), for nothing on a host without IPv6. The agent then computes IPv6 country and blocklist prefixes only once an edge that loads IPv6 connects |
 | `check_interval` | `60` | Seconds between checks whether another program changed nftables, and readings of the drop counters; at least 1 |
+| `batch_interval_ms` | `200` | Milliseconds. A change after a quiet moment (a ban, a lift, an edit of a list) goes into nftables and to the edges at once; the changes that follow within this time wait until it has passed and go together, so a burst costs a few updates rather than one per change. `0`: each at once |
 
 ## geoip
 

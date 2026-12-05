@@ -37,6 +37,9 @@ nft = "nft"
 ipv6 = true
 # Seconds between checks whether another program changed nftables (one small request).
 check_interval = 60
+# Milliseconds: a change after a quiet moment is applied (and sent to edges) at once; the changes that follow within
+# this time are applied together once it has passed.
+batch_interval_ms = 200
 
 # Country and ASN databases in the MaxMind DB format. With download = true, DB-IP's free "Lite" databases
 # (CC BY 4.0, https://db-ip.com) are downloaded to these paths when missing, and again once a month.
