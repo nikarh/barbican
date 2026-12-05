@@ -6,7 +6,6 @@
 //! checks the password, so a request that got 401 had it wrong. On a route without authentication the name is the
 //! one in the request's URL (`GET http://name@host/`): anyone can write it.
 
-use std::borrow::Cow;
 use std::net::IpAddr;
 
 use serde::Deserialize;
@@ -91,17 +90,6 @@ fn dash(s: &str) -> Option<&str> {
     (!s.is_empty() && s != "-").then_some(s)
 }
 
-/// The text of a field: the line's own when it had no escapes, otherwise a copy in `buffer`.
-fn text<'s>(field: Option<super::Text<'s>>, buffer: &'s mut String) -> Option<&'s str> {
-    match field?.0 {
-        Cow::Borrowed(s) => Some(s),
-        Cow::Owned(s) => {
-            *buffer = s;
-            Some(buffer.as_str())
-        }
-    }
-}
-
 impl Traefik {
     pub fn parse<'s>(&'s mut self, line: &'s str) -> Option<(IpAddr, Event<'s>)> {
         if line.starts_with('{') {
@@ -171,15 +159,15 @@ impl Traefik {
         Some((
             ip,
             Event::Http(Http {
-                method: text(parsed.RequestMethod, method).unwrap_or(""),
-                path: text(parsed.RequestPath, path).unwrap_or(""),
+                method: super::text(parsed.RequestMethod, method).unwrap_or(""),
+                path: super::text(parsed.RequestPath, path).unwrap_or(""),
                 status,
-                host: text(parsed.RequestHost, host).and_then(dash),
+                host: super::text(parsed.RequestHost, host).and_then(dash),
                 routed: Some(routed),
                 // The host says it.
                 router: None,
-                user_agent: text(parsed.user_agent, agent).and_then(dash),
-                user: text(parsed.ClientUsername, user).and_then(dash),
+                user_agent: super::text(parsed.user_agent, agent).and_then(dash),
+                user: super::text(parsed.ClientUsername, user).and_then(dash),
             }),
         ))
     }

@@ -1,6 +1,6 @@
 ---
 title: Sources and parsers
-description: Where Barbican reads logs from (Docker, files, the journal, VictoriaLogs, Loki, Quickwit, syslog and journal uploads from other machines), the parsers for Traefik, sshd, Authelia, Keycloak, authentik and SuperTokens, and a regular expression for any other log.
+description: Where Barbican reads logs from (Docker, files, the journal, VictoriaLogs, Loki, Quickwit, syslog and journal uploads from other machines), the parsers for Traefik, nginx, Caddy, HAProxy, sshd, Authelia, Keycloak, authentik and SuperTokens, and a regular expression for any other log.
 sidebar:
   order: 1
 ---
@@ -10,7 +10,7 @@ A source is one log: a name, a parser, and one input. Inputs and parsers are ind
 ```toml title="/etc/barbican/config.toml"
 [[source]]
 name = "traefik"          # shown in the UI; rules can be limited to sources
-parser = "traefik"        # traefik, sshd, authelia, keycloak, authentik, supertokens, or regex
+parser = "traefik"        # traefik, nginx, caddy, haproxy, sshd, authelia, keycloak, authentik, supertokens, or regex
 docker = { container = "traefik" }
 # or: file = { path = "/var/log/nginx/access.log" }
 # or: journald = { unit = "sshd.service" }        (or identifier = "sshd")
@@ -115,7 +115,7 @@ A parser turns a line into an event, or skips it. The kinds of events are:
 
 | Kind | From | Rules can match |
 | --- | --- | --- |
-| HTTP request | Traefik, regex | method, path, status, host, user agent, whether the proxy had a route, the user name the proxy logged |
+| HTTP request | Traefik, nginx, Caddy, HAProxy, regex | method, path, status, host, user agent, whether the proxy had a route, the user name the proxy logged |
 | Failed login | sshd, Authelia, Keycloak, authentik, SuperTokens, regex | user name |
 | Successful login | sshd, Authelia, Keycloak, authentik, SuperTokens, regex | user name; a trust rule makes the address [trusted](/guides/rules/#trust) |
 | Unknown user | sshd, Keycloak, authentik, regex | user name |
@@ -152,6 +152,57 @@ entryPoints:
     http:
       maxHeaderBytes: 49152   # with the hub's default lines.max_kib = 64
 ```
+
+### nginx
+
+nginx's access log in the `combined` format, or in one that adds fields after it, as the `main` format of nginx's own configuration and of its container image does (`"$http_x_forwarded_for"`, which isn't read). A format that changes or reorders the first fields isn't read: give such a log a [regex](#a-log-without-a-parser).
+
+```nginx title="nginx.conf"
+http {
+    access_log /var/log/nginx/access.log combined;
+}
+```
+
+The log has neither the request's host nor a route, so rules can't tell services apart, the default rule **No known host** has nothing to go on, and [trust rules of HTTP requests](/guides/rules/#trusting-basic-authentication), which must name a host, never match. The user name is the one the client sent for basic authentication, logged whether or not it was right, as with Traefik. nginx escapes quotes and the bytes it doesn't print (`\x22`); text is kept as nginx wrote it. A request line that isn't HTTP (a TLS handshake sent to a plain port, garbage) is its method, which the default rule **Unusual methods** bans; an empty one, a client that sent nothing before the timeout, is skipped.
+
+The address is `$remote_addr`: behind another proxy or a CDN, set it from that proxy's header with the [realip module](https://nginx.org/en/docs/http/ngx_http_realip_module.html) (`set_real_ip_from` the proxy's addresses, `real_ip_header X-Forwarded-For`).
+
+nginx takes a request line and each header up to `large_client_header_buffers` (8 KiB by default) and writes a byte it escapes as four, so a padded request makes a line of up to about 150 KiB, which the hub skips. `large_client_header_buffers 4 3k;` keeps lines of the `main` format under 64 KiB, but refuses (400 or 414) a request whose line, or any one header, cookies included, is longer than 3 KiB.
+
+### Caddy
+
+Caddy's access log, as JSON (its default format): the lines of the `http.log.access` logger, which the `log` directive of a site turns on.
+
+```text title="Caddyfile"
+app.example.com {
+    log
+    reverse_proxy app:8080
+}
+```
+
+The address is `client_ip`: the peer, or, from a proxy in the server's [`trusted_proxies`](https://caddyserver.com/docs/caddyfile/options#trusted-proxies), the client it forwarded for (Caddy before 2.7 logs only the peer, `remote_ip`). Rules have the host (without its port) and the user agent. The user name is the one Caddy's `basic_auth` (or another authentication handler) accepted: a request answered 401 has none. A request no handler answered (`NOP`, an empty 200 to the client) counts as a 200. Caddy has no notion of an unknown host in its log: a request for a host it doesn't serve isn't logged by any site.
+
+Caddy takes 1 MiB of headers by default and logs them all (cookies and credentials redacted), JSON writing a byte that isn't UTF-8 as six (`\ufffd`): a padded request makes a line of several MiB, which the hub skips. The global option `servers { max_header_size 6KiB }` keeps lines under 64 KiB (Go takes 4 KiB more than it says), but refuses a request whose headers, cookies included, are longer.
+
+### HAProxy
+
+HAProxy's HTTP log (`option httplog`, or `option httpslog`), with or without a syslog prefix:
+
+```text title="haproxy.cfg"
+global
+    log stdout format raw local0    # or a syslog server
+
+defaults
+    mode http
+    log global
+    option httplog
+```
+
+The log has no host, no user agent and no user name: the headers HAProxy captures (`capture request header`) are only told apart by the configuration, so they are passed over. Rules see the backend in the host's place, as Traefik's router (`^app$`); a request the frontend answered itself (`http-request deny`, a redirect) has none. A request HAProxy couldn't read is logged as `<BADREQ>`, without what it was: garbage, headers over its buffer (431), and clients that left or were too slow (`CR--`) look the same, so these are skipped. With `option dontlognull`, connections that sent nothing aren't logged at all.
+
+The address is the connection's: behind another proxy or a CDN, take it from that proxy's header, only for connections from the proxy: `http-request set-src hdr(x-forwarded-for) if { src 192.0.2.0/24 }`.
+
+HAProxy holds a request's line and headers in one buffer, `tune.bufsize` (16 KiB), and encodes a quote in the request as three bytes (`#22`): with the default buffer and short captures, its lines stay under 64 KiB.
 
 ### sshd
 

@@ -28,7 +28,7 @@ Each part is an interface with a few implementations today:
 | Part | Today |
 | --- | --- |
 | Log inputs | Docker API, files (followed across rotation), the systemd journal, VictoriaLogs, Loki and Quickwit queries, syslog over TCP/TLS, systemd-journal-upload |
-| Parsers | Traefik, OpenSSH, Authelia, Keycloak, authentik, SuperTokens, regular expressions |
+| Parsers | Traefik, nginx, Caddy, HAProxy, OpenSSH, Authelia, Keycloak, authentik, SuperTokens, regular expressions |
 | Lists | Countries and continents (DB-IP), Spamhaus DROP, FireHOL level 1, blocklist.de, Tor exits, Cloudflare's ranges (to allow), any URL |
 | Firewalls | nftables on Linux servers and OpenWrt; iptables with ipset on firmware without nftables (Asuswrt-Merlin) |
 | Packages | Debian, Arch, static binaries (x86_64, aarch64); OpenWrt with LuCI pages (armv7, aarch64, x86_64); the hub as a container image |

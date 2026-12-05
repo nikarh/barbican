@@ -33,7 +33,7 @@ barbican --version
 | `-h`, `--help` | The help |
 
 - **Running**: the hub logs to standard error, at the `info` level unless `RUST_LOG` says otherwise (`RUST_LOG=debug`, or per module). Under systemd (`journalctl -u barbican`) it tells systemd it is ready once its state is loaded and handed to the edges' journal. It never changes the firewall; `--dry-run`, from when it did, is refused.
-- **`parse`**: parsers `traefik`, `sshd`, `authelia`, `keycloak`, `authentik`, `supertokens`. Prints the address, the kind of event and what happened for each line understood, and how many were. See [Checking a parser](/guides/import/#checking-a-parser).
+- **`parse`**: parsers `traefik`, `nginx`, `caddy`, `haproxy`, `sshd`, `authelia`, `keycloak`, `authentik`, `supertokens`. Prints the address, the kind of event and what happened for each line understood, and how many were. See [Checking a parser](/guides/import/#checking-a-parser).
 - **`replay`**, **`import`** and **`history`**: see [Importing old logs](/guides/import/) and [From a log store](/guides/import/#from-a-log-store).
 - **`edge-fingerprint`**: reads the certificate the hub made on its first start with `[edge]`; it doesn't make one.
 - **`healthcheck`**: the image's healthcheck: asks the UI's `/healthz`, which answers anyone, over plain HTTP (the image has no curl). See [In a container](/install/container/).

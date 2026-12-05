@@ -67,8 +67,8 @@ nets = ["10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "100.64.0.0/10", "fc00:
 # listen = "0.0.0.0:19532"
 # allow = ["192.0.2.0/24"]
 
-# Logs to read. Each source has a name, a parser (traefik, sshd, authelia, keycloak, authentik, supertokens or
-# regex) and one input:
+# Logs to read. Each source has a name, a parser (traefik, nginx, caddy, haproxy, sshd, authelia, keycloak,
+# authentik, supertokens or regex) and one input:
 # docker = { container = "..." }, file = { path = "..." }, journald = { unit = "..." },
 # victorialogs = { url = "...", query = "..." }, loki = { url = "...", query = "..." } or
 # quickwit = { url = "...", index = "...", query = "..." }: their other settings are in

@@ -282,6 +282,12 @@ pub struct Source {
 pub enum ParserKind {
     /// Traefik's access log, in the common log format or as JSON.
     Traefik,
+    /// nginx's access log, in the `combined` format or one that adds fields after it.
+    Nginx,
+    /// Caddy's access log, as JSON.
+    Caddy,
+    /// HAProxy's HTTP log (`option httplog` or `httpslog`).
+    Haproxy,
     /// OpenSSH's sshd.
     Sshd,
     /// Authelia.
@@ -297,8 +303,11 @@ pub enum ParserKind {
 
 impl ParserKind {
     /// The built-in parsers, by name.
-    pub const BUILTIN: [(&str, Self); 6] = [
+    pub const BUILTIN: [(&str, Self); 9] = [
         ("traefik", Self::Traefik),
+        ("nginx", Self::Nginx),
+        ("caddy", Self::Caddy),
+        ("haproxy", Self::Haproxy),
         ("sshd", Self::Sshd),
         ("authelia", Self::Authelia),
         ("keycloak", Self::Keycloak),
