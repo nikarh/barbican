@@ -378,7 +378,10 @@ async fn continue_after(
             Input::VictoriaLogs { .. } | Input::Loki { .. } | Input::Quickwit { .. } => {
                 cursors.push((&s.name, (i128::from(at + 1) * SECOND).to_string()));
             }
-            Input::File { .. } | Input::Journald { .. } => {}
+            Input::File { .. }
+            | Input::Journald { .. }
+            | Input::Syslog { .. }
+            | Input::JournalRemote { .. } => {}
         }
     }
     let mut conn = app.db.pool.acquire().await.map_err(|e| e.to_string())?;

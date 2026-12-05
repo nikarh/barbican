@@ -68,7 +68,11 @@ impl LogStore {
                 headers,
                 delay: Duration::from_secs(delay_secs),
             }),
-            Input::Docker { .. } | Input::File { .. } | Input::Journald { .. } => return None,
+            Input::Docker { .. }
+            | Input::File { .. }
+            | Input::Journald { .. }
+            | Input::Syslog { .. }
+            | Input::JournalRemote { .. } => return None,
         })
     }
 }

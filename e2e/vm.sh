@@ -116,6 +116,7 @@ packages:
   - python3
   - socat
   - sqlite3
+  - systemd-journal-remote
 runcmd:
   - curl -fsSL https://get.docker.com | sh
   - usermod -aG docker debian

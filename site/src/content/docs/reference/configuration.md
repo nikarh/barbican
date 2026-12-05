@@ -102,6 +102,28 @@ DB-IP's databases are licensed under [CC BY 4.0](https://creativecommons.org/lic
 
 Setting `nets` replaces the default list: keep the private ranges in it.
 
+## syslog, journal_remote
+
+Listeners that other machines send their logs to: `[syslog]` takes syslog over TCP (RFC 6587; RFC 5424 or RFC 3164 messages), in TLS with `cert` and `key` (RFC 5425); `[journal_remote]` takes what `systemd-journal-upload` sends, over HTTP, or HTTPS with `cert` and `key`. Sources read them with `syslog` and `journal_remote` inputs; a listener without such sources isn't started. See [Receivers](/guides/sources/#receivers).
+
+```toml
+[syslog]
+listen = "0.0.0.0:6514"
+cert = "/etc/barbican/receiver.pem"
+key = "/etc/barbican/receiver.key"
+client_ca = "/etc/barbican/senders-ca.pem"
+allow = ["192.0.2.0/24"]
+```
+
+| Setting | Default | |
+| --- | --- | --- |
+| `listen` | | The TCP address. 6514 is syslog over TLS's port, 19532 journal-remote's |
+| `cert`, `key` | none | The TLS certificate (PEM, with its chain) and key. Without them the listener is plain TCP, and anyone on the way can read and change what is sent |
+| `client_ca` | none | Senders must present a certificate signed by one of these authorities (PEM). Needs `cert` and `key` |
+| `allow` | none | The addresses senders may connect from; others are hung up on before anything is read |
+
+Whoever can send lines can have addresses banned (not exempt or allow-listed ones), so `allow`, `client_ca` or both are required. With both, a sender needs both.
+
 ## source
 
 `[[source]]` tables, one per log. See [Sources and parsers](/guides/sources/).
@@ -112,4 +134,4 @@ Setting `nets` replaces the default list: keep the private ranges in it.
 | `parser` | `traefik`, `sshd`, `authelia`, `keycloak`, `authentik`, `supertokens` or `regex` (see [Sources and parsers](/guides/sources/#parsers)) |
 | `pattern` | With `parser = "regex"` only: the regular expression, with the named group `ip` and others |
 | `kind` | With `parser = "regex"` only: `http`, `auth_failure`, `auth_success`, `invalid_user` or `probe` |
-| one input | `docker = { container = "..." }`, `file = { path = "..." }`, `journald = { unit = "..." }` (or `identifier = "..."`), `victorialogs = { url = "...", query = "..." }`, `loki = { url = "...", query = "..." }` or `quickwit = { url = "...", index = "...", query = "..." }`; the log stores' other settings (`headers`, `delay_secs`, `timestamp`, `message`) are in [Log stores](/guides/sources/#log-stores) |
+| one input | `docker = { container = "..." }`, `file = { path = "..." }`, `journald = { unit = "..." }` (or `identifier = "..."`), `victorialogs = { url = "...", query = "..." }`, `loki = { url = "...", query = "..." }`, `quickwit = { url = "...", index = "...", query = "..." }`, `syslog = { host = "...", app = "..." }` or `journal_remote = { host = "...", unit = "..." }` (or `identifier = "..."`); the log stores' other settings (`headers`, `delay_secs`, `timestamp`, `message`) are in [Log stores](/guides/sources/#log-stores), the receivers' filters in [Receivers](/guides/sources/#receivers) |

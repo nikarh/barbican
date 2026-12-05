@@ -27,7 +27,7 @@ Each part is an interface with a few implementations today:
 
 | Part | Today |
 | --- | --- |
-| Log inputs | Docker API, files (followed across rotation), the systemd journal, VictoriaLogs, Loki and Quickwit queries |
+| Log inputs | Docker API, files (followed across rotation), the systemd journal, VictoriaLogs, Loki and Quickwit queries, syslog over TCP/TLS, systemd-journal-upload |
 | Parsers | Traefik, OpenSSH, Authelia, Keycloak, authentik, SuperTokens, regular expressions |
 | Lists | Countries and continents (DB-IP), Spamhaus DROP, FireHOL level 1, blocklist.de, Tor exits, Cloudflare's ranges (to allow), any URL |
 | Firewalls | nftables on Linux servers and OpenWrt; iptables with ipset on firmware without nftables (Asuswrt-Merlin) |

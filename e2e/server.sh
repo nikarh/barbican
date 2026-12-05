@@ -664,6 +664,89 @@ cp /tmp/config-before-stores.toml /etc/barbican/config.toml
 systemctl restart barbican
 docker rm -f e2e-vlogs e2e-loki e2e-quickwit >/dev/null
 
+say "receivers (syslog over TLS, systemd-journal-upload)"
+# An authority, the hub's certificate for localhost, and a sender's.
+pki=/etc/barbican/receivers
+rm -rf "${pki}" && mkdir -p "${pki}"
+(
+  cd "${pki}"
+  openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -keyout ca.key -out ca.pem -days 2 \
+    -subj /CN=e2e-ca -addext basicConstraints=critical,CA:TRUE -addext keyUsage=critical,keyCertSign 2>/dev/null
+  for name in hub sender; do
+    openssl req -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -keyout "${name}.key" -out "${name}.csr" \
+      -subj "/CN=${name}" 2>/dev/null
+  done
+  openssl x509 -req -in hub.csr -CA ca.pem -CAkey ca.key -out hub.pem -days 2 \
+    -extfile <(printf 'subjectAltName=DNS:localhost\nextendedKeyUsage=serverAuth\n') 2>/dev/null
+  openssl x509 -req -in sender.csr -CA ca.pem -CAkey ca.key -out sender.pem -days 2 \
+    -extfile <(printf 'extendedKeyUsage=clientAuth\n') 2>/dev/null
+  chmod 0644 ./*
+)
+cp /etc/barbican/config.toml /tmp/config-before-receivers.toml
+cat >>/etc/barbican/config.toml <<EOF2
+
+[syslog]
+listen = "127.0.0.1:6514"
+cert = "${pki}/hub.pem"
+key = "${pki}/hub.key"
+client_ca = "${pki}/ca.pem"
+
+[journal_remote]
+listen = "127.0.0.1:19532"
+allow = ["127.0.0.1/32"]
+
+[[source]]
+name = "syslog"
+parser = "sshd"
+syslog = { app = "e2e-sys" }
+
+[[source]]
+name = "uploaded"
+parser = "sshd"
+journal_remote = { identifier = "e2e-remote" }
+EOF2
+# The package's own receiver would take the port.
+systemctl disable --now systemd-journal-remote.socket systemd-journal-remote.service >/dev/null 2>&1 || true
+systemctl restart barbican
+wait_until 20 stores_read 's["syslog"]["connected"] and s["uploaded"]["connected"]' || true
+send_syslog() { # <address> [with a certificate]: a failed root login over TLS, as RFC 5424 framed by its length
+  python3 - "$@" <<'EOF2' || true
+import socket, ssl, sys
+ctx = ssl.create_default_context(cafile="/etc/barbican/receivers/ca.pem")
+if len(sys.argv) > 2:
+    ctx.load_cert_chain("/etc/barbican/receivers/sender.pem", "/etc/barbican/receivers/sender.key")
+msg = f"<38>1 - e2e-host e2e-sys - - - Failed password for root from {sys.argv[1]} port 4242 ssh2".encode()
+with socket.create_connection(("127.0.0.1", 6514)) as s, ctx.wrap_socket(s, server_hostname="localhost") as t:
+    t.sendall(str(len(msg)).encode() + b" " + msg)
+EOF2
+}
+send_syslog 192.0.2.51
+send_syslog 192.0.2.52 certificate
+if wait_until 15 banned 192.0.2.52; then pass "syslog over TLS from a sender with a certificate bans"; else fail "syslog: $(${RPC} overview.get)"; fi
+if ! banned 192.0.2.51; then pass "a sender without a certificate isn't heard"; else fail "a sender without a certificate got through"; fi
+# A container's log through Docker's syslog driver.
+docker run --rm --log-driver syslog --log-opt syslog-address=tcp+tls://localhost:6514 \
+  --log-opt syslog-format=rfc5424micro --log-opt tag=e2e-sys \
+  --log-opt syslog-tls-ca-cert="${pki}/ca.pem" --log-opt syslog-tls-cert="${pki}/sender.pem" \
+  --log-opt syslog-tls-key="${pki}/sender.key" \
+  alpine:3 echo "Failed password for root from 192.0.2.53 port 4242 ssh2" >/dev/null 2>&1 || true
+if wait_until 15 banned 192.0.2.53; then pass "and so does Docker's syslog driver"; else fail "Docker's syslog driver: $(${RPC} overview.get)"; fi
+# systemd-journal-upload following this host's journal.
+printf '[Upload]\nURL=http://127.0.0.1:19532\n' >/etc/systemd/journal-upload.conf
+systemctl restart systemd-journal-upload
+logger -t e2e-remote "Failed password for root from 192.0.2.54 port 4242 ssh2"
+if wait_until 30 banned 192.0.2.54; then pass "a journal entry systemd-journal-upload sends bans"; else fail "journal upload: $(journalctl -u systemd-journal-upload -n 5 --no-pager)"; fi
+logger -t e2e-other "Failed password for root from 192.0.2.55 port 4242 ssh2"
+logger -t e2e-remote "Failed password for root from 192.0.2.56 port 4242 ssh2"
+if wait_until 30 banned 192.0.2.56 && ! banned 192.0.2.55; then
+  pass "as it follows the journal, of the identifier the source takes only"
+else
+  fail "journal upload, following: $(${RPC} overview.get)"
+fi
+systemctl stop systemd-journal-upload
+cp /tmp/config-before-receivers.toml /etc/barbican/config.toml
+systemctl restart barbican
+
 say "an ipset edge (iptables, as on Asuswrt-Merlin)"
 # The edge on this host steps aside: what blocks now is barbican-edge-ipset, through iptables-legacy and ipset.
 command -v ipset >/dev/null || DEBIAN_FRONTEND=noninteractive apt-get install -y -qq ipset >/dev/null

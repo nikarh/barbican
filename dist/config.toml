@@ -49,12 +49,27 @@ socket = "/run/docker.sock"
 [exempt]
 nets = ["10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "100.64.0.0/10", "fc00::/7"]
 
+# Listeners other machines send their logs to, for sources with `syslog` or `journal_remote` inputs: syslog over
+# TCP (TLS with cert and key), and what systemd-journal-upload sends. Whoever can send can have addresses banned:
+# `allow` (the senders' addresses), `client_ca` (their certificates' authority) or both are required.
+# [syslog]
+# listen = "0.0.0.0:6514"
+# cert = "/etc/barbican/receiver.pem"
+# key = "/etc/barbican/receiver.key"
+# client_ca = "/etc/barbican/senders-ca.pem"
+# allow = ["192.0.2.0/24"]
+#
+# [journal_remote]
+# listen = "0.0.0.0:19532"
+# allow = ["192.0.2.0/24"]
+
 # Logs to read. Each source has a name, a parser (traefik, sshd, authelia, keycloak, authentik, supertokens or
 # regex) and one input:
 # docker = { container = "..." }, file = { path = "..." }, journald = { unit = "..." },
 # victorialogs = { url = "...", query = "..." }, loki = { url = "...", query = "..." } or
 # quickwit = { url = "...", index = "...", query = "..." }: their other settings are in
-# https://barbican.arhipov.net/guides/sources/#log-stores
+# https://barbican.arhipov.net/guides/sources/#log-stores; or what the listeners above receive:
+# syslog = { host = "...", app = "..." } or journal_remote = { host = "...", unit = "..." } (or identifier = "...")
 
 [[source]]
 name = "traefik"

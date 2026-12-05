@@ -17,11 +17,14 @@ use crate::signal::Hit;
 
 mod docker;
 mod file;
+mod journal_remote;
 mod journald;
 pub mod loki;
 pub mod pull;
 mod quickwit;
+mod receive;
 pub mod stores;
+mod syslog;
 mod victorialogs;
 
 /// Cursors are saved at most this often.
@@ -225,11 +228,27 @@ fn describe(input: &Input) -> String {
         Input::Quickwit {
             url, index, query, ..
         } => format!("quickwit: {url} {index} {query}"),
+        Input::Syslog { host, app } => format!(
+            "syslog: {} {}",
+            host.as_deref().unwrap_or("any host"),
+            app.as_deref().unwrap_or("any app")
+        ),
+        Input::JournalRemote {
+            host,
+            unit,
+            identifier,
+        } => format!(
+            "journal-remote: {} {}",
+            host.as_deref().unwrap_or("any host"),
+            unit.as_deref().or(identifier.as_deref()).unwrap_or("all")
+        ),
     }
 }
 
 /// Starts every configured source.
 pub fn start(app: &Arc<App>, tx: &mpsc::Sender<Hit>) -> Result<(), crate::parse::Error> {
+    let mut syslog = (receive::Routes::default(), Vec::new());
+    let mut journal = (receive::Routes::default(), Vec::new());
     for (index, source) in app.config.sources.iter().enumerate() {
         let parser = Parser::for_source(source)?;
         let parser_name = format!("{:?}", source.parser).to_lowercase();
@@ -277,7 +296,42 @@ pub fn start(app: &Arc<App>, tx: &mpsc::Sender<Hit>) -> Result<(), crate::parse:
                     tokio::spawn(pull::run(feeder, store));
                 }
             }
+            Input::Syslog { host, app } => {
+                syslog.0.add(syslog::Filter { host, app }, feeder);
+                syslog.1.push(source.name.clone());
+            }
+            Input::JournalRemote {
+                host,
+                unit,
+                identifier,
+            } => {
+                journal.0.add(
+                    journal_remote::Filter {
+                        host,
+                        unit,
+                        identifier,
+                    },
+                    feeder,
+                );
+                journal.1.push(source.name.clone());
+            }
         }
+    }
+    // A receiver without sources isn't started: what it would receive would go nowhere.
+    if let Some(receiver) = app.config.syslog.clone()
+        && !syslog.0.is_empty()
+    {
+        tokio::spawn(syslog::run(Arc::clone(app), receiver, syslog.0, syslog.1));
+    }
+    if let Some(receiver) = app.config.journal_remote.clone()
+        && !journal.0.is_empty()
+    {
+        tokio::spawn(journal_remote::run(
+            Arc::clone(app),
+            receiver,
+            journal.0,
+            journal.1,
+        ));
     }
     Ok(())
 }
