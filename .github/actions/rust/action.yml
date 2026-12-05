@@ -1,0 +1,42 @@
+name: Rust
+description: >-
+  The toolchain of rust-toolchain.toml with every target the workflows build for, and a cache of the build's
+  dependencies. Both are restored in every job but saved only from main: a pull request's copies would crowd main's
+  out of the repository's cache, and every job of main shares the one toolchain.
+inputs:
+  build:
+    description: >-
+      The build cache's key: jobs that build the same targets with the same profile share it (the CI packages and the
+      release's x86_64 glibc hub, say), and only they.
+    required: true
+runs:
+  using: composite
+  steps:
+    - id: toolchain
+      shell: bash
+      run: |
+        channel=$(sed -n 's/^channel *= *"\(.*\)"/\1/p' rust-toolchain.toml)
+        echo "dir=$HOME/.rustup/toolchains/${channel}-x86_64-unknown-linux-gnu" >>"$GITHUB_OUTPUT"
+        echo "key=rustup-${channel}-${ImageOS}-${ImageVersion}-${{ hashFiles('scripts/ci-toolchain.sh') }}" >>"$GITHUB_OUTPUT"
+    - id: restore
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: |
+          ${{ steps.toolchain.outputs.dir }}
+          ~/.rustup/update-hashes
+        key: ${{ steps.toolchain.outputs.key }}
+    - shell: bash
+      run: scripts/ci-toolchain.sh
+    - if: steps.restore.outputs.cache-hit != 'true' && github.ref == 'refs/heads/main'
+      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: |
+          ${{ steps.toolchain.outputs.dir }}
+          ~/.rustup/update-hashes
+        key: ${{ steps.toolchain.outputs.key }}
+    # cargo-zigbuild's linker wrappers are in every crate's fingerprint, and their path changes with the tools in
+    # mise.toml: a cache from other tools would be restored as a full match, rebuilt from scratch and never saved.
+    - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      with:
+        shared-key: ${{ inputs.build }}-${{ hashFiles('mise.toml') }}
+        save-if: ${{ github.ref == 'refs/heads/main' }}

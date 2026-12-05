@@ -5,7 +5,7 @@ git-cliff = "2.14.2"
 cargo-deny = "0.20.2"
 # Static (musl) builds for any Linux and for routers, C code (the bundled SQLite) included.
 zig = "0.17.1"
-# Packages (.deb, Arch Linux) of the agent.
+# Packages (.deb, Arch Linux) of the hub and the edge.
 nfpm = "2.48.0"
 # Its release binary: `cargo:` would compile it wherever it is missing.
 "github:rust-cross/cargo-zigbuild" = "0.24.1"
