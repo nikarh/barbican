@@ -335,6 +335,6 @@ The hub's unit runs it as its own user (`DynamicUser`), without any capability:
 
 - **journald** sources work as they are: the unit puts the hub in the `systemd-journal` group.
 - **file** sources need the file to be readable by others, or a group the hub is in (`SupplementaryGroups=` in a drop-in for the unit).
-- **docker** sources need the Docker API. Membership of the `docker` group is root on the host; rather give Barbican a read-only socket proxy that allows container inspection and logs, and point `docker.socket` at it (a unix socket the hub may read).
+- **docker** sources need the Docker API. Membership of the `docker` group is root on the host; rather give Barbican a read-only socket proxy and point `docker.socket` at it (a unix socket the hub may read). With Docker 23 or later it needs only `GET /containers/<name>/logs`, for the containers its sources name: the response says whether the log is a raw stream (a container with a TTY) or multiplexed. An older Docker doesn't, so the hub then also inspects the container for its TTY setting (`GET /containers/<name>/json`), which shows all of the container's configuration, its environment included.
 - **victorialogs**, **loki** and **quickwit** sources need the store's HTTP API to be reachable from the host.
 - **syslog** and **journal_remote** sources need the senders to reach the listener, and the hub to read `cert`, `key` and `client_ca`. A port below 1024 would need a capability the hub hasn't got: 6514 and 19532 don't.
