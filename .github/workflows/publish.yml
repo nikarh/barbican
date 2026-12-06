@@ -197,7 +197,8 @@ jobs:
           ref: ${{ env.TAG }}
       - uses: ./.github/actions/rust
         with:
-          build: edge-${{ matrix.name }}
+          build: edge-${{ matrix.builds }}
+          script: scripts/build-edge.sh
       - uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0
         with:
           install_args: zig github:rust-cross/cargo-zigbuild nfpm
