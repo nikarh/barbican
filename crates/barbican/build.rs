@@ -1,4 +1,4 @@
-//! Sets `BARBICAN_VERSION` (the package version plus `BARBICAN_VERSION_SUFFIX`, e.g. `-dev+abc1234` for builds of main)
+//! Sets `BARBICAN_VERSION` (the package version plus `BARBICAN_VERSION_SUFFIX`, e.g. `-dev.205+abc1234` for builds of main)
 //! and embeds the built frontend (`web/dist`) into the binary. Without it, the binary still builds and serves a
 //! placeholder page, so that the backend can be developed without node.
 

@@ -27,7 +27,7 @@ COPY .cargo .cargo
 COPY .sqlx .sqlx
 COPY crates crates
 COPY --from=web /src/web/dist web/dist
-# Appended to the version (`--version`), e.g. -dev+abc1234 for a build of a branch.
+# Appended to the version (`--version`), e.g. -dev.205+abc1234 for a build of main.
 ARG BARBICAN_VERSION_SUFFIX=""
 RUN --mount=type=cache,target=/usr/local/cargo/registry \
     --mount=type=cache,target=/src/target,id=target-musl \

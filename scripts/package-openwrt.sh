@@ -8,8 +8,9 @@
 # binary is static, so the packages are "noarch": the file name says which CPU it is for. The configuration isn't part
 # of the package (an upgrade keeps it): its post-install script writes the default when there is none.
 #
-# The version is the binary's own. A build of main (0.1.0-dev+abc1234) is numbered by the commits up to it: before
-# the release of its base version 0.1.0_pre205 (apk) and 0.1.0~dev205 (ipk), after it 0.1.0_p205 and 0.1.0+dev205.
+# The version is the binary's own. A build of main (0.1.0-dev.205+abc1234: the commits up to it, and the commit) is
+# packaged with that number: before the release of its base version 0.1.0_pre205 (apk) and 0.1.0~dev205 (ipk), after
+# it 0.1.0_p205 and 0.1.0+dev205.
 set -euo pipefail
 
 if [[ $# -ne 3 ]]; then
@@ -27,9 +28,8 @@ if [[ -z "${version}" ]]; then
   # A binary for another CPU can't run here: the version of the sources.
   version=$(sed -n '/^\[workspace.package\]/,/^\[/s/^version *= *"\(.*\)"/\1/p' Cargo.toml)${BARBICAN_VERSION_SUFFIX:-}
 fi
-if [[ "${version}" =~ ^([0-9]+\.[0-9]+\.[0-9]+)-dev\+([0-9a-f]+)$ ]]; then
-  base=${BASH_REMATCH[1]} commit=${BASH_REMATCH[2]}
-  count=$(git rev-list --count "${commit}")
+if [[ "${version}" =~ ^([0-9]+\.[0-9]+\.[0-9]+)-dev\.([0-9]+)\+([0-9a-f]+)$ ]]; then
+  base=${BASH_REMATCH[1]} count=${BASH_REMATCH[2]}
   if git ls-remote --exit-code --tags origin "refs/tags/v${base}" >/dev/null 2>&1; then
     apk_version="${base}_p${count}-r1" ipk_version="${base}+dev${count}-1"
   else

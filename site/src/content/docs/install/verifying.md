@@ -35,4 +35,4 @@ Asset names never change, so `https://github.com/nikarh/barbican/releases/latest
 | `barbican-edge-ipset-{armv7,x86_64}.tar.gz` | The ipset edge for Asuswrt-Merlin, with its supervisor and installer |
 | `SHA256SUMS`, `SHA256SUMS.asc` | Checksums of all of the above and their detached GPG signature |
 
-The hub's container image, `ghcr.io/nikarh/barbican` (linux/amd64 and linux/arm64), is tagged `X.Y.Z`, `X.Y` and `latest` for releases, and `main` and `sha-<commit>` for builds of main; with glibc, and the same tags with `-musl` for the static musl binary alone. See [In a container](/install/container/).
+The hub's container image, `ghcr.io/nikarh/barbican` (linux/amd64 and linux/arm64), is tagged `X.Y.Z`, `X.Y` and `latest` for releases, and `main`, `sha-<commit>` and the build's version (such as `0.1.1-dev.205-abc1234`) for builds of main; with glibc, and the same tags with `-musl` for the static musl binary alone. See [In a container](/install/container/).

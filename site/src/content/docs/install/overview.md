@@ -30,6 +30,6 @@ On a server, the packages and the archive have both the hub and the edge; for th
 
 Every file is on the [releases page](https://github.com/nikarh/barbican/releases). Asset names never change between releases, so `https://github.com/nikarh/barbican/releases/latest/download/<name>` always points at the newest one. The full list is in [Verifying downloads](/install/verifying/#release-files), with how to check them against the signed checksums.
 
-The `latest` pre-release is built from `main` on every push, with the same files signed the same way and a version such as `0.1.1-dev+abc1234`. It is never marked as GitHub's latest release, so `releases/latest/download/` keeps pointing at the newest `vX.Y.Z`. To try a build of main, download from `https://github.com/nikarh/barbican/releases/download/latest/<name>` instead.
+The `latest` pre-release is built from `main` on every push, with the same files signed the same way and a version such as `0.1.1-dev.205+abc1234` (205 commits up to it, then the commit). It is never marked as GitHub's latest release, so `releases/latest/download/` keeps pointing at the newest `vX.Y.Z`. To try a build of main, download from `https://github.com/nikarh/barbican/releases/download/latest/<name>` instead.
 
 Hubs and edges don't have to be updated together: they work across [edge protocol revisions](/internals/edge-link/#versions), and say which to update when they differ.

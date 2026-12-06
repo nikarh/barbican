@@ -491,7 +491,7 @@ export type Live = { "type": "event", at: number, ip: string, country: string | 
 
 export type Meta = { 
 /**
- * The hub's version: `0.2.0`, or `0.2.0-dev+<commit>` for a build of main.
+ * The hub's version: `0.2.0`, or `0.2.0-dev.<commits>+<commit>` for a build of main.
  */
 version: string, sources: Array<string>, hasCountries: boolean, hasAsns: boolean, 
 /**

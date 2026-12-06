@@ -61,8 +61,11 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          # scripts/package.sh numbers a build of main by the commits up to it.
+          # The version is numbered by the commits up to it, as for a build of main.
           fetch-depth: 0
+      - name: Version suffix
+        id: version
+        run: echo "suffix=-dev.$(git rev-list --count HEAD)+${GITHUB_SHA:0:7}" >> "$GITHUB_OUTPUT"
       # The same build as the release's x86_64 glibc hub (publish.yml), sharing its cache.
       - uses: ./.github/actions/rust
         with:
@@ -74,10 +77,10 @@ jobs:
       # As the release packages them: linked against glibc 2.31 or later.
       - run: cargo zigbuild --locked --release --target x86_64-unknown-linux-gnu.2.31 -p barbican -p barbican-edge
         env:
-          BARBICAN_VERSION_SUFFIX: -dev+${{ github.sha }}
+          BARBICAN_VERSION_SUFFIX: ${{ steps.version.outputs.suffix }}
       - run: scripts/package.sh x86_64 target/x86_64-unknown-linux-gnu/release/barbican out
         env:
-          BARBICAN_VERSION_SUFFIX: -dev+${{ github.sha }}
+          BARBICAN_VERSION_SUFFIX: ${{ steps.version.outputs.suffix }}
       - name: The package installs
         run: |
           set -euo pipefail
@@ -106,9 +109,6 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          # scripts/package-openwrt.sh numbers a build of main by the commits up to it.
-          fetch-depth: 0
       # The same build as the release's armv7 edges (publish.yml), sharing its cache.
       - uses: ./.github/actions/rust
         with:
