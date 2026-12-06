@@ -5,9 +5,11 @@ name: Publish
 # and .deb and Arch Linux packages of both (linked against glibc), for x86_64 and aarch64; the edge for OpenWrt
 # (x86_64, aarch64, armv7) as archives and .apk/.ipk packages with luci-app-barbican; the ipset edge for Asuswrt-Merlin
 # (armv7); and the hub's container images (ghcr.io/nikarh/barbican, amd64 and arm64: `X.Y.Z`, `X.Y` and `latest` for
-# releases, `main`, `sha-<commit>` and the build's version (`0.1.1-dev.205-abc1234`) for the `latest` pre-release, with glibc; the same tags with `-musl` for the
-# static musl binary alone). Then adds the packages to the apt and pacman repositories, each a release of its own: apt
-# and pacman-<arch> have the releases, apt-latest and pacman-latest-<arch> the builds of main.
+# releases, `main`, `sha-<commit>` and the build's version (`0.1.1-dev.205-abc1234`) for the `latest` pre-release, with
+# glibc; the same tags with `-musl` for the static musl binary alone). Every archive comes with its SBOM
+# (<archive>.spdx.json); every archive, package and image gets a signed provenance attestation, and an SBOM attestation
+# where it has an SBOM. Then adds the packages to the apt and pacman repositories, each a release of its own: apt and
+# pacman-<arch> have the releases, apt-latest and pacman-latest-<arch> the builds of main.
 on:
   release:
     types: [published]
@@ -50,6 +52,11 @@ jobs:
         libc: [gnu, musl]
     runs-on: ubuntu-24.04
     timeout-minutes: 45
+    permissions:
+      contents: read
+      # Signed attestations (Sigstore, through GitHub's OIDC token) of the release files.
+      id-token: write
+      attestations: write
     env:
       TARGET: ${{ matrix.arch }}-unknown-linux-${{ matrix.libc }}
     steps:
@@ -89,6 +96,20 @@ jobs:
           BARBICAN_VERSION_SUFFIX: ${{ inputs.version-suffix }}
       - name: Archive
         run: scripts/archive.sh ${{ matrix.arch }} ${{ matrix.libc }} "target/$TARGET/release/barbican" out
+      # Signed with GitHub's Sigstore identity of this workflow: `gh attestation verify` checks a file was built here.
+      # The provenance of the archive and the packages, and the archive's SBOM.
+      - name: Attest the provenance of the archive and the packages
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-path: |
+            out/*.tar.gz
+            out/*.deb
+            out/*.pkg.tar.zst
+      - name: Attest the SBOM of barbican-${{ matrix.arch }}-linux-${{ matrix.libc }}.tar.gz
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-path: out/barbican-${{ matrix.arch }}-linux-${{ matrix.libc }}.tar.gz
+          sbom-path: out/barbican-${{ matrix.arch }}-linux-${{ matrix.libc }}.tar.gz.spdx.json
       - run: install -D "target/$TARGET/release/barbican" image/barbican-${{ matrix.arch }}-${{ matrix.libc }}
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -110,6 +131,9 @@ jobs:
     permissions:
       contents: read
       packages: write
+      # Signed attestations (Sigstore, through GitHub's OIDC token) of the images.
+      id-token: write
+      attestations: write
     env:
       IMAGE: ghcr.io/nikarh/barbican
     steps:
@@ -150,6 +174,7 @@ jobs:
             [[ $variant != gnu ]] || jq -e 'any(.artifacts[]; .name == "libc6" and .type == "deb")' <<<"$sbom" > /dev/null
           done
       - name: Push the images (amd64 and arm64)
+        id: push
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -181,9 +206,66 @@ jobs:
             docker buildx build --sbom=true --provenance=mode=max -f Dockerfile.ci --build-arg VARIANT=$variant \
               --platform linux/amd64,linux/arm64 --push "${labels[@]}" "${refs[@]}" .
             digest=$(docker buildx imagetools inspect "$IMAGE:${tags[0]}$suffix" --format '{{.Manifest.Digest}}')
+            echo "$variant-digest=$digest" >> "$GITHUB_OUTPUT"
             echo "Pushed \`$IMAGE\` ($variant): ${tags[*]/%/$suffix}, digest \`$digest\`" >> "$GITHUB_STEP_SUMMARY"
             echo >> "$GITHUB_STEP_SUMMARY"
+            # The SBOM of each platform's image, for the signed attestations below (syft reads the login's
+            # credentials).
+            for platform in amd64 arm64; do
+              SYFT_CHECK_FOR_APP_UPDATE=false syft scan -q --platform linux/$platform "registry:$IMAGE@$digest" \
+                -o "spdx-json=$RUNNER_TEMP/sbom-$variant-$platform.spdx.json"
+            done
           done
+      # Signed with GitHub's Sigstore identity of this workflow: `gh attestation verify` checks an image was built
+      # here. Provenance of each image (the index of both platforms) and the SBOM of each platform, also pushed to the
+      # registry.
+      - name: Attest the provenance of the glibc image
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-name: ${{ env.IMAGE }}
+          subject-digest: ${{ steps.push.outputs.gnu-digest }}
+          push-to-registry: true
+          # Storage records are for repositories of organizations only.
+          create-storage-record: false
+      - name: Attest the SBOM of the glibc image (amd64)
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-name: ${{ env.IMAGE }}
+          subject-digest: ${{ steps.push.outputs.gnu-digest }}
+          sbom-path: ${{ runner.temp }}/sbom-gnu-amd64.spdx.json
+          push-to-registry: true
+          create-storage-record: false
+      - name: Attest the SBOM of the glibc image (arm64)
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-name: ${{ env.IMAGE }}
+          subject-digest: ${{ steps.push.outputs.gnu-digest }}
+          sbom-path: ${{ runner.temp }}/sbom-gnu-arm64.spdx.json
+          push-to-registry: true
+          create-storage-record: false
+      - name: Attest the provenance of the musl image
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-name: ${{ env.IMAGE }}
+          subject-digest: ${{ steps.push.outputs.musl-digest }}
+          push-to-registry: true
+          create-storage-record: false
+      - name: Attest the SBOM of the musl image (amd64)
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-name: ${{ env.IMAGE }}
+          subject-digest: ${{ steps.push.outputs.musl-digest }}
+          sbom-path: ${{ runner.temp }}/sbom-musl-amd64.spdx.json
+          push-to-registry: true
+          create-storage-record: false
+      - name: Attest the SBOM of the musl image (arm64)
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-name: ${{ env.IMAGE }}
+          subject-digest: ${{ steps.push.outputs.musl-digest }}
+          sbom-path: ${{ runner.temp }}/sbom-musl-arm64.spdx.json
+          push-to-registry: true
+          create-storage-record: false
 
   # The edges for routers, one job per platform: each builds its targets with LTO, whose last step is a single thread.
   edge:
@@ -203,6 +285,11 @@ jobs:
             builds: armv7 ipset-armv7
     runs-on: ubuntu-24.04
     timeout-minutes: 45
+    permissions:
+      contents: read
+      # Signed attestations (Sigstore, through GitHub's OIDC token) of the release files.
+      id-token: write
+      attestations: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -218,6 +305,25 @@ jobs:
       - run: scripts/build-edge.sh ${{ matrix.builds }}
         env:
           BARBICAN_VERSION_SUFFIX: ${{ inputs.version-suffix }}
+      # The provenance of the archives and the OpenWrt packages, and each archive's SBOM.
+      - name: Attest the provenance of the archives and the packages
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-path: |
+            out/*.tar.gz
+            out/*.apk
+            out/*.ipk
+      - name: Attest the SBOM of barbican-edge-${{ matrix.name }}.tar.gz
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-path: out/barbican-edge-${{ matrix.name }}.tar.gz
+          sbom-path: out/barbican-edge-${{ matrix.name }}.tar.gz.spdx.json
+      - name: Attest the SBOM of barbican-edge-ipset-${{ matrix.name }}.tar.gz
+        if: contains(matrix.builds, 'ipset-')
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-path: out/barbican-edge-ipset-${{ matrix.name }}.tar.gz
+          sbom-path: out/barbican-edge-ipset-${{ matrix.name }}.tar.gz.spdx.json
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: dist-edge-${{ matrix.name }}
