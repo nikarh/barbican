@@ -40,7 +40,7 @@ and others.
 
 ## Install
 
-Packages for Debian, Ubuntu and Arch Linux, `.tar.gz` archives of the hub and the edge linked against glibc 2.31 or
+Packages for Debian, Ubuntu and Arch Linux, `.tar.gz` archives of the hub and the edge linked against glibc 2.28 or
 later and of static builds for any Linux (x86_64 and aarch64; the static hub uses
 [mimalloc](https://github.com/microsoft/mimalloc) in place of musl's allocator, tunable with its
 [environment variables](https://microsoft.github.io/mimalloc/environment.html)), and edges

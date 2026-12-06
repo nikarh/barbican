@@ -1,6 +1,6 @@
 # nfpm config of the edge's .deb and Arch Linux packages, for a Linux host whose firewall is applied by
 # barbican-edge (with the hub in a container, say). Built by scripts/package.sh next to the hub's packages, from a
-# static release binary staged in target/package.
+# release binary linked against glibc 2.28 or later, staged in target/package.
 name: barbican-edge
 arch: ${BARBICAN_ARCH}
 version: ${BARBICAN_PKG_VERSION}

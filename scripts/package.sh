@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Builds the .deb and Arch Linux packages of the hub and of the edge (for a Linux host whose firewall it applies) from
-# release binaries, linked against glibc in releases (cargo zigbuild --target <arch>-unknown-linux-gnu.2.31), with
+# release binaries, linked against glibc in releases (cargo zigbuild --target <arch>-unknown-linux-gnu.2.28), with
 # nfpm (see mise.toml).
 #
 #   scripts/package.sh <x86_64|aarch64> <binary> <output dir>

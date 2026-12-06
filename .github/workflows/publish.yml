@@ -68,14 +68,19 @@ jobs:
         run: test "$TAG" = "v$(cargo pkgid -p barbican | sed 's/.*[#@]//')"
       - name: Build the frontend
         run: npm --prefix web ci --no-audit --no-fund && npm --prefix web run build
-      # glibc: linked against glibc 2.31 or later (Debian 11, Ubuntu 20.04), for the packages, the -linux-gnu archive
-      # and the default image (glibc's allocator is much faster). musl: static, with mimalloc, for the -linux-musl
-      # archive and the -musl image.
+      # glibc: linked against glibc 2.28 or later (RHEL/Alma/Rocky 8, Debian 10, Ubuntu 18.10), for the packages, the
+      # -linux-gnu archive and the default image (glibc's allocator is much faster). musl: static, with mimalloc, for
+      # the -linux-musl archive and the -musl image.
       - run: >-
-          cargo zigbuild --locked --release --target "$TARGET${{ matrix.libc == 'gnu' && '.2.31' || '' }}"
+          cargo zigbuild --locked --release --target "$TARGET${{ matrix.libc == 'gnu' && '.2.28' || '' }}"
           -p barbican -p barbican-edge
         env:
           BARBICAN_VERSION_SUFFIX: ${{ inputs.version-suffix }}
+      # No glibc newer than 2.28 and no library but glibc's (all the image has); musl: static.
+      - name: Check the binaries
+        run: >-
+          scripts/check-binaries.sh ${{ matrix.libc }}
+          "target/$TARGET/release/barbican" "target/$TARGET/release/barbican-edge"
       - name: Packages
         if: matrix.libc == 'gnu'
         run: scripts/package.sh ${{ matrix.arch }} "target/$TARGET/release/barbican" out
@@ -159,8 +164,10 @@ jobs:
             [[ $variant == gnu ]] || suffix=-$variant
             refs=()
             for tag in "${tags[@]}"; do refs+=(--tag "$IMAGE:$tag$suffix"); done
-            docker buildx build -f Dockerfile.ci --build-arg VARIANT=$variant --platform linux/amd64,linux/arm64 --push \
-              "${labels[@]}" "${refs[@]}" .
+            # No provenance attestation: buildx would add an unsigned one to the index (as an unknown/unknown
+            # platform), which nothing reads.
+            docker buildx build -f Dockerfile.ci --build-arg VARIANT=$variant --platform linux/amd64,linux/arm64 \
+              --provenance=false --push "${labels[@]}" "${refs[@]}" .
             digest=$(docker buildx imagetools inspect "$IMAGE:${tags[0]}$suffix" --format '{{.Manifest.Digest}}')
             echo "Pushed \`$IMAGE\` ($variant): ${tags[*]/%/$suffix}, digest \`$digest\`" >> "$GITHUB_STEP_SUMMARY"
             echo >> "$GITHUB_STEP_SUMMARY"

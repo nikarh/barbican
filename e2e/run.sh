@@ -70,7 +70,7 @@ log "building static binaries"
 # Static musl binaries (the edge for OpenWrt, the ipset edge, the musl image), and the hub and the edge linked against
 # glibc as the Debian packages have them, for the server.
 mise x -- cargo zigbuild --locked --profile e2e --target "${TARGET}" -p barbican -p barbican-edge
-mise x -- cargo zigbuild --locked --profile e2e --target x86_64-unknown-linux-gnu.2.31 -p barbican -p barbican-edge
+mise x -- cargo zigbuild --locked --profile e2e --target x86_64-unknown-linux-gnu.2.28 -p barbican -p barbican-edge
 bin="target/${TARGET}/e2e"
 gnu="target/x86_64-unknown-linux-gnu/e2e"
 cp "${bin}/barbican" "${bin}/barbican-musl"
