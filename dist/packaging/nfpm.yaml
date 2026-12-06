@@ -1,5 +1,6 @@
 # nfpm config of the hub's .deb and Arch Linux packages, built by scripts/package.sh from a release binary
-# (static, so no library dependencies). That script sets the variables and stages the files in target/package.
+# (linked against glibc 2.28 or later and nothing else, so no dependencies). That script sets the variables and stages
+# the files in target/package.
 name: barbican
 arch: ${BARBICAN_ARCH}
 version: ${BARBICAN_PKG_VERSION}
