@@ -17,11 +17,11 @@ Barbican has two parts. The **hub** (`barbican`) reads the logs, decides, keeps 
 | A router without nftables (Asuswrt-Merlin, other firmware on older kernels) | [Routers without nftables](/install/iptables/) |
 | Coming from a hub that changed the firewall itself | [Upgrading from the hub's own firewall](/install/upgrading/) |
 
-On a server, the packages and the archive have both the hub and the edge; for the edge on the server see [On a Linux host](/edge/linux/). For a router, once both run, [connect the edge to the hub](/edge/overview/#connecting-an-edge-to-a-hub).
+On a server, the packages and the archives have both the hub and the edge; for the edge on the server see [On a Linux host](/edge/linux/). For a router, once both run, [connect the edge to the hub](/edge/overview/#connecting-an-edge-to-a-hub).
 
 ## Requirements
 
-- The hub: Linux on x86_64 or aarch64, as any user that can read its logs; or a container runtime. The packages are linked against glibc 2.31 or later (Debian 11, Ubuntu 20.04, Arch) and run it as a systemd service; the hub is also a binary linked against glibc 2.31 or later; the archive's binaries are static (musl, the hub with mimalloc as its allocator) and run on any Linux; the image has glibc's few libraries and nothing else.
+- The hub: Linux on x86_64 or aarch64, as any user that can read its logs; or a container runtime. The packages are linked against glibc 2.31 or later (Debian 11, Ubuntu 20.04, Arch) and run it as a systemd service; the archives have the binaries linked against glibc 2.31 or later, or static ones (musl, the hub with mimalloc as its allocator) that run on any Linux; the image has glibc's few libraries and nothing else.
 - The edge on a server: Linux with nftables, as root or with `CAP_NET_ADMIN`; the package runs it as a systemd service.
 - The UI: any current browser. The hub answers only your reverse proxy, which authenticates users: [Behind a reverse proxy](/guides/reverse-proxy/).
 - An edge on a router: OpenWrt with nftables (x86_64, aarch64, or 32-bit ARM with an FPU), a router with iptables and ipset (32-bit ARM, x86_64), or a Linux server with systemd (x86_64, aarch64; [On a Linux host](/edge/linux/)).

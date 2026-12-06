@@ -23,10 +23,8 @@ Asset names never change, so `https://github.com/nikarh/barbican/releases/latest
 
 | Asset | Contents |
 | --- | --- |
-| `barbican-{x86_64,aarch64}-linux-gnu` | The hub, linked against glibc 2.31 or later (Debian 11, Ubuntu 20.04 and later) |
-| `barbican-{x86_64,aarch64}-linux-musl` | The hub, a static binary that runs on any Linux, with [mimalloc](https://github.com/microsoft/mimalloc) in place of musl's allocator (tunable with its [environment variables](https://microsoft.github.io/mimalloc/environment.html)) |
-| `barbican-edge-{x86_64,aarch64}-linux-musl` | The edge, a static binary, for a [Linux host](/edge/linux/) without the packages |
-| `barbican-{x86_64,aarch64}-linux-musl.tar.gz` | The hub and barbican-edge, their systemd units and example configurations, the README and the licenses |
+| `barbican-{x86_64,aarch64}-linux-gnu.tar.gz` | The hub and barbican-edge linked against glibc 2.31 or later (Debian 11, Ubuntu 20.04 and later), their systemd units and example configurations, the README and the licenses, with no directory |
+| `barbican-{x86_64,aarch64}-linux-musl.tar.gz` | The same as static binaries that run on any Linux, the hub with [mimalloc](https://github.com/microsoft/mimalloc) in place of musl's allocator (tunable with its [environment variables](https://microsoft.github.io/mimalloc/environment.html)) |
 | `barbican_{amd64,arm64}.deb`, `barbican-{x86_64,aarch64}.pkg.tar.zst` | Debian and Arch Linux packages of the hub, linked against glibc 2.31 or later |
 | `barbican-edge_{amd64,arm64}.deb`, `barbican-edge-{x86_64,aarch64}.pkg.tar.zst` | Debian and Arch Linux packages of the edge, for a [Linux host](/edge/linux/), linked against glibc 2.31 or later |
 | `barbican-edge-{x86_64,aarch64,armv7}.apk`, `.ipk` | The edge for OpenWrt (25.12 and later, 24.10 and earlier) |

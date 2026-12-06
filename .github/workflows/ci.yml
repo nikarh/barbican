@@ -100,6 +100,16 @@ jobs:
           test "$(sudo stat -c %a /etc/barbican/edge.conf)" = 600
           systemd-analyze verify /usr/lib/systemd/system/barbican-edge.service
           sudo apt-get remove -y barbican-edge
+      - name: The archive is flat and has what the docs install from it
+        run: |
+          set -euo pipefail
+          scripts/archive.sh x86_64 gnu target/x86_64-unknown-linux-gnu/release/barbican out
+          expected=$(printf '%s\n' barbican barbican-edge barbican.service barbican-edge.service config.toml edge.conf \
+            README.md LICENSE-MIT LICENSE-APACHE | sort)
+          test "$(tar -tzf out/barbican-x86_64-linux-gnu.tar.gz | sort)" = "$expected"
+          mkdir unpacked && tar -xzf out/barbican-x86_64-linux-gnu.tar.gz -C unpacked
+          test "$(stat -c %a unpacked/barbican unpacked/barbican-edge)" = $'755\n755'
+          unpacked/barbican --version && unpacked/barbican-edge --version
 
   # The edges for routers, with OpenWrt packages (apk mkpkg runs in an Alpine container): a job of their own, beside
   # the hub's packages rather than after them.
