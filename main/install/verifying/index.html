@@ -85,20 +85,12 @@
 </thead>
 <tbody>
 <tr>
-<td><code dir="auto">barbican-{x86_64,aarch64}-linux-gnu</code></td>
-<td>The hub, linked against glibc 2.31 or later (Debian 11, Ubuntu 20.04 and later)</td>
-</tr>
-<tr>
-<td><code dir="auto">barbican-{x86_64,aarch64}-linux-musl</code></td>
-<td>The hub, a static binary that runs on any Linux, with <a href="https://github.com/microsoft/mimalloc">mimalloc</a> in place of musl’s allocator (tunable with its <a href="https://microsoft.github.io/mimalloc/environment.html">environment variables</a>)</td>
-</tr>
-<tr>
-<td><code dir="auto">barbican-edge-{x86_64,aarch64}-linux-musl</code></td>
-<td>The edge, a static binary, for a <a href="/main/edge/linux/">Linux host</a> without the packages</td>
+<td><code dir="auto">barbican-{x86_64,aarch64}-linux-gnu.tar.gz</code></td>
+<td>The hub and barbican-edge linked against glibc 2.31 or later (Debian 11, Ubuntu 20.04 and later), their systemd units and example configurations, the README and the licenses, with no directory</td>
 </tr>
 <tr>
 <td><code dir="auto">barbican-{x86_64,aarch64}-linux-musl.tar.gz</code></td>
-<td>The hub and barbican-edge, their systemd units and example configurations, the README and the licenses</td>
+<td>The same as static binaries that run on any Linux, the hub with <a href="https://github.com/microsoft/mimalloc">mimalloc</a> in place of musl’s allocator (tunable with its <a href="https://microsoft.github.io/mimalloc/environment.html">environment variables</a>)</td>
 </tr>
 <tr>
 <td><code dir="auto">barbican_{amd64,arm64}.deb</code>, <code dir="auto">barbican-{x86_64,aarch64}.pkg.tar.zst</code></td>
