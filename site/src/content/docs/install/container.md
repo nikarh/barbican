@@ -11,8 +11,10 @@ The image comes in two variants, each for amd64 and arm64, and neither has a she
 
 | Tags | |
 | --- | --- |
-| `latest`, `X.Y.Z`, `X.Y` | The hub linked against glibc, with glibc's loader and the four libraries it needs (from Debian), about 20 MB. The one to use: with glibc's memory allocator the hub works through logs about 1.7 times as fast as with musl's |
-| `latest-musl`, `X.Y.Z-musl`, `X.Y-musl` | The static musl binary alone, about 16 MB |
+| `latest`, `X.Y.Z`, `X.Y` | The hub linked against glibc, with glibc's loader and the four libraries it needs (from Debian), about 20 MB. The one to use |
+| `latest-musl`, `X.Y.Z-musl`, `X.Y-musl` | The static musl binary alone, with mimalloc for its memory allocator, about 16 MB |
+
+The musl build links [mimalloc](https://github.com/microsoft/mimalloc) in place of musl's allocator, which is slow and keeps the memory the hub frees; the hub, SQLite and the TLS library all allocate with it. It runs with mimalloc's defaults, which can be changed with its [environment variables](https://microsoft.github.io/mimalloc/environment.html) (for example `MIMALLOC_PURGE_DELAY=0` hands freed memory back at once). The glibc build uses glibc's allocator.
 
 ## The hub
 

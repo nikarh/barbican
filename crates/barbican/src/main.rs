@@ -1,5 +1,12 @@
 //! barbican: bans addresses that abuse services, from their logs.
 
+/// The static musl build links mimalloc in place of musl's malloc (libmimalloc-sys's `override`), so Rust, SQLite and
+/// aws-lc all allocate with it: musl's allocator is slow and keeps the memory the hub frees. Named here because an
+/// unused crate isn't linked. Its options are set at runtime with mimalloc's environment variables. The glibc build
+/// keeps glibc's allocator; the edge keeps musl's (it is small, and runs on routers).
+#[cfg(target_env = "musl")]
+extern crate libmimalloc_sys as _;
+
 use std::io::{BufRead, Write};
 use std::process::ExitCode;
 

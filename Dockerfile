@@ -5,7 +5,8 @@
 # (see https://barbican.arhipov.net/install/container/).
 #
 # VARIANT=gnu (the default): the hub linked against glibc, with glibc's loader and the libraries it needs, and nothing
-# else: glibc's allocator is much faster than musl's. VARIANT=musl: a static musl binary alone.
+# else: glibc's allocator is much faster than musl's. VARIANT=musl: a static musl binary alone, with
+# mimalloc in place of musl's allocator.
 ARG VARIANT=gnu
 
 # The frontend is the same for every architecture: build it once, natively.
