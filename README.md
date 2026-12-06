@@ -45,7 +45,8 @@ later and of static builds for any Linux (x86_64 and aarch64; the static hub use
 [mimalloc](https://github.com/microsoft/mimalloc) in place of musl's allocator, tunable with its
 [environment variables](https://microsoft.github.io/mimalloc/environment.html)), and edges
 for OpenWrt and Asuswrt-Merlin are in each [release](https://github.com/nikarh/barbican/releases), with signed checksums
-(key [`docs/signing-key.asc`](docs/signing-key.asc), `2DED94B14E12F49939656D6611E3B0A85A53607A`). See
+(key [`docs/signing-key.asc`](docs/signing-key.asc), `2DED94B14E12F49939656D6611E3B0A85A53607A`), SBOMs and signed
+build attestations ([Verifying downloads](https://barbican.arhipov.net/install/verifying/)). See
 [Installation](https://barbican.arhipov.net/install/overview/), then the
 [Quick start](https://barbican.arhipov.net/start/quick-start/).
 

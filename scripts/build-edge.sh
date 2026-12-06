@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# Small static builds of the edges (barbican-edge, barbican-edge-ipset) for routers, with cargo-zigbuild (see
-# mise.toml), packaged as for a release into out/:
+# Small static builds of the edges (barbican-edge, barbican-edge-ipset) for routers, with cargo-zigbuild and
+# cargo-auditable (see mise.toml), packaged as for a release into out/ (each archive with its SBOM,
+# <archive>.spdx.json, by Syft):
 #
 #   barbican-edge-{x86_64,aarch64,armv7}.tar.gz   nftables, for OpenWrt (armv7: Cortex-A7/A9/A15 with an FPU),
 #   barbican-edge-<arch>.{apk,ipk}                 and its OpenWrt packages, with luci-app-barbican.{apk,ipk}
@@ -30,15 +31,20 @@ done
 rustup target add "${!targets[@]}" >/dev/null
 args=()
 for target in "${!targets[@]}"; do args+=(--target "${target}"); done
-cargo zigbuild --locked --profile release-small "${args[@]}" -p barbican-edge
+# cargo auditable runs `cargo zigbuild` with itself as rustc's wrapper for this workspace's crates, which embeds the
+# list of crates each binary is built from (its .dep-v0 section, which stripping keeps) for `cargo audit bin` and SBOM
+# scanners: under 1.1 KB per binary.
+cargo auditable zigbuild --locked --profile release-small "${args[@]}" -p barbican-edge
 for name in "${names[@]}"; do
   target=${TARGETS[${name}]}
-  dir="target/${target}/release-small"
+  binary="target/${target}/release-small/barbican-edge"
+  [[ ${name} != ipset-* ]] || binary+=-ipset
+  readelf -S -W "${binary}" | grep -q ' \.dep-v0 ' || { echo "${binary} has no dependency list" >&2; exit 1; }
   case "${name}" in
-    ipset-*) scripts/package-edge.sh ipset "${name#ipset-}" "${dir}/barbican-edge-ipset" out ;;
+    ipset-*) scripts/package-edge.sh ipset "${name#ipset-}" "${binary}" out ;;
     *)
-      scripts/package-edge.sh nft "${name}" "${dir}/barbican-edge" out
-      scripts/package-openwrt.sh "${name}" "${dir}/barbican-edge" out
+      scripts/package-edge.sh nft "${name}" "${binary}" out
+      scripts/package-openwrt.sh "${name}" "${binary}" out
       ;;
   esac
 done
