@@ -31,6 +31,7 @@ Asset names never change, so `https://github.com/nikarh/barbican/releases/latest
 | `luci-app-barbican.apk`, `.ipk` | Its LuCI pages |
 | `barbican-edge-{x86_64,aarch64,armv7}.tar.gz` | The same, with `install.sh`, for installing by hand |
 | `barbican-edge-ipset-{armv7,x86_64}.tar.gz` | The ipset edge for Asuswrt-Merlin, with its supervisor and installer |
+| `<archive>.tar.gz.spdx.json` | The SBOM of each `.tar.gz` above (SPDX 2.3 JSON, by Syft): the crates its binaries are built from |
 | `SHA256SUMS`, `SHA256SUMS.asc` | Checksums of all of the above and their detached GPG signature |
 
 The hub's container image, `ghcr.io/nikarh/barbican` (linux/amd64 and linux/arm64), is tagged `X.Y.Z`, `X.Y` and `latest` for releases, and `main`, `sha-<commit>` and the build's version (such as `0.1.1-dev.205-abc1234`) for builds of main; with glibc, and the same tags with `-musl` for the static musl binary alone. See [In a container](/install/container/).

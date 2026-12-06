@@ -12,7 +12,7 @@ nfpm = "2.48.0"
 # Embeds the list of crates in the release binaries (the hub and the edges), for `cargo audit bin` and SBOM
 # scanners.
 "github:rust-secure-code/cargo-auditable" = "0.7.8"
-# Checks what SBOM scanners see in the images.
+# The SBOMs (SPDX) of the release archives, and the check of what scanners see in the images.
 syft = "1.57.2"
 
 [env]
