@@ -5,7 +5,7 @@ sidebar:
   order: 5
 ---
 
-The archive's hub and `barbican-edge` are static binaries (musl): any Linux on x86_64 or aarch64 runs them. On Debian, Ubuntu and Arch, prefer the packages: linked against glibc, the hub is much faster. The archive has the hub and `barbican-edge`, their systemd units and example configurations, the README and the licenses.
+The archive's hub and `barbican-edge` are static binaries (musl): any Linux on x86_64 or aarch64 runs them. The hub has [mimalloc](https://github.com/microsoft/mimalloc) in place of musl's allocator, which is slow and keeps the memory it frees; its [environment variables](https://microsoft.github.io/mimalloc/environment.html) tune it. On Debian, Ubuntu and Arch, prefer the packages. With glibc 2.31 or later, the hub linked against glibc, `barbican-$(uname -m)-linux-gnu` from the [release files](/install/verifying/#release-files), can take the archive's hub's place. The archive has the hub and `barbican-edge`, their systemd units and example configurations, the README and the licenses.
 
 ```bash
 curl -fL "https://github.com/nikarh/barbican/releases/latest/download/barbican-$(uname -m)-linux-musl.tar.gz" | tar -xz
