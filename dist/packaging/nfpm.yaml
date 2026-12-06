@@ -1,6 +1,6 @@
 # nfpm config of the hub's .deb and Arch Linux packages, built by scripts/package.sh from a release binary
-# (linked against glibc 2.28 or later and nothing else, so no dependencies). That script sets the variables and stages
-# the files in target/package.
+# linked against glibc 2.28 or later and nothing else, which is its only dependency. That script sets the variables
+# and stages the files in target/package.
 name: barbican
 arch: ${BARBICAN_ARCH}
 version: ${BARBICAN_PKG_VERSION}
@@ -16,11 +16,15 @@ license: MIT OR Apache-2.0
 
 overrides:
   deb:
+    depends:
+      - libc6 (>= 2.28)
     scripts:
       postinstall: dist/packaging/deb/postinst
       preremove: dist/packaging/deb/prerm
       postremove: dist/packaging/deb/postrm
   archlinux:
+    depends:
+      - glibc
     scripts:
       postinstall: dist/packaging/arch/post_install.sh
       preremove: dist/packaging/arch/pre_remove.sh

@@ -16,11 +16,15 @@ license: MIT OR Apache-2.0
 
 overrides:
   deb:
+    depends:
+      - libc6 (>= 2.28)
     scripts:
       postinstall: dist/packaging/edge/deb/postinst
       preremove: dist/packaging/edge/deb/prerm
       postremove: dist/packaging/edge/deb/postrm
   archlinux:
+    depends:
+      - glibc
     scripts:
       postinstall: dist/packaging/edge/arch/post_install.sh
       preremove: dist/packaging/edge/arch/pre_remove.sh
