@@ -37,7 +37,7 @@ Each stage has a small interface, and the pieces below are the implementations t
 | Edge platforms | Packaging and service integration on routers and hosts | Debian and Arch packages with a systemd service for Linux hosts, OpenWrt packages with LuCI pages, a tarball with an init script for Asuswrt-Merlin and similar firmware |
 | History import | Run old logs through the rules as if read live | Timestamped log files, and the history of a source's log store |
 
-Packages exist for Debian and Ubuntu (`.deb`, plus an apt repository), Arch Linux (`.pkg.tar.zst`, plus a pacman repository) and OpenWrt (`.apk` and `.ipk`), with static binaries for any other Linux. Architectures are x86-64 and aarch64 for the hub, and x86-64, aarch64 and 32-bit ARM for edges. The hub's container image is published for amd64 and arm64.
+Packages exist for Debian and Ubuntu (`.deb`, plus an apt repository), Arch Linux (`.pkg.tar.zst`, plus a pacman repository) and OpenWrt (`.apk` and `.ipk`), with `.tar.gz` archives of binaries linked against glibc and of static ones for any other Linux. Architectures are x86-64 and aarch64 for the hub, and x86-64, aarch64 and 32-bit ARM for edges. The hub's container image is published for amd64 and arm64.
 
 ## From a log line to a block
 

@@ -1,10 +1,9 @@
 name: Publish
 
 # Builds, signs and uploads the release files when a release is published, and for the `latest` pre-release when the
-# Latest workflow calls it: the hub as binaries linked against glibc and static (musl) ones, an archive of the static
-# hub and edge, and .deb and Arch Linux packages of the hub and the edge for Linux hosts (linked against glibc), for
-# x86_64 and aarch64; the edge for OpenWrt (x86_64,
-# aarch64, armv7) as archives and .apk/.ipk packages with luci-app-barbican; the ipset edge for Asuswrt-Merlin
+# Latest workflow calls it: archives of the hub and the edge for Linux hosts, linked against glibc and static (musl),
+# and .deb and Arch Linux packages of both (linked against glibc), for x86_64 and aarch64; the edge for OpenWrt
+# (x86_64, aarch64, armv7) as archives and .apk/.ipk packages with luci-app-barbican; the ipset edge for Asuswrt-Merlin
 # (armv7); and the hub's container images (ghcr.io/nikarh/barbican, amd64 and arm64: `X.Y.Z`, `X.Y` and `latest` for
 # releases, `main`, `sha-<commit>` and the build's version (`0.1.1-dev.205-abc1234`) for the `latest` pre-release, with glibc; the same tags with `-musl` for the
 # static musl binary alone). Then adds the packages to the apt and pacman repositories, each a release of its own: apt
@@ -69,33 +68,21 @@ jobs:
         run: test "$TAG" = "v$(cargo pkgid -p barbican | sed 's/.*[#@]//')"
       - name: Build the frontend
         run: npm --prefix web ci --no-audit --no-fund && npm --prefix web run build
-      # glibc: linked against glibc 2.31 or later (Debian 11, Ubuntu 20.04), for the packages, the -linux-gnu binary and
-      # the default image (glibc's allocator is much faster). musl: static, with mimalloc, for the archive, the
-      # -linux-musl binaries and the -musl image.
+      # glibc: linked against glibc 2.31 or later (Debian 11, Ubuntu 20.04), for the packages, the -linux-gnu archive
+      # and the default image (glibc's allocator is much faster). musl: static, with mimalloc, for the -linux-musl
+      # archive and the -musl image.
       - run: >-
           cargo zigbuild --locked --release --target "$TARGET${{ matrix.libc == 'gnu' && '.2.31' || '' }}"
           -p barbican -p barbican-edge
         env:
           BARBICAN_VERSION_SUFFIX: ${{ inputs.version-suffix }}
-      - name: Packages and binary
+      - name: Packages
         if: matrix.libc == 'gnu'
-        run: |
-          set -euo pipefail
-          scripts/package.sh ${{ matrix.arch }} "target/$TARGET/release/barbican" out
-          cp "target/$TARGET/release/barbican" out/barbican-${{ matrix.arch }}-linux-gnu
+        run: scripts/package.sh ${{ matrix.arch }} "target/$TARGET/release/barbican" out
         env:
           BARBICAN_VERSION_SUFFIX: ${{ inputs.version-suffix }}
-      - name: Binaries and archive
-        if: matrix.libc == 'musl'
-        run: |
-          set -euo pipefail
-          bin=target/$TARGET/release/barbican
-          mkdir -p out barbican
-          cp "$bin" out/barbican-${{ matrix.arch }}-linux-musl
-          cp "$bin-edge" out/barbican-edge-${{ matrix.arch }}-linux-musl
-          cp "$bin" "$bin-edge" dist/barbican.service dist/config.toml dist/barbican-edge.service dist/edge.conf \
-            README.md LICENSE-MIT LICENSE-APACHE barbican/
-          tar -czf out/barbican-${{ matrix.arch }}-linux-musl.tar.gz barbican
+      - name: Archive
+        run: scripts/archive.sh ${{ matrix.arch }} ${{ matrix.libc }} "target/$TARGET/release/barbican" out
       - run: install -D "target/$TARGET/release/barbican" image/barbican-${{ matrix.arch }}-${{ matrix.libc }}
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

@@ -43,5 +43,9 @@ case "${flavor}" in
     ;;
 esac
 cp README.md LICENSE-MIT LICENSE-APACHE "${stage}/"
-tar -C "$(dirname "${stage}")" -czf "${archive}" "$(basename "${stage}")"
+# A directory of its own, which install.sh runs from. The same bytes for the same commit: owners, order, times and
+# gzip's header are fixed.
+mtime=$(git log -1 --format=%ct 2>/dev/null || echo 0)
+tar --owner=0 --group=0 --numeric-owner --sort=name --mtime="@${mtime}" -C "$(dirname "${stage}")" -cf - \
+  "$(basename "${stage}")" | gzip -9n >"${archive}"
 echo "${archive}"
