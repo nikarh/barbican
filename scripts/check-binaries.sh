@@ -2,6 +2,7 @@
 # Checks release binaries without running them, so that it works for an architecture the machine can't run.
 # gnu: they need no glibc newer than 2.28 and no library but glibc's own (the glibc image carries only those, see
 # Dockerfile.ci; a -sys crate that found a system library with pkg-config would show here). musl: they are static.
+# Both: they carry the list of crates they are built from (cargo-auditable's .dep-v0 section).
 #
 #   scripts/check-binaries.sh <gnu|musl> <binary>...
 set -euo pipefail
@@ -24,6 +25,7 @@ fail() {
 needed() { readelf -dW "$1" | sed -n 's/.*(NEEDED).*\[\(.*\)\]$/\1/p'; }
 
 for binary in "$@"; do
+  readelf -SW "${binary}" | grep -q ' \.dep-v0 ' || fail "${binary}" "has no dependency list (not built with cargo auditable)"
   if [[ ${libc} == musl ]]; then
     if [[ -n $(needed "${binary}") ]] || readelf -lW "${binary}" | grep -q 'program interpreter'; then
       fail "${binary}" "not static"
