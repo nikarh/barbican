@@ -14,7 +14,7 @@ sidebar:
 
 Every push to `main` also updates the `latest` pre-release (the **Latest** workflow): the tag moves to the new commit, the notes list the unreleased changes, and Publish uploads the same files, signed the same way, with the version marked as a build of main (`0.1.1-dev.205+abc1234`: the number of commits up to it, then the commit, from `BARBICAN_VERSION_SUFFIX`). Its packages are numbered by it, so each build of main is newer than the one before, and its images are also tagged with it (`0.1.1-dev.205-abc1234`, `-` for the `+` tags can't have). The pre-release is never marked as GitHub's latest release, so `releases/latest` keeps pointing at the newest `vX.Y.Z`.
 
-The hub's container image, `ghcr.io/nikarh/barbican` (linux/amd64 and linux/arm64), is tagged `X.Y.Z`, `X.Y` and `latest` for releases, and `main` and `sha-<commit>` for builds of main. Before it is pushed, Publish runs it read-only, without capabilities, as nobody, and checks that it serves the page and the WebSocket to a trusted proxy with a user, and refuses requests without one and WebSockets from another origin.
+The hub's container image, `ghcr.io/nikarh/barbican` (linux/amd64 and linux/arm64), is tagged `X.Y.Z`, `X.Y` and `latest` for releases, and `main` and `sha-<commit>` for builds of main. It is pushed with BuildKit's SBOM and provenance attestations of each platform. Before it is pushed, Publish runs it read-only, without capabilities, as nobody, and checks that it serves the page and the WebSocket to a trusted proxy with a user, and refuses requests without one and WebSockets from another origin.
 
 Dependabot's pull requests are merged by the **Auto-merge** workflow once every required check is green.
 
