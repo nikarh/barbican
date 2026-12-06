@@ -1,5 +1,10 @@
 //! A container's log, through the Docker API on its unix socket (or a read-only proxy of it), with timestamps. The
 //! cursor is the time of the last line read; a stopped, restarted or recreated container is found again by name.
+//!
+//! The log is a raw stream for a container with a TTY, and multiplexed (each piece with a header naming its stream)
+//! for one without. Docker 23 (API 1.42) and later say which in the response's `Content-Type`; only for an older
+//! daemon, which doesn't, is the container inspected for its TTY setting. So with a current Docker the hub needs
+//! nothing but `GET /containers/<name>/logs`.
 
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -39,7 +44,6 @@ async fn get(socket: &Path, path: &str) -> Result<hyper::Response<Body>, Error> 
 #[derive(Deserialize)]
 #[serde(rename_all = "PascalCase")]
 struct Inspect {
-    id: String,
     config: InspectConfig,
 }
 
@@ -50,17 +54,57 @@ struct InspectConfig {
     tty: bool,
 }
 
-async fn inspect(socket: &Path, container: &str) -> Result<Inspect, Error> {
+/// Whether a container has a TTY, for a Docker too old to say how its log is framed.
+async fn inspect(socket: &Path, container: &str) -> Result<Framing, Error> {
     let response = get(socket, &format!("/containers/{container}/json")).await?;
-    let status = response.status();
-    let body = response.into_body().collect().await?.to_bytes();
-    if !status.is_success() {
-        return Err(Error(format!(
-            "{container}: HTTP {status} {}",
-            String::from_utf8_lossy(&body).trim()
-        )));
+    if !response.status().is_success() {
+        return Err(refused(container, "", response).await);
     }
-    Ok(serde_json::from_slice(&body)?)
+    let body = response.into_body().collect().await?.to_bytes();
+    let inspect: Inspect = serde_json::from_slice(&body)?;
+    Ok(if inspect.config.tty {
+        Framing::Raw
+    } else {
+        Framing::Multiplexed
+    })
+}
+
+/// How a container's log stream is framed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Framing {
+    /// As the container wrote it: a container with a TTY.
+    Raw,
+    /// In frames with a header naming the stream (stdout, stderr) and the payload's length.
+    Multiplexed,
+}
+
+/// The framing a logs response says it has (Docker 23, API 1.42, and later); `None` when it doesn't say.
+fn framing<B>(response: &hyper::Response<B>) -> Option<Framing> {
+    let content_type = response
+        .headers()
+        .get(hyper::header::CONTENT_TYPE)?
+        .to_str()
+        .ok()?;
+    match content_type.split(';').next()?.trim() {
+        "application/vnd.docker.raw-stream" => Some(Framing::Raw),
+        "application/vnd.docker.multiplexed-stream" => Some(Framing::Multiplexed),
+        _ => None,
+    }
+}
+
+/// An error response's status and message.
+async fn refused(container: &str, what: &str, response: hyper::Response<Body>) -> Error {
+    let status = response.status();
+    let body = response
+        .into_body()
+        .collect()
+        .await
+        .map(http_body_util::Collected::to_bytes)
+        .unwrap_or_default();
+    Error(format!(
+        "{container}: {what}HTTP {status} {}",
+        String::from_utf8_lossy(&body).trim()
+    ))
 }
 
 /// Splits Docker's multiplexed stream (8-byte headers: stream, 3 zero bytes, big-endian length) into payloads.
@@ -140,19 +184,18 @@ async fn follow(
     cursor: &mut Option<String>,
     backoff: &mut Backoff,
 ) -> Result<bool, Error> {
-    let info = inspect(socket, container).await?;
     let path = format!(
-        "/containers/{}/logs?follow=1&stdout=1&stderr=1&timestamps=1&since={}",
-        info.id,
+        "/containers/{container}/logs?follow=1&stdout=1&stderr=1&timestamps=1&since={}",
         since(cursor.as_deref())
     );
     let response = get(socket, &path).await?;
     if !response.status().is_success() {
-        return Err(Error(format!(
-            "{container}: logs: HTTP {}",
-            response.status()
-        )));
+        return Err(refused(container, "logs: ", response).await);
     }
+    let framing = match framing(&response) {
+        Some(framing) => framing,
+        None => inspect(socket, container).await?,
+    };
     feeder.connected();
     let mut body = response.into_body();
     let mut demux = Demux::default();
@@ -178,10 +221,9 @@ async fn follow(
                 lines.push((ended == crate::lines::Ended::Line).then(|| split.line().into_owned()));
             }
         };
-        if info.config.tty {
-            take(data);
-        } else {
-            demux.push(data, take);
+        match framing {
+            Framing::Raw => take(data),
+            Framing::Multiplexed => demux.push(data, take),
         }
         for line in lines.drain(..) {
             let Some(line) = line else {
@@ -213,7 +255,153 @@ async fn follow(
 
 #[cfg(test)]
 mod tests {
+    use std::sync::{Arc, Mutex};
+
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    use super::super::receive::tests::{failed_root, hit, hub};
     use super::*;
+
+    /// A Docker daemon on a unix socket that answers `GET /containers/<name>/logs` with `log`, with `content_type` if
+    /// any, and `GET /containers/<name>/json` with the TTY setting `tty`. The paths asked for are kept.
+    struct Daemon {
+        dir: PathBuf,
+        socket: PathBuf,
+        asked: Arc<Mutex<Vec<String>>>,
+    }
+
+    impl Drop for Daemon {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.dir);
+        }
+    }
+
+    impl Daemon {
+        fn new(content_type: Option<&'static str>, tty: bool, log: Vec<u8>) -> Self {
+            static N: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+            let dir = std::env::temp_dir().join(format!(
+                "barbican-docker-{}-{}",
+                std::process::id(),
+                N.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+            ));
+            std::fs::create_dir_all(&dir).unwrap();
+            let socket = dir.join("docker.sock");
+            let listener = tokio::net::UnixListener::bind(&socket).unwrap();
+            let asked = Arc::new(Mutex::new(Vec::new()));
+            let seen = Arc::clone(&asked);
+            tokio::spawn(async move {
+                while let Ok((mut stream, _)) = listener.accept().await {
+                    let mut request = Vec::new();
+                    let mut buf = [0; 1024];
+                    while !request.windows(4).any(|w| w == b"\r\n\r\n") {
+                        let n = stream.read(&mut buf).await.unwrap();
+                        assert!(n > 0, "the request ended early");
+                        request.extend_from_slice(&buf[..n]);
+                    }
+                    let request = String::from_utf8(request).unwrap();
+                    let path = request.split(' ').nth(1).unwrap().to_owned();
+                    seen.lock()
+                        .unwrap()
+                        .push(path.split('?').next().unwrap().to_owned());
+                    let (head, body) = if path.ends_with("/json") {
+                        (
+                            "Content-Type: application/json\r\n".to_owned(),
+                            format!(r#"{{"Id":"abc","Config":{{"Tty":{tty}}}}}"#).into_bytes(),
+                        )
+                    } else {
+                        (
+                            content_type
+                                .map_or_else(String::new, |t| format!("Content-Type: {t}\r\n")),
+                            log.clone(),
+                        )
+                    };
+                    let response = format!("HTTP/1.1 200 OK\r\n{head}Connection: close\r\n\r\n");
+                    let _ = stream.write_all(response.as_bytes()).await;
+                    let _ = stream.write_all(&body).await;
+                    let _ = stream.shutdown().await;
+                }
+            });
+            Self { dir, socket, asked }
+        }
+
+        fn asked(&self) -> Vec<String> {
+            self.asked.lock().unwrap().clone()
+        }
+    }
+
+    /// A log line as Docker writes it with `timestamps=1`: a failed root login from `ip`.
+    fn line(second: u32, ip: &str) -> String {
+        format!("2026-11-10T15:42:{second:02}.5Z {}\n", failed_root(ip))
+    }
+
+    /// Follows the daemon's log of `web` to its end: the addresses the hits are for, and the paths asked for.
+    async fn read(daemon: &Daemon) -> (Vec<String>, Vec<String>) {
+        let (mut feeders, mut rx) = hub(&["web"]).await;
+        let mut feeder = feeders.pop().unwrap();
+        let mut cursor = None;
+        let ended = follow(
+            &mut feeder,
+            &daemon.socket,
+            "web",
+            &mut cursor,
+            &mut Backoff::default(),
+        )
+        .await;
+        assert!(matches!(ended, Ok(false)), "the log ends with the stream");
+        let mut ips = Vec::new();
+        while let Some(hit) = hit(&mut rx).await {
+            ips.push(hit.ip.to_string());
+        }
+        (ips, daemon.asked())
+    }
+
+    #[tokio::test]
+    async fn the_framing_is_taken_from_the_content_type_without_inspecting() {
+        let multiplexed = [
+            frame(1, line(1, "192.0.2.1").as_bytes()),
+            frame(2, line(2, "192.0.2.2").as_bytes()),
+        ]
+        .concat();
+        let daemon = Daemon::new(
+            Some("application/vnd.docker.multiplexed-stream"),
+            true,
+            multiplexed,
+        );
+        assert_eq!(
+            read(&daemon).await,
+            (
+                vec!["192.0.2.1".to_owned(), "192.0.2.2".to_owned()],
+                vec!["/containers/web/logs".to_owned()]
+            )
+        );
+
+        let raw = (line(1, "192.0.2.3") + &line(2, "192.0.2.4")).into_bytes();
+        let daemon = Daemon::new(Some("application/vnd.docker.raw-stream"), false, raw);
+        assert_eq!(
+            read(&daemon).await,
+            (
+                vec!["192.0.2.3".to_owned(), "192.0.2.4".to_owned()],
+                vec!["/containers/web/logs".to_owned()]
+            )
+        );
+    }
+
+    #[tokio::test]
+    async fn an_older_docker_that_doesnt_say_is_asked_whether_the_container_has_a_tty() {
+        let asked = vec![
+            "/containers/web/logs".to_owned(),
+            "/containers/web/json".to_owned(),
+        ];
+        let multiplexed = frame(1, line(1, "192.0.2.5").as_bytes());
+        let daemon = Daemon::new(None, false, multiplexed);
+        assert_eq!(
+            read(&daemon).await,
+            (vec!["192.0.2.5".to_owned()], asked.clone())
+        );
+
+        let daemon = Daemon::new(None, true, line(1, "192.0.2.6").into_bytes());
+        assert_eq!(read(&daemon).await, (vec!["192.0.2.6".to_owned()], asked));
+    }
 
     fn frame(stream: u8, payload: &[u8]) -> Vec<u8> {
         let mut f = vec![stream, 0, 0, 0];
