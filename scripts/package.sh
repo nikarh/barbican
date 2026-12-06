@@ -6,10 +6,16 @@
 #   scripts/package.sh <x86_64|aarch64> <binary> <output dir>
 #
 # The version is the workspace's, with BARBICAN_VERSION_SUFFIX appended as in the build (checked against the binary's
-# --version when it runs here). A build of main (0.1.0-dev+abc1234) is packaged with the
-# number of commits up to it, so each build of main is newer than the one before, and after the release of its base
-# version if that is out already, or before (deb: 0.1.0+dev205.abc1234 or 0.1.0~dev205.abc1234; Arch:
-# 0.1.0.dev205.abc1234 or 0.1.0dev205.abc1234). Counting the commits needs the whole history.
+# --version when it runs here). A build of main (0.1.0-dev.205+abc1234: the commits up to it, and the commit) is
+# packaged with that number, so each build of main is newer than the one before (the pacman repository refuses
+# anything else), and newer than the release of its base version if that is out already (Cargo.toml keeps it until
+# the next release PR), or older:
+#
+#              released v0.1.0          no v0.1.0 yet
+#   deb    0.1.0+dev205.abc1234     0.1.0~dev205.abc1234
+#   Arch   0.1.0.dev205.abc1234     0.1.0dev205.abc1234
+#
+# (Arch versions can't have + or -.)
 # barbican-edge is taken from next to <binary>.
 # Outputs barbican_<amd64|arm64>.deb, barbican-<arch>.pkg.tar.zst, barbican-edge_<amd64|arm64>.deb and
 # barbican-edge-<arch>.pkg.tar.zst.
@@ -45,13 +51,8 @@ if [[ "${arch}" == "$(uname -m)" ]]; then
     fi
   done
 fi
-if [[ "${version}" =~ ^([0-9]+\.[0-9]+\.[0-9]+)-dev\+([0-9a-f]+)$ ]]; then
-  base=${BASH_REMATCH[1]} commit=${BASH_REMATCH[2]}
-  if [[ "$(git rev-parse --is-shallow-repository)" == true ]]; then
-    echo "can't count the commits of ${commit} in a shallow clone (fetch-depth: 0)" >&2
-    exit 1
-  fi
-  build="dev$(git rev-list --count "${commit}").${commit}"
+if [[ "${version}" =~ ^([0-9]+\.[0-9]+\.[0-9]+)-dev\.([0-9]+)\+([0-9a-f]+)$ ]]; then
+  base=${BASH_REMATCH[1]} build="dev${BASH_REMATCH[2]}.${BASH_REMATCH[3]}"
   if git ls-remote --exit-code --tags origin "refs/tags/v${base}" >/dev/null 2>&1; then
     deb_version="${base}+${build}" arch_version="${base}.${build}"
   else

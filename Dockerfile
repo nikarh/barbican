@@ -5,7 +5,8 @@
 # (see https://barbican.arhipov.net/install/container/).
 #
 # VARIANT=gnu (the default): the hub linked against glibc, with glibc's loader and the libraries it needs, and nothing
-# else: glibc's allocator is much faster than musl's. VARIANT=musl: a static musl binary alone.
+# else: glibc's allocator is much faster than musl's. VARIANT=musl: a static musl binary alone, with
+# mimalloc in place of musl's allocator.
 ARG VARIANT=gnu
 
 # The frontend is the same for every architecture: build it once, natively.
@@ -26,7 +27,7 @@ COPY .cargo .cargo
 COPY .sqlx .sqlx
 COPY crates crates
 COPY --from=web /src/web/dist web/dist
-# Appended to the version (`--version`), e.g. -dev+abc1234 for a build of a branch.
+# Appended to the version (`--version`), e.g. -dev.205+abc1234 for a build of main.
 ARG BARBICAN_VERSION_SUFFIX=""
 RUN --mount=type=cache,target=/usr/local/cargo/registry \
     --mount=type=cache,target=/src/target,id=target-musl \

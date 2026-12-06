@@ -7,12 +7,14 @@ sidebar:
 
 The image `ghcr.io/nikarh/barbican` (amd64, arm64) runs the hub: it reads the logs, decides, keeps the database and serves the UI, without any privilege: read-only, without capabilities, as `nobody`. It doesn't touch the host's firewall. `barbican-edge` on the host does, as a systemd service: it follows the hub through a unix socket the hub makes in a directory both share, and applies its bans, lists and allows. A compromised hub can do no more to the host than what an edge takes from it, within [limits of the edge's own](/edge/configuration/#limits).
 
-The image comes in two variants, each for amd64 and arm64, and neither has a shell or anything else of a distribution:
+Releases are tagged `X.Y.Z`, `X.Y` and `latest`; the newest build of `main` is `main`, and each build of `main` is also tagged `sha-<commit>` and with its version, such as `0.1.1-dev.205-abc1234` (205 commits up to it, then the commit; `barbican --version` says `0.1.1-dev.205+abc1234`). The image comes in two variants, each for amd64 and arm64, and neither has a shell or anything else of a distribution:
 
 | Tags | |
 | --- | --- |
-| `latest`, `X.Y.Z`, `X.Y` | The hub linked against glibc, with glibc's loader and the four libraries it needs (from Debian), about 20 MB. The one to use: with glibc's memory allocator the hub works through logs about 1.7 times as fast as with musl's |
-| `latest-musl`, `X.Y.Z-musl`, `X.Y-musl` | The static musl binary alone, about 16 MB |
+| `latest`, `X.Y.Z`, `X.Y`, `main` | The hub linked against glibc, with glibc's loader and the four libraries it needs (from Debian), about 20 MB. The one to use |
+| `latest-musl`, `X.Y.Z-musl`, `X.Y-musl`, `main-musl` | The static musl binary alone, with mimalloc for its memory allocator, about 16 MB |
+
+The musl build links [mimalloc](https://github.com/microsoft/mimalloc) in place of musl's allocator, which is slow and keeps the memory the hub frees; the hub, SQLite and the TLS library all allocate with it. It runs with mimalloc's defaults, which can be changed with its [environment variables](https://microsoft.github.io/mimalloc/environment.html) (for example `MIMALLOC_PURGE_DELAY=0` hands freed memory back at once). The glibc build uses glibc's allocator.
 
 ## The hub
 

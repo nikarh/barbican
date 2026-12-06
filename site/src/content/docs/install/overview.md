@@ -21,7 +21,7 @@ On a server, the packages and the archive have both the hub and the edge; for th
 
 ## Requirements
 
-- The hub: Linux on x86_64 or aarch64, as any user that can read its logs; or a container runtime. The packages are linked against glibc 2.31 or later (Debian 11, Ubuntu 20.04, Arch) and run it as a systemd service; the archive's binaries are static (musl) and run on any Linux; the image has glibc's few libraries and nothing else.
+- The hub: Linux on x86_64 or aarch64, as any user that can read its logs; or a container runtime. The packages are linked against glibc 2.31 or later (Debian 11, Ubuntu 20.04, Arch) and run it as a systemd service; the hub is also a binary linked against glibc 2.31 or later; the archive's binaries are static (musl, the hub with mimalloc as its allocator) and run on any Linux; the image has glibc's few libraries and nothing else.
 - The edge on a server: Linux with nftables, as root or with `CAP_NET_ADMIN`; the package runs it as a systemd service.
 - The UI: any current browser. The hub answers only your reverse proxy, which authenticates users: [Behind a reverse proxy](/guides/reverse-proxy/).
 - An edge on a router: OpenWrt with nftables (x86_64, aarch64, or 32-bit ARM with an FPU), a router with iptables and ipset (32-bit ARM, x86_64), or a Linux server with systemd (x86_64, aarch64; [On a Linux host](/edge/linux/)).
@@ -30,6 +30,6 @@ On a server, the packages and the archive have both the hub and the edge; for th
 
 Every file is on the [releases page](https://github.com/nikarh/barbican/releases). Asset names never change between releases, so `https://github.com/nikarh/barbican/releases/latest/download/<name>` always points at the newest one. The full list is in [Verifying downloads](/install/verifying/#release-files), with how to check them against the signed checksums.
 
-The `latest` pre-release is built from `main` on every push, with the same files signed the same way and a version such as `0.1.1-dev+abc1234`. It is never marked as GitHub's latest release, so `releases/latest/download/` keeps pointing at the newest `vX.Y.Z`. To try a build of main, download from `https://github.com/nikarh/barbican/releases/download/latest/<name>` instead.
+The `latest` pre-release is built from `main` on every push, with the same files signed the same way and a version such as `0.1.1-dev.205+abc1234` (205 commits up to it, then the commit). It is never marked as GitHub's latest release, so `releases/latest/download/` keeps pointing at the newest `vX.Y.Z`. To try a build of main, download from `https://github.com/nikarh/barbican/releases/download/latest/<name>` instead.
 
 Hubs and edges don't have to be updated together: they work across [edge protocol revisions](/internals/edge-link/#versions), and say which to update when they differ.

@@ -371,7 +371,7 @@ pub struct EntrySaveParams {
     reason = "a message, not a state machine"
 )]
 pub struct Meta {
-    /// The hub's version: `0.2.0`, or `0.2.0-dev+<commit>` for a build of main.
+    /// The hub's version: `0.2.0`, or `0.2.0-dev.<commits>+<commit>` for a build of main.
     pub version: String,
     pub sources: Vec<String>,
     pub has_countries: bool,

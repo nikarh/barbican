@@ -31,7 +31,7 @@ Each part is an interface with a few implementations today:
 | Parsers | Traefik, nginx, Caddy, HAProxy, OpenSSH, Authelia, Keycloak, authentik, SuperTokens, regular expressions |
 | Lists | Countries and continents (DB-IP), Spamhaus DROP, FireHOL level 1, blocklist.de, Tor exits, Cloudflare's ranges (to allow), any URL |
 | Firewalls | nftables on Linux servers and OpenWrt; iptables with ipset on firmware without nftables (Asuswrt-Merlin) |
-| Packages | Debian, Arch, static binaries (x86_64, aarch64); OpenWrt with LuCI pages (armv7, aarch64, x86_64); the hub as a container image |
+| Packages | Debian, Arch, binaries linked against glibc and static ones (x86_64, aarch64); OpenWrt with LuCI pages (armv7, aarch64, x86_64); the hub as a container image |
 
 The hub decides and never changes a firewall; `barbican-edge` applies its blocks, on the hub's host through a unix
 socket, and on routers over TLS with a pinned certificate, with a token each. The hub serves its UI only to your
@@ -40,8 +40,10 @@ and others.
 
 ## Install
 
-Packages for Debian, Ubuntu and Arch Linux, static binaries for any Linux (x86_64 and aarch64), and edges for
-OpenWrt and Asuswrt-Merlin are in each [release](https://github.com/nikarh/barbican/releases), with signed checksums
+Packages for Debian, Ubuntu and Arch Linux, the hub linked against glibc 2.31 or later and static binaries for any
+Linux (x86_64 and aarch64; the static hub uses [mimalloc](https://github.com/microsoft/mimalloc) in place of musl's
+allocator, tunable with its [environment variables](https://microsoft.github.io/mimalloc/environment.html)), and edges
+for OpenWrt and Asuswrt-Merlin are in each [release](https://github.com/nikarh/barbican/releases), with signed checksums
 (key [`docs/signing-key.asc`](docs/signing-key.asc), `2DED94B14E12F49939656D6611E3B0A85A53607A`). See
 [Installation](https://barbican.arhipov.net/install/overview/), then the
 [Quick start](https://barbican.arhipov.net/start/quick-start/).

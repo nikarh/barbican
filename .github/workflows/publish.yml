@@ -1,11 +1,12 @@
 name: Publish
 
 # Builds, signs and uploads the release files when a release is published, and for the `latest` pre-release when the
-# Latest workflow calls it: the hub as static (musl) binaries and an archive, and .deb and Arch Linux packages of the
-# hub and the edge for Linux hosts (linked against glibc), for x86_64 and aarch64; the edge for OpenWrt (x86_64,
+# Latest workflow calls it: the hub as binaries linked against glibc and static (musl) ones, an archive of the static
+# hub and edge, and .deb and Arch Linux packages of the hub and the edge for Linux hosts (linked against glibc), for
+# x86_64 and aarch64; the edge for OpenWrt (x86_64,
 # aarch64, armv7) as archives and .apk/.ipk packages with luci-app-barbican; the ipset edge for Asuswrt-Merlin
 # (armv7); and the hub's container images (ghcr.io/nikarh/barbican, amd64 and arm64: `X.Y.Z`, `X.Y` and `latest` for
-# releases, `main` and `sha-<commit>` for the `latest` pre-release, with glibc; the same tags with `-musl` for the
+# releases, `main`, `sha-<commit>` and the build's version (`0.1.1-dev.205-abc1234`) for the `latest` pre-release, with glibc; the same tags with `-musl` for the
 # static musl binary alone). Then adds the packages to the apt and pacman repositories, each a release of its own: apt
 # and pacman-<arch> have the releases, apt-latest and pacman-latest-<arch> the builds of main.
 on:
@@ -17,7 +18,7 @@ on:
         type: string
         required: true
       version-suffix:
-        description: Appended to the version from Cargo.toml, e.g. -dev+abc1234
+        description: Appended to the version from Cargo.toml, e.g. -dev.205+abc1234 (commits up to it, and the commit)
         type: string
         default: ""
   workflow_dispatch:
@@ -56,8 +57,6 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ env.TAG }}
-          # scripts/package.sh numbers a build of main by the commits up to it.
-          fetch-depth: ${{ matrix.libc == 'gnu' && '0' || '1' }}
       - uses: ./.github/actions/rust
         with:
           build: hub-${{ env.TARGET }}
@@ -70,16 +69,20 @@ jobs:
         run: test "$TAG" = "v$(cargo pkgid -p barbican | sed 's/.*[#@]//')"
       - name: Build the frontend
         run: npm --prefix web ci --no-audit --no-fund && npm --prefix web run build
-      # glibc: linked against glibc 2.31 or later (Debian 11, Ubuntu 20.04), for the packages and the default image
-      # (glibc's allocator is much faster). musl: static, for the archive, the loose binaries and the -musl image.
+      # glibc: linked against glibc 2.31 or later (Debian 11, Ubuntu 20.04), for the packages, the -linux-gnu binary and
+      # the default image (glibc's allocator is much faster). musl: static, with mimalloc, for the archive, the
+      # -linux-musl binaries and the -musl image.
       - run: >-
           cargo zigbuild --locked --release --target "$TARGET${{ matrix.libc == 'gnu' && '.2.31' || '' }}"
           -p barbican -p barbican-edge
         env:
           BARBICAN_VERSION_SUFFIX: ${{ inputs.version-suffix }}
-      - name: Packages
+      - name: Packages and binary
         if: matrix.libc == 'gnu'
-        run: scripts/package.sh ${{ matrix.arch }} "target/$TARGET/release/barbican" out
+        run: |
+          set -euo pipefail
+          scripts/package.sh ${{ matrix.arch }} "target/$TARGET/release/barbican" out
+          cp "target/$TARGET/release/barbican" out/barbican-${{ matrix.arch }}-linux-gnu
         env:
           BARBICAN_VERSION_SUFFIX: ${{ inputs.version-suffix }}
       - name: Binaries and archive
@@ -149,15 +152,19 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
+          version=$(ci-rootfs/amd64-musl/barbican --version | cut -d' ' -f2)
           if [[ $TAG == latest ]]; then
             tags=(main "sha-$(git rev-parse HEAD)")
+            # The build's version too, with - for + (which tags can't have): 0.1.1-dev.205-abc1234. Not when run by
+            # hand without a suffix, which would be a release's version.
+            [[ $version != *-dev.* ]] || tags+=("${version//+/-}")
           else
             version=${TAG#v}
             tags=("$version" "${version%.*}" latest)
           fi
           docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin <<<"$GH_TOKEN"
           docker buildx create --use --driver docker-container > /dev/null
-          labels=(--label "org.opencontainers.image.version=$(ci-rootfs/amd64-musl/barbican --version | cut -d' ' -f2)"
+          labels=(--label "org.opencontainers.image.version=$version"
             --label "org.opencontainers.image.revision=$(git rev-parse HEAD)")
           # glibc under the plain tags, musl under the same with -musl.
           for variant in gnu musl; do
@@ -194,8 +201,6 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ env.TAG }}
-          # scripts/package-openwrt.sh numbers a build of main by the commits up to it.
-          fetch-depth: 0
       - uses: ./.github/actions/rust
         with:
           build: edge-${{ matrix.name }}
