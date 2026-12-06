@@ -11,7 +11,7 @@ Releases are tagged `X.Y.Z`, `X.Y` and `latest`; the newest build of `main` is `
 
 | Tags | |
 | --- | --- |
-| `latest`, `X.Y.Z`, `X.Y`, `main` | The hub linked against glibc, with glibc's loader and the four libraries it needs (from Debian), about 20 MB. The one to use |
+| `latest`, `X.Y.Z`, `X.Y`, `main` | The hub linked against glibc, with glibc's loader and the four libraries it needs (from Debian), and Debian's record of the `libc6` package they are from, so scanners match them against Debian's advisories; about 20 MB. The one to use |
 | `latest-musl`, `X.Y.Z-musl`, `X.Y-musl`, `main-musl` | The static musl binary alone, with mimalloc for its memory allocator, about 16 MB |
 
 The musl build links [mimalloc](https://github.com/microsoft/mimalloc) in place of musl's allocator, which is slow and keeps the memory the hub frees; the hub, SQLite and the TLS library all allocate with it. It runs with mimalloc's defaults, which can be changed with its [environment variables](https://microsoft.github.io/mimalloc/environment.html) (for example `MIMALLOC_PURGE_DELAY=0` hands freed memory back at once). The glibc build uses glibc's allocator.
