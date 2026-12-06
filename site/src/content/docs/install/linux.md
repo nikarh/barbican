@@ -5,7 +5,7 @@ sidebar:
   order: 5
 ---
 
-On Debian, Ubuntu and Arch, prefer the packages. Elsewhere, each release has two archives per architecture (x86_64, aarch64), with the hub and `barbican-edge`, their systemd units and example configurations, the README and the licenses, side by side (no directory):
+On Debian, Ubuntu and Arch, prefer the packages. Elsewhere, each release has two archives per architecture (x86_64, aarch64), with the hub and `barbican-edge`, their systemd units and example configurations, the README, the changelog and the licenses, side by side (no directory):
 
 - `barbican-$(uname -m)-linux-gnu.tar.gz`: linked against glibc 2.28 or later (RHEL/Alma/Rocky 8, Debian 10, Ubuntu 18.10 and newer). glibc's allocator is the faster one; use this one where glibc is new enough.
 - `barbican-$(uname -m)-linux-musl.tar.gz`: static binaries (musl), for any Linux. The hub has [mimalloc](https://github.com/microsoft/mimalloc) in place of musl's allocator, which is slow and keeps the memory it frees; its [environment variables](https://microsoft.github.io/mimalloc/environment.html) tune it.

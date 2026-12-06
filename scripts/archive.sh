@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Builds the release archive of the hub and the edge for a Linux host: barbican-<arch>-linux-<gnu|musl>.tar.gz, flat
 # (no directory), with barbican and barbican-edge (mode 0755), their systemd units and example configurations, the
-# README and the licenses. The same bytes for the same commit: owners, order, times and gzip's header are fixed.
+# README, the changelog and the licenses. The same bytes for the same commit: owners, order, times and gzip's header
+# are fixed.
 #
 #   scripts/archive.sh <x86_64|aarch64> <gnu|musl> <binary> <output dir>
 #
@@ -24,7 +25,7 @@ mkdir -p "${dir}" "${out}"
 install -m 0755 "${binary}" "${dir}/barbican"
 install -m 0755 "${binary}-edge" "${dir}/barbican-edge"
 install -m 0644 dist/barbican.service dist/barbican-edge.service dist/config.toml dist/edge.conf \
-  README.md LICENSE-MIT LICENSE-APACHE "${dir}/"
+  README.md CHANGELOG.md LICENSE-MIT LICENSE-APACHE "${dir}/"
 mtime=$(git log -1 --format=%ct 2>/dev/null || echo 0)
 files=()
 mapfile -t files < <(cd "${dir}" && ls)
