@@ -227,17 +227,15 @@ pub struct NetSet {
 
 fn merged<T: Copy + Ord>(mut ranges: Vec<(T, T)>, next: impl Fn(T) -> Option<T>) -> Vec<(T, T)> {
     ranges.sort_unstable();
-    let mut merged: Vec<(T, T)> = Vec::with_capacity(ranges.len());
-    for (start, end) in ranges {
-        if let Some(last) = merged.last_mut()
-            && next(last.1).is_none_or(|after| start <= after)
-        {
-            last.1 = last.1.max(end);
-            continue;
+    // In place: each range that touches the one kept before it is joined to it and dropped.
+    ranges.dedup_by(|range, kept| {
+        let joins = next(kept.1).is_none_or(|after| range.0 <= after);
+        if joins {
+            kept.1 = kept.1.max(range.1);
         }
-        merged.push((start, end));
-    }
-    merged
+        joins
+    });
+    ranges
 }
 
 fn find<T: Copy + Ord>(ranges: &[(T, T)], x: T) -> bool {
@@ -341,8 +339,85 @@ fn intersection<T: Copy + Ord, N>(a: &[(T, T)], b: &[(T, T)], size: impl Fn(T, T
 /// Merges prefixes into the fewest that cover the same addresses (adjacent ones joined, contained ones dropped).
 #[must_use]
 pub fn aggregate(nets: &[Net]) -> Vec<Net> {
-    let inner: Vec<IpNet> = nets.iter().map(Net::inner).collect();
-    IpNet::aggregate(&inner).into_iter().map(Net).collect()
+    aggregate_iter(nets.iter().copied())
+}
+
+/// [`aggregate`] of any prefixes: IPv4 first, then IPv6, each in address order. Only the addresses' bounds are
+/// held meanwhile (8 bytes a prefix for IPv4).
+#[must_use]
+pub fn aggregate_iter(nets: impl IntoIterator<Item = Net>) -> Vec<Net> {
+    let mut v4: Vec<(u32, u32)> = Vec::new();
+    let mut v6: Vec<(u128, u128)> = Vec::new();
+    for net in nets {
+        match net.0 {
+            IpNet::V4(n) => v4.push((u32::from(n.network()), u32::from(n.broadcast()))),
+            IpNet::V6(n) => v6.push((u128::from(n.network()), u128::from(n.broadcast()))),
+        }
+    }
+    let v4 = merged(v4, |x: u32| x.checked_add(1));
+    let v6 = merged(v6, |x: u128| x.checked_add(1));
+    let mut out = Vec::with_capacity(v4.len() + v6.len());
+    for (first, last) in v4 {
+        split4(first, last, &mut out);
+    }
+    for (first, last) in v6 {
+        split6(first, last, &mut out);
+    }
+    out.shrink_to_fit();
+    out
+}
+
+/// The fewest prefixes covering `first..=last`.
+fn split4(mut first: u32, last: u32, out: &mut Vec<Net>) {
+    loop {
+        let align = if first == 0 {
+            32
+        } else {
+            first.trailing_zeros()
+        };
+        let span = u64::from(last - first) + 1;
+        let fit = span.ilog2();
+        let bits = align.min(fit);
+        let len = u8::try_from(32 - bits).unwrap_or(0);
+        out.push(Net(IpNet::V4(Ipv4Net::new_assert(
+            std::net::Ipv4Addr::from(first),
+            len,
+        ))));
+        let next = u64::from(first) + (1u64 << bits);
+        if next > u64::from(last) {
+            break;
+        }
+        first = u32::try_from(next).unwrap_or(u32::MAX);
+    }
+}
+
+fn split6(mut first: u128, last: u128, out: &mut Vec<Net>) {
+    loop {
+        let align = if first == 0 {
+            128
+        } else {
+            first.trailing_zeros()
+        };
+        let gap = last - first;
+        let fit = if gap == u128::MAX {
+            128
+        } else {
+            (gap + 1).ilog2()
+        };
+        let bits = align.min(fit);
+        let len = u8::try_from(128 - bits).unwrap_or(0);
+        out.push(Net(IpNet::V6(ipnet::Ipv6Net::new_assert(
+            std::net::Ipv6Addr::from(first),
+            len,
+        ))));
+        if bits == 128 {
+            break;
+        }
+        match first.checked_add(1u128 << bits) {
+            Some(next) if next <= last => first = next,
+            _ => break,
+        }
+    }
 }
 
 /// Addresses of one family from the first to the last, both included: what an nftables interval set holds as one
@@ -509,41 +584,93 @@ impl FromStr for Range {
 }
 
 /// The fewest ranges that hold the addresses of `nets`: prefixes that touch or overlap are joined, so that a run
-/// of adjacent prefixes that is no prefix itself becomes one range. Sorted (by family, then address).
+/// of adjacent prefixes that is no prefix itself becomes one range. Each family in address order.
 ///
 /// One pass when the prefixes come sorted by address (as [`aggregate`] gives them); they are sorted otherwise.
-pub fn ranges(nets: impl IntoIterator<Item = Net>) -> Vec<Range> {
-    let mut out = Vec::new();
-    let mut sorted = true;
+pub fn ranges(nets: impl IntoIterator<Item = Net>) -> Ranges {
+    let mut out = Ranges::default();
+    let (mut sorted4, mut sorted6) = (true, true);
     for net in nets {
-        sorted &= join(&mut out, Range::of(&net));
-    }
-    if !sorted {
-        let mut all = std::mem::take(&mut out);
-        all.sort_unstable();
-        for range in all {
-            join(&mut out, range);
+        match net.0 {
+            IpNet::V4(n) => {
+                sorted4 &= join(
+                    &mut out.v4,
+                    (u32::from(n.network()), u32::from(n.broadcast())),
+                );
+            }
+            IpNet::V6(n) => {
+                sorted6 &= join(
+                    &mut out.v6,
+                    (u128::from(n.network()), u128::from(n.broadcast())),
+                );
+            }
         }
+    }
+    if !sorted4 {
+        out.v4 = rejoined(std::mem::take(&mut out.v4));
+    }
+    if !sorted6 {
+        out.v6 = rejoined(std::mem::take(&mut out.v6));
     }
     out
 }
 
+/// Ranges of addresses as numbers (first and last included), IPv4 and IPv6 apart: 8 bytes an IPv4 range.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Ranges {
+    pub v4: Vec<(u32, u32)>,
+    pub v6: Vec<(u128, u128)>,
+}
+
+impl Ranges {
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.v4.is_empty() && self.v6.is_empty()
+    }
+
+    #[must_use]
+    pub fn len(&self) -> usize {
+        self.v4.len() + self.v6.len()
+    }
+
+    /// Each range, IPv4 first.
+    pub fn iter(&self) -> impl Iterator<Item = Range> + '_ {
+        let v4 = self.v4.iter().map(|&(first, last)| Range {
+            family: Family::V4,
+            first: u128::from(first),
+            last: u128::from(last),
+        });
+        let v6 = self.v6.iter().map(|&(first, last)| Range {
+            family: Family::V6,
+            first,
+            last,
+        });
+        v4.chain(v6)
+    }
+
+    /// Appends a range to its family's (which stays in order only if it comes after the last).
+    pub fn push(&mut self, range: Range) {
+        match range.family {
+            Family::V4 => self.v4.push((
+                u32::try_from(range.first).unwrap_or(u32::MAX),
+                u32::try_from(range.last).unwrap_or(u32::MAX),
+            )),
+            Family::V6 => self.v6.push((range.first, range.last)),
+        }
+    }
+}
+
 /// Joins `range` to the last of `out` when they touch or overlap, appends it otherwise. `false` when it comes
 /// before the last (the input isn't sorted).
-fn join(out: &mut Vec<Range>, range: Range) -> bool {
+fn join<T: Copy + Ord + num::Bound>(out: &mut Vec<(T, T)>, range: (T, T)) -> bool {
     if let Some(last) = out.last_mut() {
-        if (range.family, range.first) < (last.family, last.first) {
+        if range.0 < last.0 {
             out.push(range);
             return false;
         }
-        // `last.last + 1`; nothing comes after the top of the address space.
-        if range.family == last.family
-            && last
-                .last
-                .checked_add(1)
-                .is_none_or(|after| range.first <= after)
-        {
-            last.last = last.last.max(range.last);
+        // `last.1 + 1`; nothing comes after the top of the address space.
+        if last.1.after().is_none_or(|after| range.0 <= after) {
+            last.1 = last.1.max(range.1);
             return true;
         }
     }
@@ -551,8 +678,167 @@ fn join(out: &mut Vec<Range>, range: Range) -> bool {
     true
 }
 
+/// Unsorted ranges sorted and joined.
+fn rejoined<T: Copy + Ord + num::Bound>(mut all: Vec<(T, T)>) -> Vec<(T, T)> {
+    all.sort_unstable();
+    let mut out = Vec::with_capacity(all.len());
+    for range in all {
+        join(&mut out, range);
+    }
+    out
+}
+
+/// The prefixes the lists block: without any that is never blocked ([`Net::is_never_blocked`], left out as a
+/// whole), merged as [`aggregate`] merges them (IPv4 first, then IPv6, each in address order and without
+/// overlaps). Made only that way, so that what takes them can count on both.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct CheckedLists(Vec<Net>);
+
+impl CheckedLists {
+    #[must_use]
+    pub fn new(nets: impl IntoIterator<Item = Net>) -> Self {
+        Self(aggregate_iter(
+            nets.into_iter().filter(|n| !n.is_never_blocked()),
+        ))
+    }
+
+    /// A family's ranges, as [`ranges`] makes them, in one pass and without holding them.
+    #[must_use]
+    pub fn ranges<T: num::Bound>(&self) -> Joined<T, impl Iterator<Item = Net> + '_> {
+        Joined {
+            nets: self.0.iter().copied(),
+            next: None,
+        }
+    }
+}
+
+impl std::ops::Deref for CheckedLists {
+    type Target = [Net];
+
+    fn deref(&self) -> &[Net] {
+        &self.0
+    }
+}
+
+/// See [`CheckedLists::ranges`]: prefixes in address order, joined as they come. Prefixes of the other family are
+/// skipped.
+pub struct Joined<T, I> {
+    nets: I,
+    next: Option<(T, T)>,
+}
+
+impl<T: num::Bound, I: Iterator<Item = Net>> Joined<T, I> {
+    fn read(&mut self) -> Option<(T, T)> {
+        self.nets.by_ref().find_map(|n| T::of(&n))
+    }
+}
+
+impl<T: num::Bound, I: Iterator<Item = Net>> Iterator for Joined<T, I> {
+    type Item = (T, T);
+
+    fn next(&mut self) -> Option<(T, T)> {
+        let mut range = match self.next.take() {
+            Some(r) => r,
+            None => self.read()?,
+        };
+        while let Some(next) = self.read() {
+            if range.1.after().is_none_or(|after| next.0 <= after) {
+                range.1 = range.1.max(next.1);
+            } else {
+                self.next = Some(next);
+                break;
+            }
+        }
+        Some(range)
+    }
+}
+
+pub mod num {
+    use super::{IpNet, Net};
+
+    /// An address as a number, of one family.
+    pub trait Bound: Copy + Ord {
+        /// The next address: none after the top.
+        fn after(self) -> Option<Self>;
+        /// The first and last address of a prefix of this family.
+        fn of(net: &Net) -> Option<(Self, Self)>;
+    }
+
+    impl Bound for u32 {
+        fn after(self) -> Option<Self> {
+            self.checked_add(1)
+        }
+
+        fn of(net: &Net) -> Option<(Self, Self)> {
+            match net.0 {
+                IpNet::V4(n) => Some((u32::from(n.network()), u32::from(n.broadcast()))),
+                IpNet::V6(_) => None,
+            }
+        }
+    }
+
+    impl Bound for u128 {
+        fn after(self) -> Option<Self> {
+            self.checked_add(1)
+        }
+
+        fn of(net: &Net) -> Option<(Self, Self)> {
+            match net.0 {
+                IpNet::V6(n) => Some((u128::from(n.network()), u128::from(n.broadcast()))),
+                IpNet::V4(_) => None,
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
+    /// Merging makes what ipnet's aggregation makes, and a merged list's ranges, read as they come, are what
+    /// [`ranges`] makes of them.
+    #[test]
+    fn merging_matches_ipnet_and_ranges() {
+        let mut x: u64 = 0x9e37_79b9_7f4a_7c15;
+        let mut rnd = move || {
+            x ^= x << 13;
+            x ^= x >> 7;
+            x ^= x << 17;
+            x
+        };
+        let below = |r: u64, n: u64| usize::try_from(r % n).unwrap();
+        for round in 0..300 {
+            let mut nets = Vec::new();
+            for _ in 0..=below(rnd(), 3000) {
+                if below(rnd(), 7) == 0 {
+                    let a = (u128::from(rnd()) << 64 | u128::from(rnd()))
+                        & !0u128
+                            .checked_shr(u32::try_from(below(rnd(), 9) * 4).unwrap())
+                            .unwrap_or(0);
+                    let len = u8::try_from(below(rnd(), 129)).unwrap();
+                    nets.push(Net::prefix(std::net::Ipv6Addr::from(a).into(), len));
+                } else {
+                    let a = u32::try_from(rnd() >> 32).unwrap();
+                    let a = if round % 2 == 0 { a } else { a % 65536 };
+                    let len = u8::try_from(below(rnd(), 33)).unwrap();
+                    nets.push(Net::prefix(std::net::Ipv4Addr::from(a).into(), len));
+                }
+            }
+            if round % 5 == 0 {
+                nets.push(net("0.0.0.0/0"));
+            }
+            if round % 11 == 0 {
+                nets.push(net("::/0"));
+            }
+            let inner: Vec<IpNet> = nets.iter().map(Net::inner).collect();
+            let theirs: Vec<Net> = IpNet::aggregate(&inner).into_iter().map(Net).collect();
+            assert_eq!(aggregate(&nets), theirs, "round {round}");
+            let merged = CheckedLists::new(nets.iter().copied());
+            let all = ranges(merged.iter().copied());
+            let v4: Vec<(u32, u32)> = merged.ranges().collect();
+            let v6: Vec<(u128, u128)> = merged.ranges().collect();
+            assert_eq!((v4, v6), (all.v4, all.v6), "round {round}");
+        }
+    }
+
     use super::*;
 
     #[test]
@@ -725,10 +1011,14 @@ mod tests {
         s.parse().unwrap()
     }
 
+    fn v(r: &Ranges) -> Vec<Range> {
+        r.iter().collect()
+    }
+
     #[test]
     fn ranges_of_prefixes() {
         // Adjacent prefixes that make no prefix together, a contained one, a gap, and the top of the space.
-        let r = ranges(aggregate(&[
+        let r = v(&ranges(aggregate(&[
             net("192.0.2.0/24"),
             net("192.0.3.0/24"),
             net("192.0.4.0/24"),
@@ -741,7 +1031,7 @@ mod tests {
             net("2001:db8:8000::/33"),
             net("2001:db9::/32"),
             net("ffff::/16"),
-        ]));
+        ])));
         assert_eq!(
             r,
             [
@@ -760,16 +1050,20 @@ mod tests {
         assert_eq!(r[3].last(), "255.255.255.255".parse::<IpAddr>().unwrap());
         assert_eq!(r[5].bounds().1, u128::MAX);
         // Prefixes that run up to the top and an IPv6 one after them aren't joined across families.
-        let r = ranges([net("255.255.255.0/24"), net("255.255.255.255"), net("::/1")]);
+        let r = v(&ranges([
+            net("255.255.255.0/24"),
+            net("255.255.255.255"),
+            net("::/1"),
+        ]));
         assert_eq!(r, [range("255.255.255.0/24"), range("::/1")]);
         // Unsorted, overlapping: sorted first, same result.
-        let r = ranges([
+        let r = v(&ranges([
             net("2001:db8::/32"),
             net("198.51.100.128/25"),
             net("198.51.100.0/24"),
             net("192.0.2.0/24"),
             net("198.51.101.0/24"),
-        ]);
+        ]));
         assert_eq!(
             r,
             [
@@ -778,7 +1072,7 @@ mod tests {
                 range("2001:db8::/32")
             ]
         );
-        assert_eq!(ranges([]), []);
+        assert!(ranges([]).is_empty());
     }
 
     #[test]
@@ -827,7 +1121,7 @@ mod tests {
             ));
         }
         let nets = aggregate(&nets);
-        let r = ranges(nets.iter().copied());
+        let r = v(&ranges(nets.iter().copied()));
         assert!(r.len() < nets.len());
         for w in r.windows(2) {
             let ((a, b), (c, _)) = (w[0].bounds(), w[1].bounds());

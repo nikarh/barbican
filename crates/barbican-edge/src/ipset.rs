@@ -380,10 +380,7 @@ impl<E: Exec> Backend for Ipset<E> {
         let mut hosts: BTreeMap<Net, Option<u64>> = BTreeMap::new();
         let mut nets: BTreeMap<Net, Option<u64>> = BTreeMap::new();
         let mut capped = false;
-        for block in &desired.block {
-            if block.net.is_never_blocked() {
-                continue;
-            }
+        for block in desired.block.iter() {
             let remaining = match block.until {
                 Some(until) if until <= now => continue,
                 Some(until) => {
@@ -438,11 +435,7 @@ impl<E: Exec> Backend for Ipset<E> {
                 let fresh = format!("{set}-new");
                 let _ = writeln!(script, "create {fresh} {}", Kind::List.create(family));
                 let _ = writeln!(script, "flush {fresh}");
-                for net in desired
-                    .lists
-                    .iter()
-                    .filter(|n| n.family() == family && !n.is_never_blocked())
-                {
+                for net in desired.lists.iter().filter(|n| n.family() == family) {
                     let _ = writeln!(script, "add {fresh} {net}");
                 }
                 let _ = writeln!(script, "swap {fresh} {set}");
@@ -640,7 +633,7 @@ mod tests {
         let mut b = ipset(&fake);
         let desired = Desired {
             allow: vec![n("10.0.0.0/8")],
-            block: vec![
+            block: barbican_common::nft::CheckedBlocks::new([
                 Block {
                     net: n("198.51.100.1"),
                     until: Some(10_000 + 3_600),
@@ -665,8 +658,10 @@ mod tests {
                     net: n("192.0.2.5"),
                     until: Some(500),
                 },
-            ],
-            lists: Arc::new(vec![n("198.18.0.0/15")]),
+            ]),
+            lists: Arc::new(barbican_common::net::CheckedLists::new([n(
+                "198.18.0.0/15",
+            )])),
             lists_version: "v1".into(),
         };
         b.reconcile(&desired, 10_000).unwrap();
@@ -718,10 +713,10 @@ mod tests {
         *fake.hooked.lock().unwrap() = true;
         let mut b = ipset(&fake);
         let mut desired = Desired {
-            block: vec![Block {
+            block: barbican_common::nft::CheckedBlocks::new([Block {
                 net: n("198.51.100.1"),
                 until: Some(10_000 + 3_600),
-            }],
+            }]),
             ..Desired::default()
         };
         b.reconcile(&desired, 10_000).unwrap();

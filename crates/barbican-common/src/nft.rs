@@ -50,7 +50,8 @@ use serde_json::Value;
 
 pub use kernel::Kernel;
 
-use crate::net::{Family, Net, Range, collapse, ranges};
+use crate::net::num::Bound;
+use crate::net::{CheckedLists, Family, Net, Range, Ranges, collapse};
 
 /// The version of the table's layout, in its comment. A table with another layout is replaced.
 const LAYOUT: &str = "barbican layout 1";
@@ -205,15 +206,46 @@ pub struct Block {
     pub until: Option<u64>,
 }
 
+/// Blocks without any of a prefix that holds an address that is never blocked ([`Net::is_never_blocked`]): those
+/// are left out as a whole. Made only that way, so that what takes them can count on it.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct CheckedBlocks(Vec<Block>);
+
+impl CheckedBlocks {
+    #[must_use]
+    pub fn new(blocks: impl IntoIterator<Item = Block>) -> Self {
+        Self(
+            blocks
+                .into_iter()
+                .filter(|b| !b.net.is_never_blocked())
+                .collect(),
+        )
+    }
+
+    /// Adds a block, unless it is never blocked.
+    pub fn push(&mut self, block: Block) {
+        if !block.net.is_never_blocked() {
+            self.0.push(block);
+        }
+    }
+}
+
+impl std::ops::Deref for CheckedBlocks {
+    type Target = [Block];
+
+    fn deref(&self) -> &[Block] {
+        &self.0
+    }
+}
+
 /// What the table should hold.
 #[derive(Debug, Clone, Default)]
 pub struct Desired {
     pub allow: Vec<Net>,
-    pub block: Vec<Block>,
+    pub block: CheckedBlocks,
     /// Countries and blocklists, all in one: replaced as a whole when `lists_version` changes. Shared, since it
-    /// can be large and changes rarely. Sorted by address and without overlaps, as [`crate::net::aggregate`]
-    /// makes them, they turn into the list sets' ranges in one pass (they are sorted first otherwise).
-    pub lists: Arc<Vec<Net>>,
+    /// can be large and changes rarely. Merged, so they turn into the list sets' ranges in one pass.
+    pub lists: Arc<CheckedLists>,
     /// Identifies the content of `lists`, e.g. a hash of it.
     pub lists_version: String,
 }
@@ -353,7 +385,9 @@ struct SetChanges {
     remove: Vec<Key>,
     add: Vec<(Net, Option<u64>)>,
     /// Ranges to add (list sets), after `add`.
-    ranges: Vec<Range>,
+    ranges: Ranges,
+    /// Ranges to remove (list sets), with `remove`.
+    remove_ranges: Ranges,
     /// Emptied first (list sets).
     flush: bool,
 }
@@ -394,40 +428,84 @@ fn loaded_mark(version: &str, ipv6: bool) -> u32 {
     lists_mark(&format!("{version} as ranges{ipv6}"))
 }
 
-/// The prefixes of a family that go into its list set: none of IPv6 when it is off.
-fn listed(lists: &[Net], family: Family, ipv6: bool) -> impl Iterator<Item = Net> + '_ {
-    let on = ipv6 || family == Family::V4;
-    lists
-        .iter()
-        .filter(move |n| on && n.family() == family && !n.is_never_blocked())
-        .copied()
+/// A family's ranges in its list set: none of IPv6 when it is off.
+fn set_ranges<'a, T: Bound + 'a>(
+    lists: &'a CheckedLists,
+    family: Family,
+    ipv6: bool,
+) -> impl Iterator<Item = (T, T)> + 'a {
+    (ipv6 || family == Family::V4)
+        .then(|| lists.ranges())
+        .into_iter()
+        .flatten()
 }
 
-/// The ranges of a family's list set: its prefixes in the lists, merged.
-fn list_ranges(lists: &[Net], family: Family, ipv6: bool) -> Vec<Range> {
-    ranges(listed(lists, family, ipv6))
+/// The ranges of a family's list set.
+fn family_ranges(lists: &CheckedLists, family: Family, ipv6: bool) -> Ranges {
+    let mut out = Ranges::default();
+    match family {
+        Family::V4 => out.v4 = set_ranges(lists, family, ipv6).collect(),
+        Family::V6 => out.v6 = set_ranges(lists, family, ipv6).collect(),
+    }
+    out
 }
+
+/// A family's ranges to add and to remove, from what its set holds to the ranges of `lists`.
+fn list_changes(
+    old: &Loaded,
+    lists: &CheckedLists,
+    family: Family,
+    ipv6: bool,
+) -> (Ranges, Ranges) {
+    let (mut add, mut remove) = (Ranges::default(), Ranges::default());
+    match family {
+        Family::V4 => (add.v4, remove.v4) = family_changes(old, lists, family, ipv6, |r| &r.v4),
+        Family::V6 => (add.v6, remove.v6) = family_changes(old, lists, family, ipv6, |r| &r.v6),
+    }
+    (add, remove)
+}
+
+/// See [`list_changes`]: compared as they are read, the new ranges not held.
+fn family_changes<T: Bound>(
+    old: &Loaded,
+    lists: &CheckedLists,
+    family: Family,
+    ipv6: bool,
+    of: impl Fn(&Ranges) -> &Vec<(T, T)>,
+) -> Diff<T> {
+    let new = set_ranges(lists, family, ipv6);
+    match old {
+        Loaded::Lists(old) => list_diff(set_ranges(old, family, ipv6), new),
+        Loaded::Elements(elements) => list_diff(of(elements).iter().copied(), new),
+    }
+}
+
+/// Ranges to add and to remove.
+type Diff<T> = (Vec<(T, T)>, Vec<(T, T)>);
 
 /// What is in `new` and not in `old`, and what is in `old` and not in `new`: one pass over both, sorted.
-fn list_diff(old: &[Range], new: &[Range]) -> (Vec<Range>, Vec<Range>) {
+fn list_diff<T: Copy + Ord>(
+    old: impl Iterator<Item = (T, T)>,
+    new: impl Iterator<Item = (T, T)>,
+) -> Diff<T> {
     let (mut add, mut remove) = (Vec::new(), Vec::new());
-    let (mut old, mut new) = (old.iter().peekable(), new.iter().peekable());
+    let (mut old, mut new) = (old.peekable(), new.peekable());
     loop {
-        match (old.peek(), new.peek()) {
+        match (old.peek().copied(), new.peek().copied()) {
             (Some(o), Some(n)) if o == n => {
                 old.next();
                 new.next();
             }
             (Some(o), Some(n)) if o < n => {
-                remove.push(**o);
+                remove.push(o);
                 old.next();
             }
             (_, Some(n)) => {
-                add.push(**n);
+                add.push(n);
                 new.next();
             }
             (Some(o), None) => {
-                remove.push(**o);
+                remove.push(o);
                 old.next();
             }
             (None, None) => break,
@@ -440,23 +518,9 @@ fn list_diff(old: &[Range], new: &[Range]) -> (Vec<Range>, Vec<Range>) {
 #[derive(Debug, Clone)]
 enum Loaded {
     /// The ranges of these lists, as written by this process.
-    Lists(Arc<Vec<Net>>),
+    Lists(Arc<CheckedLists>),
     /// The elements read back from the kernel, sorted: whatever wrote them.
-    Elements(Vec<Range>),
-}
-
-impl Loaded {
-    /// The elements of a family's set.
-    fn ranges(&self, family: Family, ipv6: bool) -> Cow<'_, [Range]> {
-        match self {
-            Self::Lists(lists) => Cow::Owned(list_ranges(lists, family, ipv6)),
-            Self::Elements(elements) => {
-                let from = elements.partition_point(|r| r.family() < family);
-                let to = elements.partition_point(|r| r.family() <= family);
-                Cow::Borrowed(elements.get(from..to).unwrap_or(&[]))
-            }
-        }
-    }
+    Elements(Ranges),
 }
 
 /// The table and the way to change it.
@@ -749,25 +813,24 @@ impl<R: Runner> Firewall<R> {
         }
         let applied = self.lists.as_ref();
         if applied.map(|(version, _)| version) != Some(&desired.lists_version) {
+            // From what they hold, only the difference; or else filled anew.
             for family in FAMILIES {
-                // From what they hold, only the difference; or else filled anew.
-                let new = list_ranges(&desired.lists, family, self.ipv6);
                 let set = match applied {
                     Some((_, old)) => {
-                        let (add, remove) = list_diff(&old.ranges(family, self.ipv6), &new);
+                        let (add, remove) = list_changes(old, &desired.lists, family, self.ipv6);
                         SetChanges {
-                            remove: remove.into_iter().map(Key::Range).collect(),
                             ranges: add,
+                            remove_ranges: remove,
                             ..SetChanges::default()
                         }
                     }
                     None => SetChanges {
-                        ranges: new,
+                        ranges: family_ranges(&desired.lists, family, self.ipv6),
                         flush: true,
                         ..SetChanges::default()
                     },
                 };
-                if set.flush || !set.ranges.is_empty() || !set.remove.is_empty() {
+                if set.flush || !set.ranges.is_empty() || !set.remove_ranges.is_empty() {
                     plan.sets.push(((Set::List, family), set));
                 }
             }
@@ -798,7 +861,12 @@ impl<R: Runner> Firewall<R> {
             if c.flush {
                 let _ = writeln!(script, "flush set inet {t} {name}");
             }
-            let remove: Vec<String> = c.remove.iter().filter_map(Key::text).collect();
+            let remove: Vec<String> = c
+                .remove
+                .iter()
+                .filter_map(Key::text)
+                .chain(c.remove_ranges.iter().map(|r| r.to_string()))
+                .collect();
             for chunk in remove.chunks(CHUNK) {
                 let _ = writeln!(
                     script,
@@ -810,7 +878,7 @@ impl<R: Runner> Firewall<R> {
                 .add
                 .iter()
                 .map(|(net, remaining)| element(net, *remaining))
-                .chain(c.ranges.iter().map(Range::to_string))
+                .chain(c.ranges.iter().map(|r| r.to_string()))
                 .collect();
             for chunk in add.chunks(CHUNK) {
                 let _ = writeln!(
@@ -907,11 +975,12 @@ impl<R: Runner> Firewall<R> {
             Err(e) => return Err(e),
         };
         let ipv6 = self.ipv6;
-        let holds = |version: &str, lists: &[Net]| {
+        let holds = |version: &str, lists: &CheckedLists| {
             mark == Some(loaded_mark(version, ipv6))
-                && has
-                    .iter()
-                    .all(|(family, has)| *has == listed(lists, *family, ipv6).next().is_some())
+                && has.iter().all(|(family, has)| {
+                    *has == ((ipv6 || *family == Family::V4)
+                        && lists.iter().any(|n| n.family() == *family))
+                })
         };
         self.lists = match self.lists.take() {
             Some((version, Loaded::Lists(lists))) if holds(&version, &lists) => {
@@ -929,21 +998,20 @@ impl<R: Runner> Firewall<R> {
         // small router has for a few hundred thousand prefixes. Slow (seconds), but only then. Each element is
         // kept as it is (prefixes that the lists now make one range of are removed, and the range added).
         if self.lists.is_none() && has.iter().any(|(_, has)| *has) {
-            let mut held = Vec::new();
+            let mut held = Ranges::default();
             for (family, has) in &has {
                 if *has {
-                    held.extend(
-                        self.netlink_elements(Set::List, *family)?
-                            .into_iter()
-                            .filter_map(|e| match e.key {
-                                Key::Net(net) => Some(Range::of(&net)),
-                                Key::Range(range) => Some(range),
-                                _ => None,
-                            }),
-                    );
+                    for e in self.netlink_elements(Set::List, *family)? {
+                        match e.key {
+                            Key::Net(net) => held.push(Range::of(&net)),
+                            Key::Range(range) => held.push(range),
+                            _ => {}
+                        }
+                    }
                 }
             }
-            held.sort_unstable();
+            held.v4.sort_unstable();
+            held.v6.sort_unstable();
             self.lists = Some((UNKNOWN_LISTS.to_owned(), Loaded::Elements(held)));
         }
         Ok(model)
@@ -1074,21 +1142,26 @@ fn batch(table: &str, plan: &Plan, seq: u32) -> Vec<u8> {
             .iter()
             .filter(|_| set.has_timeout())
             .map(|(net, _)| Key::Net(*net));
-        let remove: Vec<_> = c
+        // Streamed into the messages: no list of the elements beside them.
+        let remove = c
             .remove
             .iter()
             .cloned()
             .chain(renewed)
             .filter_map(|key| elems(&key, interval, None))
-            .collect();
-        w.elements(false, table, name, &remove);
-        let mut add: Vec<_> = Vec::with_capacity(c.add.len() + 1);
+            .chain(
+                c.remove_ranges
+                    .iter()
+                    .map(|range| wire::range(&range, None)),
+            );
+        w.elements(false, table, name, remove);
         // Like nft, an interval set filled from empty starts with the end of an interval below the first one.
         let first = c
             .add
             .first()
             .map(|(net, _)| Range::of(net))
-            .or_else(|| c.ranges.first().copied());
+            .or_else(|| c.ranges.iter().next());
+        let mut zero_end = None;
         if c.flush
             && interval
             && let Some(first) = first
@@ -1100,20 +1173,22 @@ fn batch(table: &str, plan: &Plan, seq: u32) -> Vec<u8> {
             };
             let mut e = wire::Elem::key(wire::Key::of(zero));
             e.end = true;
-            add.push((e, None));
+            zero_end = Some((e, None));
         }
-        add.extend(
-            c.add
-                .iter()
-                .filter_map(|(net, remaining)| elems(&Key::Net(*net), interval, *remaining)),
-        );
-        add.extend(c.ranges.iter().map(|range| wire::range(range, None)));
-        w.elements(true, table, name, &add);
+        let add = zero_end
+            .into_iter()
+            .chain(
+                c.add
+                    .iter()
+                    .filter_map(|(net, remaining)| elems(&Key::Net(*net), interval, *remaining)),
+            )
+            .chain(c.ranges.iter().map(|range| wire::range(&range, None)));
+        w.elements(true, table, name, add);
     }
     if let Some(mark) = plan.lists {
         w.flush(table, LISTS_MARK);
         let elem = wire::Elem::key(wire::Key::of_u32(mark));
-        w.elements(true, table, LISTS_MARK, &[(elem, None)]);
+        w.elements(true, table, LISTS_MARK, [(elem, None)]);
     }
     w.batch_end();
     w.into_bytes()
@@ -1205,10 +1280,7 @@ fn wanted(desired: &Desired, now: u64) -> Wanted {
     };
     let mut hosts: HashMap<Net, Option<u64>> = HashMap::new();
     let mut nets = Vec::new();
-    for block in &desired.block {
-        if block.net.is_never_blocked() {
-            continue;
-        }
+    for block in desired.block.iter() {
         let remaining = match block.until {
             Some(until) if until <= now => continue,
             Some(until) => Some(until - now),
@@ -1498,7 +1570,7 @@ mod tests {
         let mut fw = Firewall::new(&fake, "barbican", -190);
         let desired = Desired {
             allow: vec![net("192.0.2.0/24"), net("192.0.2.9")],
-            block: vec![
+            block: CheckedBlocks::new([
                 Block {
                     net: net("198.51.100.7"),
                     until: Some(1_000 + 3_600),
@@ -1523,12 +1595,12 @@ mod tests {
                     net: net("127.0.0.1"),
                     until: None,
                 },
-            ],
-            lists: std::sync::Arc::new(vec![
+            ]),
+            lists: std::sync::Arc::new(CheckedLists::new([
                 net("198.51.100.0/25"),
                 net("2001:db8:1::/48"),
                 net("0.0.0.0/0"),
-            ]),
+            ])),
             lists_version: "v1".to_owned(),
         };
         let changes = fw.reconcile(&desired, 1_000).unwrap();
@@ -1595,7 +1667,7 @@ mod tests {
         );
         let mut fw = Firewall::new(&fake, "barbican", -190);
         let desired = Desired {
-            block: vec![
+            block: CheckedBlocks::new([
                 // Still right.
                 Block {
                     net: net("198.51.100.1"),
@@ -1615,7 +1687,7 @@ mod tests {
                     net: net("203.0.113.0/24"),
                     until: Some(10_000 + 40),
                 },
-            ],
+            ]),
             lists_version: String::new(),
             ..Desired::default()
         };
@@ -1645,7 +1717,7 @@ mod tests {
     #[test]
     fn wider_prefix_wins_in_interval_sets() {
         let desired = Desired {
-            block: vec![
+            block: CheckedBlocks::new([
                 Block {
                     net: net("203.0.113.0/26"),
                     until: Some(10_000),
@@ -1658,7 +1730,7 @@ mod tests {
                     net: net("203.0.113.128/25"),
                     until: None,
                 },
-            ],
+            ]),
             ..Desired::default()
         };
         let wanted = wanted(&desired, 1_000);
@@ -1801,7 +1873,7 @@ mod tests {
         let mut fw = Firewall::new(&fake, "barbican", -190);
         let mut desired = Desired {
             allow: vec![net("192.0.2.0/24")],
-            block: vec![
+            block: CheckedBlocks::new([
                 Block {
                     net: net("198.51.100.0/25"),
                     until: Some(10_000 + 600),
@@ -1810,8 +1882,11 @@ mod tests {
                     net: net("2001:db8::1"),
                     until: Some(10_000 + 60),
                 },
-            ],
-            lists: Arc::new(vec![net("203.0.113.0/24"), net("240.0.0.0/4")]),
+            ]),
+            lists: Arc::new(CheckedLists::new([
+                net("203.0.113.0/24"),
+                net("240.0.0.0/4"),
+            ])),
             lists_version: "v1".to_owned(),
         };
         let changes = fw.reconcile(&desired, 10_000).unwrap();
@@ -1890,7 +1965,7 @@ mod tests {
         );
 
         // Lifted, and the IPv6 ban timed out in the kernel meanwhile: only the lift is written.
-        desired.block.pop();
+        desired.block = CheckedBlocks::new(desired.block.split_last().unwrap().1.to_vec());
         fw.reconcile(&desired, 10_100).unwrap();
         assert_eq!(
             changes_of(&fake.nl.batches.borrow()[2]),
@@ -1912,7 +1987,7 @@ mod tests {
     fn raw_mark_dump(mark: u32) -> Vec<u8> {
         let mut w = wire::Writer::new(0);
         let elem = wire::Elem::key(wire::Key::of_u32(mark));
-        w.elements(true, "barbican", LISTS_MARK, &[(elem, None)]);
+        w.elements(true, "barbican", LISTS_MARK, [(elem, None)]);
         w.into_bytes()
     }
 
@@ -1921,7 +1996,7 @@ mod tests {
         let fake = WithNetlink::default();
         let mut fw = Firewall::new(&fake, "barbican", -190).with_ipv6(false);
         let desired = Desired {
-            block: vec![
+            block: CheckedBlocks::new([
                 Block {
                     net: net("198.51.100.7"),
                     until: None,
@@ -1930,9 +2005,12 @@ mod tests {
                     net: net("2001:db8::7"),
                     until: None,
                 },
-            ],
+            ]),
             allow: vec![net("2001:db8:1::/48")],
-            lists: Arc::new(vec![net("203.0.113.0/24"), net("2001:db8:2::/48")]),
+            lists: Arc::new(CheckedLists::new([
+                net("203.0.113.0/24"),
+                net("2001:db8:2::/48"),
+            ])),
             lists_version: "v1".to_owned(),
         };
         fw.reconcile(&desired, 1_000).unwrap();
@@ -1954,13 +2032,19 @@ mod tests {
         let fake = WithNetlink::default();
         let mut fw = Firewall::new(&fake, "barbican", -190);
         let mut desired = Desired {
-            lists: Arc::new(vec![net("198.51.100.0/24"), net("203.0.113.0/24")]),
+            lists: Arc::new(CheckedLists::new([
+                net("198.51.100.0/24"),
+                net("203.0.113.0/24"),
+            ])),
             lists_version: "v1".to_owned(),
             ..Desired::default()
         };
         fw.reconcile(&desired, 1_000).unwrap();
         fake.nl.unchanged.set(true);
-        desired.lists = Arc::new(vec![net("192.0.2.0/24"), net("203.0.113.0/24")]);
+        desired.lists = Arc::new(CheckedLists::new([
+            net("192.0.2.0/24"),
+            net("203.0.113.0/24"),
+        ]));
         desired.lists_version = "v2".to_owned();
         let changes = fw.reconcile(&desired, 1_000).unwrap();
         assert!(changes.lists);
@@ -2004,7 +2088,7 @@ mod tests {
         let fake = WithNetlink::default();
         let mut fw = Firewall::new(&fake, "barbican", -190);
         let mut desired = Desired {
-            lists: Arc::new(runs()),
+            lists: Arc::new(CheckedLists::new(runs())),
             lists_version: "v1".to_owned(),
             ..Desired::default()
         };
@@ -2034,7 +2118,7 @@ mod tests {
         fake.nl.unchanged.set(true);
         let mut lists = runs();
         lists.push(net("192.0.5.0/24"));
-        desired.lists = Arc::new(crate::net::aggregate(&lists));
+        desired.lists = Arc::new(CheckedLists::new(lists.iter().copied()));
         desired.lists_version = "v2".to_owned();
         fw.reconcile(&desired, 1_000).unwrap();
         let lists: Vec<_> = changes_of(&fake.nl.batches.borrow()[1])
@@ -2057,7 +2141,7 @@ mod tests {
         let fake = Fake::default();
         let mut fw = Firewall::new(&fake, "barbican", -190);
         let mut desired = Desired {
-            lists: Arc::new(runs()),
+            lists: Arc::new(CheckedLists::new(runs())),
             lists_version: "v1".to_owned(),
             ..Desired::default()
         };
@@ -2078,7 +2162,7 @@ mod tests {
         );
         let mut lists = runs();
         lists.push(net("192.0.5.0/24"));
-        desired.lists = Arc::new(crate::net::aggregate(&lists));
+        desired.lists = Arc::new(CheckedLists::new(lists.iter().copied()));
         desired.lists_version = "v2".to_owned();
         fw.reconcile(&desired, 1_000).unwrap();
         let script = fake.scripts.borrow()[1].clone();
@@ -2122,7 +2206,7 @@ mod tests {
             .borrow_mut()
             .insert(LISTS_MARK.to_owned(), raw_mark_dump(lists_mark("v1")));
         let desired = Desired {
-            lists: Arc::new(lists),
+            lists: Arc::new(CheckedLists::new(lists)),
             lists_version: "v1".to_owned(),
             ..Desired::default()
         };
@@ -2182,7 +2266,21 @@ mod tests {
 
     #[test]
     fn list_ranges_diff() {
-        let r = |l: &[&str]| l.iter().map(|s| range(s)).collect::<Vec<_>>();
+        let r = |l: &[&str]| {
+            l.iter()
+                .map(|s| {
+                    let (first, last) = range(s).bounds();
+                    (u32::try_from(first).unwrap(), u32::try_from(last).unwrap())
+                })
+                .collect::<Vec<_>>()
+        };
+        let rs = |l: &[&str]| {
+            let mut out = Ranges::default();
+            for s in l {
+                out.push(range(s));
+            }
+            out
+        };
         let old = r(&[
             "192.0.2.0/24",
             "198.51.100.0-198.51.100.191",
@@ -2195,25 +2293,47 @@ mod tests {
             "203.0.113.0/24",
             "240.0.0.0/4",
         ]);
-        let (add, remove) = list_diff(&old, &new);
+        let d =
+            |a: &[(u32, u32)], b: &[(u32, u32)]| list_diff(a.iter().copied(), b.iter().copied());
+        let (add, remove) = d(&old, &new);
         assert_eq!(add, r(&["198.51.100.0/24", "203.0.113.0/24"]));
         assert_eq!(remove, r(&["198.51.100.0-198.51.100.191", "203.0.113.9"]));
-        assert_eq!(list_diff(&old, &old), (vec![], vec![]));
-        assert_eq!(list_diff(&[], &new), (new.clone(), vec![]));
-        assert_eq!(list_diff(&new, &[]), (vec![], new.clone()));
+        assert_eq!(d(&old, &old), (vec![], vec![]));
+        assert_eq!(d(&[], &new), (new.clone(), vec![]));
+        assert_eq!(d(&new, &[]), (vec![], new.clone()));
+        let lists_old = [net("192.0.2.0/24"), net("2001:db8::/32")];
+        let (add, remove) = list_changes(
+            &Loaded::Lists(Arc::new(CheckedLists::new(lists_old))),
+            &CheckedLists::new([net("192.0.2.0/25")]),
+            Family::V4,
+            true,
+        );
+        assert_eq!(
+            (add, remove),
+            (rs(&["192.0.2.0/25"]), rs(&["192.0.2.0/24"]))
+        );
         // Lists without IPv6 when it is off; never blocked prefixes out before they are joined.
-        let lists = [
+        let lists = CheckedLists::new([
             net("10.0.0.0/8"),
             net("127.0.0.0/8"),
             net("128.0.0.0/8"),
             net("2001:db8::/32"),
-        ];
+        ]);
         assert_eq!(
-            list_ranges(&lists, Family::V4, false),
-            r(&["10.0.0.0/8", "128.0.0.0/8"])
+            list_ranges(&lists, false),
+            rs(&["10.0.0.0/8", "128.0.0.0/8"])
         );
-        assert_eq!(list_ranges(&lists, Family::V6, false), []);
-        assert_eq!(list_ranges(&lists, Family::V6, true), r(&["2001:db8::/32"]));
+        assert_eq!(
+            list_ranges(&lists, true),
+            rs(&["10.0.0.0/8", "128.0.0.0/8", "2001:db8::/32"])
+        );
+    }
+
+    /// The ranges of both list sets.
+    fn list_ranges(lists: &CheckedLists, ipv6: bool) -> Ranges {
+        let mut out = family_ranges(lists, Family::V4, ipv6);
+        out.v6 = family_ranges(lists, Family::V6, ipv6).v6;
+        out
     }
 
     /// Times making ranges of 300 000 prefixes, the difference of two versions, and the transaction loading them.
@@ -2261,8 +2381,8 @@ mod tests {
                 .collect(),
             Err(_) => generate(320_000),
         };
-        let nets = crate::net::aggregate(&nets);
-        let mut changed = nets.clone();
+        let nets = CheckedLists::new(nets);
+        let mut changed = nets.to_vec();
         // A later version: every 100th prefix gone, another every 100th added.
         let mut i = 0;
         changed.retain(|_| {
@@ -2274,21 +2394,25 @@ mod tests {
                 .step_by(100)
                 .map(|n| Net::prefix(n.addr(), n.prefix_len().saturating_sub(1))),
         );
-        let changed = crate::net::aggregate(&changed);
+        let changed = CheckedLists::new(changed);
 
         let started = std::time::Instant::now();
-        let v4 = list_ranges(&nets, Family::V4, true);
-        let v6 = list_ranges(&nets, Family::V6, true);
+        let all = list_ranges(&nets, true);
+        let (v4, v6) = (&all.v4, &all.v6);
         let ranges_took = started.elapsed();
         let started = std::time::Instant::now();
-        let new4 = list_ranges(&changed, Family::V4, true);
-        let (add, remove) = list_diff(&v4, &new4);
+        let old = Loaded::Lists(Arc::new(nets.clone()));
+        let (add, remove) = list_changes(&old, &changed, Family::V4, true);
+        let (add, remove) = (add.v4, remove.v4);
         let diff_took = started.elapsed();
         let plan = Plan {
             sets: vec![(
                 (Set::List, Family::V4),
                 SetChanges {
-                    ranges: v4.clone(),
+                    ranges: Ranges {
+                        v4: v4.clone(),
+                        v6: Vec::new(),
+                    },
                     flush: true,
                     ..SetChanges::default()
                 },
@@ -2309,7 +2433,7 @@ mod tests {
                 v4.len(),
                 v6.len(),
                 changed.len(),
-                new4.len(),
+                (v4.len() + add.len()).saturating_sub(remove.len()),
                 add.len(),
                 remove.len(),
                 bytes.len() / 1024,
@@ -2321,7 +2445,7 @@ mod tests {
     #[test]
     fn lists_in_place_after_a_restart_are_kept() {
         let desired = Desired {
-            lists: Arc::new(vec![net("198.51.100.0/24")]),
+            lists: Arc::new(CheckedLists::new([net("198.51.100.0/24")])),
             lists_version: "v1".to_owned(),
             ..Desired::default()
         };
@@ -2384,10 +2508,10 @@ mod tests {
         ));
         let mut fw = Firewall::new(&fake, "barbican", -190);
         let desired = Desired {
-            block: vec![Block {
+            block: CheckedBlocks::new([Block {
                 net: net("198.51.100.7"),
                 until: None,
-            }],
+            }]),
             ..Desired::default()
         };
         fw.reconcile(&desired, 1_000).unwrap();
