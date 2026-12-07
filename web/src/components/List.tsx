@@ -1,8 +1,9 @@
-import { ActionIcon, Select, TextInput, Tooltip, type SelectProps } from '@mantine/core'
-import { IconChevronRight, IconPlus, IconX } from '@tabler/icons-react'
+import { ActionIcon, Modal, Select, TextInput, Tooltip } from '@mantine/core'
+import { IconChevronRight, IconPlus, IconSearch, IconWorld, IconX } from '@tabler/icons-react'
 import { useState, type ReactNode } from 'react'
 
-import { DURATIONS, lengthInWords, parseLength } from '../lib/format'
+import { useTier } from '../lib/columns'
+import { DURATIONS, flag, lengthInWords, parseLength } from '../lib/format'
 import classes from './List.module.css'
 
 // Every list of the settings is built from these: a section's name over a card of rows, each row what it is (a
@@ -64,19 +65,30 @@ export function Row({
       )}
     </>
   )
+  const controls = value !== undefined || undefined
   if (href !== undefined)
     return (
-      <a className={classes.row} data-link href={href}>
+      <a className={classes.row} data-link data-value={controls} href={href}>
         {content}
       </a>
     )
   if (onClick !== undefined)
     return (
-      <button type="button" className={classes.row} data-link onClick={onClick}>
+      <button
+        type="button"
+        className={classes.row}
+        data-link
+        data-value={controls}
+        onClick={onClick}
+      >
         {content}
       </button>
     )
-  return <div className={classes.row}>{content}</div>
+  return (
+    <div className={classes.row} data-value={controls}>
+      {content}
+    </div>
+  )
 }
 
 /** A row's remove button. */
@@ -97,19 +109,16 @@ export function RemoveButton({ label, onClick }: { label: string; onClick: () =>
   )
 }
 
-/** A list's last row: adds to it, with a button (that opens a dialog) or, as `children`, a picker or an input. */
+/** A list's last row: adds to it, with a button that opens a dialog or a picker. */
 export function AddRow({
   label,
   onClick,
   href,
-  children,
 }: {
-  label?: string
+  label: string
   onClick?: () => void
   href?: string
-  children?: ReactNode
 }) {
-  if (children !== undefined) return <div className={classes.addPicker}>{children}</div>
   const content = (
     <>
       <IconPlus size={16} />
@@ -132,41 +141,107 @@ export function Empty({ children }: { children: ReactNode }) {
   return <div className={classes.empty}>{children}</div>
 }
 
-/** The add row's picker: what is picked is added at once, and the picker is empty again. `extra` adds options for
- * what was typed (an AS number, say). */
+/** An option of a picker; a country's or a continent's value ends in its code (`country:CA`), which shows its flag
+ * and can be searched for. */
+export interface PickerOption {
+  value: string
+  label: string
+}
+
+function codeOf(value: string): string {
+  return value.slice(value.indexOf(':') + 1)
+}
+
+/** The add row: a button that opens a list to pick from, with a search field over it; what is picked is added at
+ * once. `extra` adds options for what was typed (an AS number, say). On a phone the list is the whole screen, and
+ * the keyboard opens only when the search field is tapped. */
 export function AddPicker({
+  label,
+  data,
   onAdd,
   extra,
-  data,
-  ...props
-}: Omit<SelectProps, 'value' | 'onChange' | 'searchValue' | 'onSearchChange' | 'data'> & {
-  /** The options, in groups. */
-  data: { group: string; items: { value: string; label: string }[] }[]
+  empty = 'Nothing found',
+}: {
+  label: string
+  data: { group: string; items: PickerOption[] }[]
   onAdd: (value: string) => void
-  extra?: (search: string) => { value: string; label: string }[]
+  extra?: (search: string) => PickerOption[]
+  empty?: string
 }) {
+  const [open, setOpen] = useState(false)
   const [search, setSearch] = useState('')
-  const more = extra?.(search) ?? []
-  const all = more.length === 0 ? data : [{ group: 'Typed', items: more }, ...data]
+  const phone = useTier() === 'phone'
+  const q = search.trim().toLowerCase()
+  const matches = (o: PickerOption) =>
+    q === '' || o.label.toLowerCase().includes(q) || codeOf(o.value).toLowerCase() === q
+  const typed = extra?.(search) ?? []
+  const groups = [...(typed.length > 0 ? [{ group: 'Typed', items: typed }] : []), ...data]
+    .map(({ group, items }) => ({
+      group,
+      items: items.filter((o) => typed.includes(o) || matches(o)),
+    }))
+    .filter((g) => g.items.length > 0)
+  const close = () => {
+    setOpen(false)
+    setSearch('')
+  }
   return (
-    <Select
-      leftSection={<IconPlus size={16} />}
-      value={null}
-      searchable
-      searchValue={search}
-      onSearchChange={setSearch}
-      data={all}
-      onChange={(v) => {
-        if (v === null) return
-        setSearch('')
-        onAdd(v)
-      }}
-      maxDropdownHeight={320}
-      comboboxProps={{ position: 'bottom-start' }}
-      variant="unstyled"
-      classNames={{ input: classes.addInput }}
-      {...props}
-    />
+    <>
+      <AddRow
+        label={label}
+        onClick={() => {
+          setOpen(true)
+        }}
+      />
+      <Modal opened={open} onClose={close} title={label} fullScreen={phone} size="md">
+        <TextInput
+          placeholder="Search"
+          aria-label="Search"
+          leftSection={<IconSearch size={16} />}
+          value={search}
+          onChange={(e) => {
+            setSearch(e.currentTarget.value)
+          }}
+          {...(phone ? {} : { 'data-autofocus': true })}
+          mb="sm"
+        />
+        {groups.length === 0 && <div className={classes.empty}>{empty}</div>}
+        {groups.map((g) => (
+          <div key={g.group} className={classes.pickerGroup}>
+            <div className={classes.title}>{g.group}</div>
+            <div className={classes.card}>
+              {g.items.map((o) => {
+                const code = codeOf(o.value)
+                const place = /^(country|continent):/u.test(o.value)
+                return (
+                  <button
+                    key={o.value}
+                    type="button"
+                    className={classes.option}
+                    onClick={() => {
+                      close()
+                      onAdd(o.value)
+                    }}
+                  >
+                    {place && (
+                      <span className={classes.optionFlag} aria-hidden="true">
+                        {o.value.startsWith('continent:') ? (
+                          <IconWorld size={17} stroke={1.6} />
+                        ) : (
+                          flag(code)
+                        )}
+                      </span>
+                    )}
+                    <span className={classes.optionLabel}>{o.label}</span>
+                    {place && <span className={classes.optionCode}>{code}</span>}
+                  </button>
+                )
+              })}
+            </div>
+          </div>
+        ))}
+      </Modal>
+    </>
   )
 }
 

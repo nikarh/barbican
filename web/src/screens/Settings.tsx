@@ -19,12 +19,9 @@ import {
   IconDatabase,
   IconHourglass,
   IconInfoCircle,
-  IconList,
   IconMapPin,
   IconRouter,
   IconShieldCheck,
-  IconTopologyRing,
-  IconWorld,
   IconWorldOff,
 } from '@tabler/icons-react'
 import { useEffect, useState, type ReactNode } from 'react'
@@ -42,7 +39,6 @@ import {
 } from '../api/hooks'
 import type { BlockCoverage, Entry, Extent, Feed, Policy } from '../api/generated/model'
 import { EdgeCard } from '../components/Edges'
-import { COUNTRY_SELECT } from '../components/countrySelect'
 import { GeoDatabases } from '../components/Geo'
 import {
   AddPicker,
@@ -110,11 +106,12 @@ function WithPolicy({ children }: { children: (p: Policy) => ReactNode }) {
   return <Stack gap="md">{children(policy.data)}</Stack>
 }
 
-function Flag({ code }: { code: string }) {
+/** A country's name after its flag. */
+function CountryTitle({ code }: { code: string }) {
   return (
-    <span aria-hidden="true" style={{ fontSize: 18, lineHeight: 1 }}>
-      {flag(code)}
-    </span>
+    <>
+      <span aria-hidden="true">{flag(code)}</span> {countryName(code)}
+    </>
   )
 }
 
@@ -122,14 +119,14 @@ function Flag({ code }: { code: string }) {
 function capUnused(list: string, feeds: Feed[] | undefined): string | null {
   if (feeds === undefined) return null
   const f = feeds.find((x) => x.def.name === list)
-  if (f === undefined) return 'Not used: no list has this name'
+  if (f === undefined) return 'No list has this name'
   switch (feedUse(f.def)) {
     case 'block':
-      return 'Not used: this list blocks now'
+      return 'It blocks now'
     case 'allow':
-      return 'Not used: this list allows now'
+      return 'It allows now'
     case 'off':
-      return 'Not used: this list is off'
+      return 'It is off'
     case 'data':
       return null
   }
@@ -143,7 +140,13 @@ function DurationsPage() {
   return (
     <WithPolicy>
       {(p) => {
-        const caps = p.countryLengths.length + p.asnLengths.length + p.listLengths.length
+        // A list's cap counts only while the list is an enabled data list; the others wait apart.
+        const unused = p.listLengths.flatMap((l) => {
+          const why = capUnused(l.list, feeds.data)
+          return why === null ? [] : [{ ...l, why }]
+        })
+        const used = p.listLengths.filter((l) => !unused.some((u) => u.list === l.list))
+        const caps = p.countryLengths.length + p.asnLengths.length + used.length
         const capped = new Set(p.listLengths.map((l) => l.list))
         const dataLists = (feeds.data ?? []).filter(
           (f) => feedUse(f.def) === 'data' && f.def.content !== 'agents' && !capped.has(f.def.name),
@@ -224,8 +227,7 @@ function DurationsPage() {
               {p.countryLengths.map((l) => (
                 <Row
                   key={`c${l.country}`}
-                  lead={<Flag code={l.country} />}
-                  title={countryName(l.country)}
+                  title={<CountryTitle code={l.country} />}
                   sub="Addresses in this country"
                   value={
                     <DurationPicker
@@ -259,7 +261,6 @@ function DurationsPage() {
               {p.asnLengths.map((l) => (
                 <Row
                   key={`a${String(l.asn)}`}
-                  lead={<IconTopologyRing size={19} stroke={1.6} />}
                   title={<span className="mono">AS{l.asn}</span>}
                   sub="Addresses in this network"
                   value={
@@ -289,105 +290,130 @@ function DurationsPage() {
                   }
                 />
               ))}
-              {p.listLengths.map((l) => {
-                const unused = capUnused(l.list, feeds.data)
-                return (
-                  <Row
-                    key={`l${l.list}`}
-                    lead={<IconList size={19} stroke={1.6} />}
-                    title={
-                      <span style={unused === null ? undefined : { color: 'var(--ink-dim)' }}>
-                        {l.list}
-                      </span>
-                    }
-                    sub={
-                      unused === null ? (
-                        'Addresses on this data list'
-                      ) : (
-                        <span style={{ color: 'var(--status-warn)' }}>{unused}</span>
+              {used.map((l) => (
+                <Row
+                  key={`l${l.list}`}
+                  title={l.list}
+                  sub="Addresses on this data list"
+                  value={
+                    <DurationPicker
+                      aria-label={`Longest ban of ${l.list}`}
+                      value={l.secs}
+                      onChange={(secs) => {
+                        edit(
+                          {
+                            listLengths: p.listLengths.map((x) => (x === l ? { ...x, secs } : x)),
+                          },
+                          `${l.list}: bans last at most ${lengthInWords(secs)}`,
+                        )
+                      }}
+                    />
+                  }
+                  action={
+                    <RemoveButton
+                      label={`Remove ${l.list}`}
+                      onClick={() => {
+                        edit(
+                          { listLengths: p.listLengths.filter((x) => x !== l) },
+                          `${l.list} removed from shared addresses`,
+                        )
+                      }}
+                    />
+                  }
+                />
+              ))}
+              <AddPicker
+                label="Add a country, network or data list"
+                empty="Nothing found. A network: type its AS number."
+                data={[
+                  ...(dataLists.length > 0
+                    ? [
+                        {
+                          group: 'Data lists',
+                          items: dataLists.map((f) => ({
+                            value: `list:${f.def.name}`,
+                            label: f.def.name,
+                          })),
+                        },
+                      ]
+                    : []),
+                  {
+                    group: 'Countries',
+                    items: countries.map((c) => ({ value: `country:${c.code}`, label: c.name })),
+                  },
+                ]}
+                extra={(search) => {
+                  const m = /^\s*(?:as)?\s*(\d{1,10})\s*$/iu.exec(search)
+                  const asn = Number(m?.[1])
+                  if (m === null || asn <= 0 || p.asnLengths.some((l) => l.asn === asn)) return []
+                  return [{ value: `asn:${String(asn)}`, label: `Network AS${String(asn)}` }]
+                }}
+                onAdd={(v) => {
+                  const [what = '', name = ''] = v.split(/:(.*)/su)
+                  const cap = lengthInWords(NEW_CAP)
+                  if (what === 'country')
+                    edit(
+                      {
+                        countryLengths: [...p.countryLengths, { country: name, secs: NEW_CAP }],
+                      },
+                      `${countryName(name)}: bans last at most ${cap}`,
+                    )
+                  else if (what === 'asn')
+                    edit(
+                      { asnLengths: [...p.asnLengths, { asn: Number(name), secs: NEW_CAP }] },
+                      `AS${name}: bans last at most ${cap}`,
+                    )
+                  else
+                    edit(
+                      { listLengths: [...p.listLengths, { list: name, secs: NEW_CAP }] },
+                      `${name}: bans last at most ${cap}`,
+                    )
+                }}
+              />
+            </Section>
+
+            {unused.length > 0 && (
+              <Section
+                title="Not used"
+                description="These lists’ caps don’t apply: only a data list in use caps bans. They come back when the list is a data list again."
+                footer={
+                  <Button
+                    variant="subtle"
+                    color="red"
+                    size="compact-sm"
+                    onClick={() => {
+                      edit(
+                        { listLengths: used },
+                        unused.length === 1
+                          ? `${unused[0]?.list ?? ''} removed from shared addresses`
+                          : `${String(unused.length)} unused caps removed`,
                       )
-                    }
-                    value={
-                      <DurationPicker
-                        aria-label={`Longest ban of ${l.list}`}
-                        value={l.secs}
-                        onChange={(secs) => {
-                          edit(
-                            {
-                              listLengths: p.listLengths.map((x) => (x === l ? { ...x, secs } : x)),
-                            },
-                            `${l.list}: bans last at most ${lengthInWords(secs)}`,
-                          )
-                        }}
-                      />
-                    }
+                    }}
+                  >
+                    Remove all
+                  </Button>
+                }
+              >
+                {unused.map((l) => (
+                  <Row
+                    key={`u${l.list}`}
+                    title={l.list}
+                    sub={`${l.why}. It capped bans at ${lengthInWords(l.secs)}.`}
                     action={
                       <RemoveButton
                         label={`Remove ${l.list}`}
                         onClick={() => {
                           edit(
-                            { listLengths: p.listLengths.filter((x) => x !== l) },
+                            { listLengths: p.listLengths.filter((x) => x.list !== l.list) },
                             `${l.list} removed from shared addresses`,
                           )
                         }}
                       />
                     }
                   />
-                )
-              })}
-              <AddRow>
-                <AddPicker
-                  placeholder="Add a country, network or data list…"
-                  aria-label="Add a country, network or data list"
-                  {...COUNTRY_SELECT}
-                  nothingFoundMessage="Nothing found. A network: type its AS number."
-                  data={[
-                    ...(dataLists.length > 0
-                      ? [
-                          {
-                            group: 'Data lists',
-                            items: dataLists.map((f) => ({
-                              value: `list:${f.def.name}`,
-                              label: f.def.name,
-                            })),
-                          },
-                        ]
-                      : []),
-                    {
-                      group: 'Countries',
-                      items: countries.map((c) => ({ value: `country:${c.code}`, label: c.name })),
-                    },
-                  ]}
-                  extra={(search) => {
-                    const m = /^\s*(?:as)?\s*(\d{1,10})\s*$/iu.exec(search)
-                    const asn = Number(m?.[1])
-                    if (m === null || asn <= 0 || p.asnLengths.some((l) => l.asn === asn)) return []
-                    return [{ value: `asn:${String(asn)}`, label: `Network AS${String(asn)}` }]
-                  }}
-                  onAdd={(v) => {
-                    const [what = '', name = ''] = v.split(/:(.*)/su)
-                    const cap = lengthInWords(NEW_CAP)
-                    if (what === 'country')
-                      edit(
-                        {
-                          countryLengths: [...p.countryLengths, { country: name, secs: NEW_CAP }],
-                        },
-                        `${countryName(name)}: bans last at most ${cap}`,
-                      )
-                    else if (what === 'asn')
-                      edit(
-                        { asnLengths: [...p.asnLengths, { asn: Number(name), secs: NEW_CAP }] },
-                        `AS${name}: bans last at most ${cap}`,
-                      )
-                    else
-                      edit(
-                        { listLengths: [...p.listLengths, { list: name, secs: NEW_CAP }] },
-                        `${name}: bans last at most ${cap}`,
-                      )
-                  }}
-                />
-              </AddRow>
-            </Section>
+                ))}
+              </Section>
+            )}
 
             <Section title="Trust">
               <Row
@@ -579,16 +605,9 @@ function Blocked({
         {places.map((place) => (
           <Row
             key={`${place.kind}:${place.code}`}
-            lead={
-              place.kind === 'continent' ? (
-                <IconWorld size={19} stroke={1.6} />
-              ) : (
-                <Flag code={place.code} />
-              )
-            }
             title={
               <>
-                {placeName(place)}{' '}
+                {place.kind === 'country' ? <CountryTitle code={place.code} /> : placeName(place)}{' '}
                 <span
                   className="mono"
                   style={{ fontSize: 11.5, fontWeight: 400, color: 'var(--ink-faint)' }}
@@ -608,43 +627,40 @@ function Blocked({
             }
           />
         ))}
-        <AddRow>
-          <AddPicker
-            placeholder="Block a country or a continent…"
-            aria-label="Block a country or a continent"
-            {...COUNTRY_SELECT}
-            data={[
-              {
-                group: 'Continents',
-                items: CONTINENTS.filter((c) => !p.blockedContinents.includes(c.code)).map((c) => ({
-                  value: `continent:${c.code}`,
-                  label: c.name,
-                })),
-              },
-              {
-                group: 'Countries',
-                items: COUNTRIES.filter((c) => !p.blockedCountries.includes(c.code)).map((c) => ({
-                  value: `country:${c.code}`,
-                  label: c.name,
-                })),
-              },
-            ]}
-            onAdd={(v) => {
-              const [what = '', code = ''] = v.split(':', 2)
-              const place: Place = { kind: what === 'continent' ? 'continent' : 'country', code }
-              if (place.kind === 'continent')
-                edit(
-                  { blockedContinents: [...p.blockedContinents, code].toSorted() },
-                  `${placeName(place)} blocked`,
-                )
-              else
-                edit(
-                  { blockedCountries: [...p.blockedCountries, code].toSorted() },
-                  `${placeName(place)} blocked`,
-                )
-            }}
-          />
-        </AddRow>
+        <AddPicker
+          label="Block a country or a continent"
+          empty="No such country or continent"
+          data={[
+            {
+              group: 'Continents',
+              items: CONTINENTS.filter((c) => !p.blockedContinents.includes(c.code)).map((c) => ({
+                value: `continent:${c.code}`,
+                label: c.name,
+              })),
+            },
+            {
+              group: 'Countries',
+              items: COUNTRIES.filter((c) => !p.blockedCountries.includes(c.code)).map((c) => ({
+                value: `country:${c.code}`,
+                label: c.name,
+              })),
+            },
+          ]}
+          onAdd={(v) => {
+            const [what = '', code = ''] = v.split(':', 2)
+            const place: Place = { kind: what === 'continent' ? 'continent' : 'country', code }
+            if (place.kind === 'continent')
+              edit(
+                { blockedContinents: [...p.blockedContinents, code].toSorted() },
+                `${placeName(place)} blocked`,
+              )
+            else
+              edit(
+                { blockedCountries: [...p.blockedCountries, code].toSorted() },
+                `${placeName(place)} blocked`,
+              )
+          }}
+        />
       </Section>
     </>
   )
