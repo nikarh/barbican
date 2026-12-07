@@ -17,13 +17,22 @@ import {
   Textarea,
   TextInput,
 } from '@mantine/core'
-import { IconArrowDown, IconArrowUp, IconPencil, IconPlus, IconTrash } from '@tabler/icons-react'
+import {
+  IconArrowDown,
+  IconArrowUp,
+  IconChevronDown,
+  IconPencil,
+  IconPlus,
+  IconTrash,
+} from '@tabler/icons-react'
 import { useState } from 'react'
 
 import { useAction, useFeeds, useMeta, useRules, useRulesDefaults } from '../api/hooks'
 import type { Action, BanLength, Rule } from '../api/generated/model'
 import { ActionCard } from '../components/ActionCard'
-import { LengthInput } from '../components/ui'
+import { Explain, LengthInput } from '../components/ui'
+import { useTier } from '../lib/columns'
+import classes from './Rules.module.css'
 import { formatLength, KIND_LABELS, KIND_OPTIONS } from '../lib/format'
 
 const NEW_RULE: Rule = {
@@ -56,7 +65,7 @@ const NEW_RULE: Rule = {
 function lengthLabel(ban: BanLength): string {
   switch (ban.type) {
     case 'default':
-      return 'default length'
+      return 'default duration'
     case 'forever':
       return 'until lifted'
     case 'secs':
@@ -316,7 +325,7 @@ function Editor({ rule, onClose }: { rule: Rule; onClose: () => void }) {
         )}
         {r.action === 'trust' && (
           <Text fz={12} c="var(--ink-dim)">
-            The address is trusted for the policy’s trust length (Settings): no rule bans it
+            The address is trusted for as long as Settings → Ban durations says: no rule bans it
             meanwhile.
             {http &&
               ' Only for requests with a user to a host whose route enforces authentication (Host is required): elsewhere the client writes the user name. Requests answered 401 never trust.'}
@@ -347,8 +356,8 @@ function Editor({ rule, onClose }: { rule: Rule; onClose: () => void }) {
             <Select
               label="For"
               data={[
-                { value: 'default', label: 'The default length' },
-                { value: 'secs', label: 'A length of its own' },
+                { value: 'default', label: 'The default duration' },
+                { value: 'secs', label: 'A duration of its own' },
                 { value: 'forever', label: 'Until lifted' },
               ]}
               value={r.ban.type}
@@ -365,7 +374,7 @@ function Editor({ rule, onClose }: { rule: Rule; onClose: () => void }) {
             />
             {r.ban.type === 'secs' && (
               <LengthInput
-                label="Length"
+                label="Duration"
                 value={r.ban.secs}
                 onChange={(secs) => {
                   set({ ban: { type: 'secs', secs } })
@@ -396,8 +405,8 @@ function Editor({ rule, onClose }: { rule: Rule; onClose: () => void }) {
         )}
         {r.action === 'ban' && (
           <Text fz={12} c="var(--ink-dim)">
-            Lengths are the policy’s for countries with a length of their own, and grow for repeat
-            offenders (Settings).
+            A country, network or feed with a ban duration of its own sets it instead (Settings),
+            and it grows for repeat offenders (Settings → Ban durations).
           </Text>
         )}
         <Group justify="flex-end" mt="sm">
@@ -413,9 +422,87 @@ function Editor({ rule, onClose }: { rule: Rule; onClose: () => void }) {
   )
 }
 
+/** A rule's buttons: move it up or down, edit it, delete it. */
+function RuleActions({
+  first,
+  last,
+  onMove,
+  onEdit,
+  onDelete,
+}: {
+  first: boolean
+  last: boolean
+  onMove: (by: number) => void
+  onEdit: () => void
+  onDelete: () => void
+}) {
+  return (
+    <>
+      <ActionIcon
+        disabled={first}
+        onClick={() => {
+          onMove(-1)
+        }}
+        aria-label="Move up"
+      >
+        <IconArrowUp size={16} />
+      </ActionIcon>
+      <ActionIcon
+        disabled={last}
+        onClick={() => {
+          onMove(1)
+        }}
+        aria-label="Move down"
+      >
+        <IconArrowDown size={16} />
+      </ActionIcon>
+      <ActionIcon onClick={onEdit} aria-label="Edit">
+        <IconPencil size={16} />
+      </ActionIcon>
+      <ActionIcon color="red" onClick={onDelete} aria-label="Delete">
+        <IconTrash size={16} />
+      </ActionIcon>
+    </>
+  )
+}
+
+/** A rule's name, what it looks at and where: its title line. */
+function RuleTitle({ r, fz }: { r: Rule; fz: number }) {
+  return (
+    <Group gap={8} style={{ rowGap: 4 }}>
+      <Text fw={620} fz={fz} c={r.enabled ? 'var(--ink)' : 'var(--ink-faint)'}>
+        {r.name}
+      </Text>
+      <Badge color="gray">{KIND_LABELS[r.kind]}</Badge>
+      {r.sources.map((s) => (
+        <Badge key={s} color="gray" variant="outline">
+          {s}
+        </Badge>
+      ))}
+    </Group>
+  )
+}
+
+/** What a rule does, and its description. */
+function RuleText({ r }: { r: Rule }) {
+  return (
+    <>
+      <Text fz={13} c="var(--ink-dim)" mt={4}>
+        {summary(r)}
+      </Text>
+      {r.description !== '' && (
+        <Text fz={12} c="var(--ink-faint)" lineClamp={2}>
+          {r.description}
+        </Text>
+      )}
+    </>
+  )
+}
+
 export function RulesScreen() {
   const rules = useRules()
   const defaults = useRulesDefaults()
+  const phone = useTier() === 'phone'
   const [editing, setEditing] = useState<Rule | null>(null)
   const save = useAction('rule.save')
   const remove = useAction('rule.delete', 'Rule deleted')
@@ -430,22 +517,64 @@ export function RulesScreen() {
     order.mutate({ ids })
   }
   const missingDefaults = (defaults.data ?? []).filter((d) => !list.some((r) => r.name === d.name))
+  const toggle = (r: Rule) => (
+    <Switch
+      checked={r.enabled}
+      onChange={(e) => {
+        save.mutate({ ...r, enabled: e.currentTarget.checked })
+      }}
+      aria-label={r.enabled ? `Turn ${r.name} off` : `Turn ${r.name} on`}
+    />
+  )
   return (
     <Stack gap="sm">
-      <Group justify="space-between">
-        <Text c="var(--ink-dim)" fz={13} maw={640}>
-          Every line of every source is matched against these, in this order. An event is recorded
-          under the first rule it matches; every banning rule it matches counts it, unless an allow
-          rule matches it too. Addresses on the allow list, and ones a trust rule trusts after a
-          login, are never banned.
-        </Text>
-        <Group gap="xs">
+      <Group justify="space-between" align="flex-start" wrap="nowrap">
+        <Stack gap={2} style={{ flex: 1, minWidth: 0 }}>
+          {rules.data !== undefined && (
+            <Text fz={13} c="var(--ink-dim)">
+              {list.length === 1 ? '1 rule' : `${String(list.length)} rules`}, checked top to bottom
+            </Text>
+          )}
+          <Explain label="How rules work">
+            Every line of every source is matched against these, in this order. An event is recorded
+            under the first rule it matches; every banning rule it matches counts it, unless an
+            allow rule matches it too. Addresses on the allow list, and ones a trust rule trusts
+            after a login, are never banned.
+          </Explain>
+        </Stack>
+        <Group gap={0} wrap="nowrap">
+          <Button
+            leftSection={<IconPlus size={16} />}
+            onClick={() => {
+              setEditing(NEW_RULE)
+            }}
+            style={
+              missingDefaults.length > 0
+                ? { borderTopRightRadius: 0, borderBottomRightRadius: 0 }
+                : undefined
+            }
+          >
+            New rule
+          </Button>
           {missingDefaults.length > 0 && (
             <Menu position="bottom-end">
               <Menu.Target>
-                <Button variant="default">Add a default</Button>
+                <ActionIcon
+                  variant="filled"
+                  color="brass"
+                  size={36}
+                  aria-label="Add a default rule"
+                  style={{
+                    borderTopLeftRadius: 0,
+                    borderBottomLeftRadius: 0,
+                    borderLeft: '1px solid var(--mantine-color-brass-7)',
+                  }}
+                >
+                  <IconChevronDown size={16} />
+                </ActionIcon>
               </Menu.Target>
               <Menu.Dropdown>
+                <Menu.Label>Add a default rule</Menu.Label>
                 {missingDefaults.map((d) => (
                   <Menu.Item
                     key={d.name}
@@ -459,90 +588,50 @@ export function RulesScreen() {
               </Menu.Dropdown>
             </Menu>
           )}
-          <Button
-            leftSection={<IconPlus size={16} />}
-            onClick={() => {
-              setEditing(NEW_RULE)
-            }}
-          >
-            New rule
-          </Button>
         </Group>
       </Group>
-      {list.map((r, i) => (
-        <ActionCard
-          key={r.id}
-          count={4}
-          actions={
-            <>
-              <ActionIcon
-                disabled={i === 0}
-                onClick={() => {
-                  move(i, -1)
-                }}
-                aria-label="Move up"
-              >
-                <IconArrowUp size={16} />
-              </ActionIcon>
-              <ActionIcon
-                disabled={i === list.length - 1}
-                onClick={() => {
-                  move(i, 1)
-                }}
-                aria-label="Move down"
-              >
-                <IconArrowDown size={16} />
-              </ActionIcon>
-              <ActionIcon
-                onClick={() => {
-                  setEditing(r)
-                }}
-                aria-label="Edit"
-              >
-                <IconPencil size={16} />
-              </ActionIcon>
-              <ActionIcon
-                color="red"
-                onClick={() => {
-                  if (window.confirm(`Delete the rule “${r.name}”?`)) remove.mutate({ id: r.id })
-                }}
-                aria-label="Delete"
-              >
-                <IconTrash size={16} />
-              </ActionIcon>
-            </>
-          }
-        >
-          <Group gap="sm" wrap="nowrap" align="flex-start" mih={28} pt={4}>
-            <Switch
-              checked={r.enabled}
-              onChange={(e) => {
-                save.mutate({ ...r, enabled: e.currentTarget.checked })
-              }}
-              aria-label={r.enabled ? `Turn ${r.name} off` : `Turn ${r.name} on`}
-            />
-            <Group gap={8} style={{ rowGap: 4 }}>
-              <Text fw={620} fz={14} c={r.enabled ? 'var(--ink)' : 'var(--ink-faint)'}>
-                {r.name}
+      {list.map((r, i) => {
+        const actions = (
+          <RuleActions
+            first={i === 0}
+            last={i === list.length - 1}
+            onMove={(by) => {
+              move(i, by)
+            }}
+            onEdit={() => {
+              setEditing(r)
+            }}
+            onDelete={() => {
+              if (window.confirm(`Delete the rule “${r.name}”?`)) remove.mutate({ id: r.id })
+            }}
+          />
+        )
+        // On a phone the text gets the card's whole width, and the switch and the buttons a row of their own
+        // under it: beside them, a name would wrap in a narrow column.
+        return phone ? (
+          <div key={r.id} className={['panel', classes.card].join(' ')}>
+            <div className={classes.body}>
+              <RuleTitle r={r} fz={15} />
+              <RuleText r={r} />
+            </div>
+            <div className={classes.footer}>
+              {toggle(r)}
+              <Text fz={12} c="var(--ink-faint)">
+                {r.enabled ? 'On' : 'Off'}
               </Text>
-              <Badge color="gray">{KIND_LABELS[r.kind]}</Badge>
-              {r.sources.map((s) => (
-                <Badge key={s} color="gray" variant="outline">
-                  {s}
-                </Badge>
-              ))}
+              <div className={classes.actions}>{actions}</div>
+            </div>
+          </div>
+        ) : (
+          <ActionCard key={r.id} count={4} actions={actions}>
+            <Group gap="sm" wrap="nowrap" align="flex-start" mih={28} pt={4}>
+              {toggle(r)}
+              <RuleTitle r={r} fz={14} />
             </Group>
-          </Group>
-          <Text fz={13} c="var(--ink-dim)" mt={4}>
-            {summary(r)}
-          </Text>
-          {r.description !== '' && (
-            <Text fz={12} c="var(--ink-faint)" lineClamp={2}>
-              {r.description}
-            </Text>
-          )}
-        </ActionCard>
-      ))}
+            <RuleText r={r} />
+          </ActionCard>
+        )
+      })}
       <Modal
         opened={editing !== null}
         onClose={() => {
