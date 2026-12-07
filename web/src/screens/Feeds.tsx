@@ -976,7 +976,12 @@ function FeedPage({ id }: { id: number }) {
           )}
         </Group>
         <FeedState feed={f} now={now} />
-        <Overlap feed={f} />
+        {f.coveredBy !== null && (
+          <Text fz={12.5} c="var(--status-warn)" mt={4}>
+            Almost all of it is in “{f.coveredBy}” too, which is used the same way: with that list
+            on, this one adds little.
+          </Text>
+        )}
       </div>
 
       <Section
@@ -1104,6 +1109,8 @@ function FeedPage({ id }: { id: number }) {
           />
         )}
       </Section>
+
+      <Overlap feed={f} href={(other) => href('settings', { tab: 'feeds', feed: String(other) })} />
 
       {(rules.length > 0 || u === 'data') && (
         <Section title="Used by">

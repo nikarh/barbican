@@ -1,6 +1,5 @@
 import {
   Alert,
-  Anchor,
   Button,
   Chip,
   Group,
@@ -19,6 +18,7 @@ import type { Feed, FeedOverlap, NetworkUse, Use } from '../api/generated/model'
 import { feedUse, networksSummary, USE_LABELS, withUse } from '../lib/feeds'
 import { compact, count, share } from '../lib/format'
 import { oneOf } from '../lib/oneOf'
+import { AddRow, Empty, Facts, Row, Section } from '../components/List'
 import classes from './Feeds.module.css'
 
 /** A list's size in words: IPv4 addresses, else IPv6 /48s. */
@@ -39,63 +39,62 @@ function overlapLines(o: FeedOverlap) {
   return { whole, unique }
 }
 
-/** How much of a list the other lists (that are on) hold too: what only it has, and each other list's share. */
-export function Overlap({ feed }: { feed: Feed }) {
+/** How much of a list the other lists (that are on) hold too: what only it has, and each other list's share, one
+ * row each, the largest first. Below what the list does and its settings: it informs them, it isn't one. */
+export function Overlap({ feed, href }: { feed: Feed; href: (id: number) => string }) {
   const overlap = useFeedOverlap(feed.def.id)
   const [all, setAll] = useState(false)
   if (feed.def.content === 'agents' || feed.changed === null) return null
   const o = overlap.data
   if (o === undefined) {
     return (
-      <Group gap={6} mt={6}>
-        <Loader size={12} />
-        <Text fz={12} c="var(--ink-faint)">
-          Comparing with the other lists…
-        </Text>
-      </Group>
+      <Section title="Overlap">
+        <Empty>
+          <Group gap={6}>
+            <Loader size={12} />
+            Comparing with the other lists…
+          </Group>
+        </Empty>
+      </Section>
     )
   }
   const { whole, unique } = overlapLines(o)
   if (whole === 0) return null
   const shown = all ? o.others : o.others.slice(0, 4)
   return (
-    <Stack gap={2} mt={6}>
-      <Text fz={12} fw={600}>
-        Overlap
-      </Text>
-      <Text fz={12} c="var(--ink-dim)">
-        {o.others.length === 0
+    <Section
+      title="Overlap"
+      description={
+        o.others.length === 0
           ? 'No other list that is on holds any of its addresses.'
-          : `${share(unique, whole)} of its addresses are in no other list that is on.`}
-      </Text>
-      {feed.coveredBy !== null && (
-        <Text fz={12} c="var(--status-warn)">
-          Almost all of it is in “{feed.coveredBy}” too, which is used the same way: with that list
-          on, this one adds little.
-        </Text>
-      )}
+          : `${share(unique, whole)} of its addresses are in no other list that is on.`
+      }
+    >
       {shown.map((x) => (
-        <Text key={x.id} fz={12} c="var(--ink-faint)">
-          <Text span fz={12} c="var(--ink-dim)">
-            {x.name}
-          </Text>
-          : {size(x.v4, x.v6)} in both, {part(x.v4, x.v6, o.v4, o.v6)} of this list,{' '}
-          {part(x.v4, x.v6, x.otherV4, x.otherV6)} of that one
-        </Text>
+        <Row
+          key={x.id}
+          title={x.name}
+          sub={
+            <Facts
+              items={[
+                `${size(x.v4, x.v6)} in both`,
+                `${part(x.v4, x.v6, o.v4, o.v6)} of this list`,
+                `${part(x.v4, x.v6, x.otherV4, x.otherV6)} of that one`,
+              ]}
+            />
+          }
+          href={href(x.id)}
+        />
       ))}
       {o.others.length > 4 && (
-        <Anchor
-          component="button"
-          fz={12}
-          ta="left"
+        <AddRow
+          label={all ? 'Fewer' : `${String(o.others.length - 4)} more`}
           onClick={() => {
             setAll((a) => !a)
           }}
-        >
-          {all ? 'Fewer' : `${String(o.others.length - 4)} more`}
-        </Anchor>
+        />
       )}
-    </Stack>
+    </Section>
   )
 }
 
