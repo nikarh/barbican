@@ -741,6 +741,7 @@ impl Edge {
                 BTreeMap::new()
             },
             list_versions: names().zip(self.list_versions.iter().cloned()).collect(),
+            list_counts: names().zip(self.list_counts.iter().copied()).collect(),
         };
         // The state holds the time of the save, which restoring counts from: written with the lists too.
         let mut result =
@@ -1080,9 +1081,17 @@ impl Edge {
             .iter()
             .map(|u| saved.lists.remove(&u.name).unwrap_or_default())
             .collect();
-        let list_counts = lists
+        // As the upstreams sent them; a state without them (JSON, from an older version) has the prefixes it holds.
+        let list_counts = config
+            .upstreams
             .iter()
-            .map(|l| l.prefixes(Family::V4) + l.prefixes(Family::V6))
+            .zip(&lists)
+            .map(|(u, l)| {
+                saved
+                    .list_counts
+                    .remove(&u.name)
+                    .unwrap_or_else(|| l.prefixes(Family::V4) + l.prefixes(Family::V6))
+            })
             .collect();
         // A list saved without its version (or none) is asked for again.
         let list_versions: Vec<String> = config
@@ -1569,6 +1578,24 @@ mod tests {
         assert!(edge.status.upstreams[0].over_limit);
         assert_eq!(edge.list_counts[0], 2);
         assert_eq!(edge.lists[0].nets().len(), 2);
+    }
+
+    #[test]
+    fn a_restart_keeps_the_count_of_prefixes_an_upstream_sent() {
+        let (mut edge, _) = edge("count", "");
+        let mut buf = Vec::new();
+        // Three prefixes that merge into one range, one prefix: the status shows the three sent.
+        let nets: Vec<Net> = ["192.0.2.0/25", "192.0.2.128/25", "192.0.2.0/24"]
+            .iter()
+            .map(|n| net(n))
+            .collect();
+        wire::encode_list(&mut buf, "v1", &nets);
+        assert!(edge.handle(Message::List(0, vec![buf[4..].to_vec()])));
+        assert_eq!(edge.list_counts[0], 3);
+        edge.persist(true);
+        let again = Edge::restore(edge.config.clone(), Box::new(Recorder(Arc::default())));
+        assert_eq!(again.list_counts[0], 3);
+        assert_eq!(again.lists[0].nets(), [net("192.0.2.0/24")]);
     }
 
     #[test]
