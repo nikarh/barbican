@@ -982,31 +982,29 @@ function FeedPage({ id }: { id: number }) {
       <Section
         title="What it does"
         footer={
-          <>
-            {USE_EFFECTS[u]}
-            {u === 'data' && def.content !== 'agents' && (
-              <>
-                {' '}
-                {cap === undefined ? (
-                  <>
-                    To keep bans of its addresses short, add it to{' '}
-                    <Anchor href={href('settings', { tab: 'durations' })} fz="inherit">
-                      Ban durations › Shared addresses
-                    </Anchor>
-                    .
-                  </>
-                ) : (
-                  <>
-                    Bans of its addresses last at most {lengthInWords(cap.secs)} (
-                    <Anchor href={href('settings', { tab: 'durations' })} fz="inherit">
-                      Ban durations › Shared addresses
-                    </Anchor>
-                    ).
-                  </>
-                )}
-              </>
-            )}
-          </>
+          <Explain label="What these mean">
+            <Stack gap={4}>
+              {usesFor(def.content)
+                .filter((x) => x !== 'off')
+                .map((x) => (
+                  <div key={x}>
+                    <b>{labelOf(x, def.content)}</b>: {USE_EFFECTS[x]}
+                    {x === 'data' && def.content !== 'agents' && (
+                      <>
+                        {' '}
+                        {cap === undefined
+                          ? 'To keep bans of its addresses short, add it to '
+                          : `Bans of its addresses last at most ${lengthInWords(cap.secs)}: `}
+                        <Anchor href={href('settings', { tab: 'durations' })} fz="inherit">
+                          Ban durations › Shared addresses
+                        </Anchor>
+                        .
+                      </>
+                    )}
+                  </div>
+                ))}
+            </Stack>
+          </Explain>
         }
       >
         <div style={{ padding: 6 }}>
@@ -1026,11 +1024,6 @@ function FeedPage({ id }: { id: number }) {
       <Section title="Settings">
         <Row
           title="Fetch every"
-          sub={
-            m?.source.updates == null
-              ? undefined
-              : `Updated upstream: ${m.source.updates.toLowerCase()}`
-          }
           value={
             <DurationPicker
               aria-label="Fetch every"
