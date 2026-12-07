@@ -39,6 +39,10 @@ COPY --from=debian /usr/lib/aarch64-linux-gnu/libc.so.6 /usr/lib/aarch64-linux-g
 
 FROM gnu-${TARGETARCH} AS gnu
 COPY --from=libc6 /out/ /
+# glibc's allocator raises the size from which it maps an allocation of its own whenever one is freed, and keeps
+# what it frees below that size: the large buffers of a list change would stay resident for good. A fixed threshold
+# hands them back.
+ENV GLIBC_TUNABLES=glibc.malloc.mmap_threshold=131072
 FROM scratch AS musl
 
 FROM ${VARIANT}
