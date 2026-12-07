@@ -1002,6 +1002,14 @@ async fn policy_update(app: &Arc<App>, mut policy: Policy) -> Result<Policy, Rpc
     {
         return Err(bad("lengths must be positive"));
     }
+    // Only data lists in use cap bans: a cap on another list wouldn't do anything.
+    if let Ok(s) = app.state.read() {
+        policy.list_lengths.retain(|l| {
+            s.feeds
+                .iter()
+                .any(|f| f.def.name == l.list && f.def.enabled && !f.def.block && !f.def.allow)
+        });
+    }
     let json = serde_json::to_string(&policy).map_err(internal)?;
     db::set_setting(&app.db.pool, crate::run::POLICY, &json)
         .await
@@ -1189,6 +1197,7 @@ fn feeds(app: &App) -> Vec<Feed> {
 
 async fn feed_save(app: &Arc<App>, def: FeedDef) -> Result<Feed, RpcError> {
     let saved = save_feed(app, def).await?;
+    prune_list_caps(app).await?;
     rebuild_rules(app);
     refresh_lists(app);
     app.feeds_wake.notify_one();
@@ -1212,10 +1221,30 @@ async fn feeds_apply(app: &Arc<App>, p: FeedsApplyParams) -> Result<Vec<Feed>, R
             }
         }
     }
+    prune_list_caps(app).await?;
     rebuild_rules(app);
     refresh_lists(app);
     app.feeds_wake.notify_one();
     result.map(|()| feeds(app))
+}
+
+/// Drops the caps of lists that are no longer data lists in use ([`crate::state::State::prune_list_caps`]),
+/// and saves the policy if any was. Also saves a cap a renamed list took along.
+async fn prune_list_caps(app: &Arc<App>) -> Result<(), RpcError> {
+    let json = {
+        let mut state = app.state.write().map_err(internal)?;
+        state.prune_list_caps();
+        serde_json::to_string(&state.policy).map_err(internal)?
+    };
+    let stored = db::setting(&app.db.pool, crate::run::POLICY)
+        .await
+        .map_err(internal)?;
+    if stored.as_deref() != Some(json.as_str()) {
+        db::set_setting(&app.db.pool, crate::run::POLICY, &json)
+            .await
+            .map_err(internal)?;
+    }
+    Ok(())
 }
 
 /// Saves a feed, without rebuilding the rules and lists.
@@ -1296,6 +1325,14 @@ async fn save_feed(app: &Arc<App>, mut def: FeedDef) -> Result<Feed, RpcError> {
         def.id = id;
     }
     let mut state = app.state.write().map_err(internal)?;
+    // A cap on the list's bans goes with its name.
+    if let Some(old) = previous.as_ref().filter(|p| p.name != def.name) {
+        for l in &mut state.policy.list_lengths {
+            if l.list == old.name {
+                l.list.clone_from(&def.name);
+            }
+        }
+    }
     if let Some(existing) = state.feeds.iter_mut().find(|f| f.def.id == def.id) {
         if same_source {
             existing.def = def;
@@ -1402,6 +1439,7 @@ fn feed_overlap(app: &App, id: i64) -> Result<FeedOverlap, RpcError> {
 
 async fn feed_delete(app: &Arc<App>, id: i64) -> Result<(), RpcError> {
     delete_feed(app, id).await?;
+    prune_list_caps(app).await?;
     rebuild_rules(app);
     refresh_lists(app);
     Ok(())
