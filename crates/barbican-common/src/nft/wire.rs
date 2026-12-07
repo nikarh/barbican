@@ -134,8 +134,10 @@ impl Key {
     fn from_u128(len: u8, n: u128) -> Self {
         let mut bytes = [0; 16];
         let l = usize::from(len);
-        for (i, b) in bytes.iter_mut().take(l).enumerate() {
-            *b = u8::try_from((n >> (8 * (l - 1 - i))) & 0xff).unwrap_or(0);
+        // The low `len` bytes, most significant first.
+        if let (Some(to), Some(from)) = (bytes.get_mut(..l), n.to_be_bytes().get(16 - l.min(16)..))
+        {
+            to.copy_from_slice(from);
         }
         Self { len, bytes }
     }
@@ -332,34 +334,53 @@ impl Writer {
     /// Messages adding (`NFT_MSG_NEWSETELEM`) or destroying (`NFT_MSG_DESTROYSETELEM`: no error when missing)
     /// elements, as many as it takes: an attribute holds at most 64 KiB, so each message has at most that many
     /// bytes of elements. The elements of one interval (a start and its end) stay in the same message.
-    pub fn elements(&mut self, add: bool, table: &str, set: &str, groups: &[(Elem, Option<Elem>)]) {
+    pub fn elements<G: std::borrow::Borrow<(Elem, Option<Elem>)>>(
+        &mut self,
+        add: bool,
+        table: &str,
+        set: &str,
+        groups: impl IntoIterator<Item = G>,
+    ) {
         let (kind, flags) = if add {
             (NFT_MSG_NEWSETELEM, NLM_F_CREATE | NLM_F_ACK)
         } else {
             (NFT_MSG_DESTROYSETELEM, NLM_F_ACK)
         };
-        let mut groups = groups.iter().peekable();
-        while groups.peek().is_some() {
-            let msg = self.begin(
-                (NFNL_SUBSYS_NFTABLES << 8) | u16::from(kind),
-                flags,
-                NFPROTO_INET,
-                0,
-            );
-            self.strz(NFTA_SET_ELEM_LIST_TABLE, table);
-            self.strz(NFTA_SET_ELEM_LIST_SET, set);
-            let list = self.nest(NFTA_SET_ELEM_LIST_ELEMENTS);
-            let mut index: u16 = 0;
-            while let Some((first, second)) = groups.peek() {
-                if index > 0 && self.buf.len() - list + 2 * Self::ELEM_MAX > usize::from(u16::MAX) {
-                    break;
-                }
-                for e in std::iter::once(first).chain(second) {
-                    index = index.wrapping_add(1);
-                    self.elem(index, e);
-                }
-                groups.next();
+        // The message being filled: where it and its list of elements start.
+        let mut open: Option<(usize, usize)> = None;
+        let mut index: u16 = 0;
+        for group in groups {
+            if let Some((msg, list)) = open
+                && self.buf.len() - list + 2 * Self::ELEM_MAX > usize::from(u16::MAX)
+            {
+                self.nest_end(list);
+                self.end(msg);
+                open = None;
             }
+            let (msg, list) = if let Some(o) = open {
+                o
+            } else {
+                let msg = self.begin(
+                    (NFNL_SUBSYS_NFTABLES << 8) | u16::from(kind),
+                    flags,
+                    NFPROTO_INET,
+                    0,
+                );
+                self.strz(NFTA_SET_ELEM_LIST_TABLE, table);
+                self.strz(NFTA_SET_ELEM_LIST_SET, set);
+                index = 0;
+                (msg, self.nest(NFTA_SET_ELEM_LIST_ELEMENTS))
+            };
+            open = Some((msg, list));
+            let (first, second) = group.borrow();
+            index = index.wrapping_add(1);
+            self.elem(index, first);
+            if let Some(second) = second {
+                index = index.wrapping_add(1);
+                self.elem(index, second);
+            }
+        }
+        if let Some((msg, list)) = open {
             self.nest_end(list);
             self.end(msg);
         }
@@ -755,11 +776,11 @@ pub mod tests {
     fn host_elements_as_nft_sends_them() {
         let mut e = Elem::key(addr("198.51.100.7"));
         e.timeout_ms = Some(3_600_000);
-        let ours = batch(|w| w.elements(true, "T", "host4", &[(e, None)]));
+        let ours = batch(|w| w.elements(true, "T", "host4", [(e, None)]));
         assert_eq!(ours, as_barbican(&hex(HOST4)));
 
         let e = Elem::key(addr("2001:db8::1"));
-        let ours = batch(|w| w.elements(true, "T", "host6", &[(e, None)]));
+        let ours = batch(|w| w.elements(true, "T", "host6", [(e, None)]));
         assert_eq!(ours, as_barbican(&hex(HOST6)));
     }
 
@@ -770,13 +791,12 @@ pub mod tests {
                 true,
                 "T",
                 "net4",
-                &[interval(&net("198.51.100.0/25"), Some(600_000))],
+                [interval(&net("198.51.100.0/25"), Some(600_000))],
             );
         });
         assert_eq!(ours, as_barbican(&hex(NET4)));
 
-        let ours =
-            batch(|w| w.elements(true, "T", "list4", &[interval(&net("240.0.0.0/4"), None)]));
+        let ours = batch(|w| w.elements(true, "T", "list4", [interval(&net("240.0.0.0/4"), None)]));
         assert_eq!(ours, as_barbican(&hex(TOP4)));
 
         let mut zero = Elem::key(addr("::"));
@@ -786,7 +806,7 @@ pub mod tests {
                 true,
                 "T",
                 "list6",
-                &[(zero, None), interval(&net("2001:db8::/32"), None)],
+                [(zero, None), interval(&net("2001:db8::/32"), None)],
             );
         });
         assert_eq!(ours, as_barbican(&hex(LIST6)));
@@ -805,12 +825,7 @@ pub mod tests {
             18 00 02 80 08 00 03 00  00 00 00 01 0c 00 01 80  08 00 01 00 cb 00 72 00
             14 00 00 00 11 00 01 00  02 00 00 00 00 00 00 00  00 00 00 0a";
         let ours = batch(|w| {
-            w.elements(
-                false,
-                "T",
-                "net4",
-                &[interval(&net("203.0.113.0/24"), None)],
-            );
+            w.elements(false, "T", "net4", [interval(&net("203.0.113.0/24"), None)]);
         });
         assert_eq!(ours, hex(nft));
     }
@@ -937,7 +952,7 @@ pub mod tests {
                 true,
                 "T",
                 "list4",
-                &[super::range(&range("240.0.0.0-255.255.255.255"), None)],
+                [super::range(&range("240.0.0.0-255.255.255.255"), None)],
             );
         });
         assert_eq!(ours, as_barbican(&hex(TOP4)));

@@ -16,9 +16,9 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use barbican_common::edge::wire::{self, Frame, HEARTBEAT, SILENCE};
 use barbican_common::edge::{Fit, Mirror, Speaks, merge};
-use barbican_common::net::{Family, Net, aggregate};
+use barbican_common::net::{CheckedLists, Family, Net};
 use barbican_common::nft::Counters;
-use barbican_common::nft::Desired;
+use barbican_common::nft::{CheckedBlocks, Desired};
 use serde::Serialize;
 
 use crate::backend::Backend;
@@ -555,7 +555,7 @@ struct Edge {
     /// What the last report sent to every upstream said, and when it was sent.
     last_report: Option<(ReportKey, Instant)>,
     /// The upstreams' lists merged, made again only when one of them changes.
-    merged: Option<Arc<Vec<Net>>>,
+    merged: Option<Arc<CheckedLists>>,
     status: Status,
     /// The bans and allows changed since they were saved.
     dirty: bool,
@@ -574,8 +574,7 @@ impl Edge {
     /// link-local, multicast, everything), and with this edge's own exempt networks allowed, whatever the hubs
     /// say.
     fn desired(&mut self) -> Desired {
-        let (mut block, mut allow) = merge(self.mirrors.iter());
-        block.retain(|b| !b.net.is_never_blocked());
+        let (block, mut allow) = merge(self.mirrors.iter());
         allow.extend(self.config.exempt.iter().copied());
         allow.sort();
         allow.dedup();
@@ -583,14 +582,7 @@ impl Edge {
             let lists = self
                 .merged
                 .get_or_insert_with(|| {
-                    let all: Vec<Net> = self
-                        .lists
-                        .iter()
-                        .flatten()
-                        .copied()
-                        .filter(|n| !n.is_never_blocked())
-                        .collect();
-                    Arc::new(aggregate(&all))
+                    Arc::new(CheckedLists::new(self.lists.iter().flatten().copied()))
                 })
                 .clone();
             (lists, self.list_versions.join(","))
@@ -599,7 +591,7 @@ impl Edge {
         };
         Desired {
             allow,
-            block,
+            block: CheckedBlocks::new(block),
             lists,
             lists_version: version,
         }
@@ -1553,6 +1545,27 @@ mod tests {
         assert!(!edge.handle(list(&["192.0.2.0/24", "198.51.100.0/24", "203.0.113.0/24"])));
         assert!(edge.status.upstreams[0].over_limit);
         assert_eq!(edge.lists[0].len(), 2);
+    }
+
+    #[test]
+    fn never_blocked_prefixes_are_taken_out_of_the_lists_before_merging() {
+        let (mut edge, _) = edge("never", "");
+        let mut buf = Vec::new();
+        // 126.0.0.0/8 and 127.0.0.0/8 would merge into 126.0.0.0/7, which isn't loopback by its address.
+        let nets: Vec<Net> = [
+            "0.0.0.0/0",
+            "126.0.0.0/8",
+            "127.0.0.0/8",
+            "224.0.0.0/4",
+            "2001:db8::/32",
+        ]
+        .iter()
+        .map(|n| net(n))
+        .collect();
+        wire::encode_list(&mut buf, "v1", &nets);
+        assert!(edge.handle(Message::List(0, vec![buf[4..].to_vec()])));
+        let lists = edge.desired().lists;
+        assert_eq!(**lists, [net("126.0.0.0/8"), net("2001:db8::/32")]);
     }
 
     const REVISION_FOR_TESTS: u16 = barbican_common::edge::REVISION;

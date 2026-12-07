@@ -6,7 +6,7 @@ use std::net::IpAddr;
 use std::sync::Arc;
 
 use barbican_common::edge::ListRef;
-use barbican_common::net::{Family, Net, aggregate};
+use barbican_common::net::{Family, Net, aggregate_iter};
 use barbican_common::nft::Block;
 
 use crate::db::{BanRow, EntryRow};
@@ -297,23 +297,21 @@ impl State {
     /// The list sets' content: blocked countries and the feeds that block. IPv6 only with `ipv6_lists`.
     #[must_use]
     pub fn lists(&self) -> Lists {
-        let (mut v4, mut v6) = (Vec::new(), Vec::new());
-        let feeds = self.feeds.iter().flat_map(|f| f.effect.block.iter());
-        for net in self.countries.iter().chain(feeds) {
-            match net.family() {
-                Family::V4 => v4.push(*net),
-                Family::V6 if self.ipv6_lists => v6.push(*net),
-                Family::V6 => {}
-            }
-        }
-        let mut nets = aggregate(&v4);
+        // Straight from the countries and feeds: no copy of them all before merging.
+        let all = || {
+            self.countries
+                .iter()
+                .chain(self.feeds.iter().flat_map(|f| f.effect.block.iter()))
+                .copied()
+        };
+        let mut nets = aggregate_iter(all().filter(|n| n.family() == Family::V4));
         let mut hash = fnv(b"barbican".iter().copied(), 0xcbf2_9ce4_8422_2325);
         for net in &nets {
             hash = fnv(net.to_bytes().into_iter(), hash);
         }
         let version_v4 = format!("{hash:016x}");
         let version = if self.ipv6_lists {
-            let v6 = aggregate(&v6);
+            let v6 = aggregate_iter(all().filter(|n| n.family() == Family::V6));
             for net in &v6 {
                 hash = fnv(net.to_bytes().into_iter(), hash);
             }
@@ -360,6 +358,7 @@ impl Lists {
 mod tests {
     use super::*;
     use crate::feeds::Content;
+    use barbican_common::net::aggregate;
 
     fn n(s: &str) -> Net {
         s.parse().unwrap()

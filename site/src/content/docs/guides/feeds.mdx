@@ -74,7 +74,7 @@ Allowing the search engines' crawlers keeps them from being banned when they tri
 
 ### Your own lists
 
-**Add**, on **Your own lists**, takes any other URL, with HTTP basic authentication if it needs it. A list of addresses is understood when its lines are addresses or prefixes, with comments after `#` or `;`, CSV or whitespace-separated columns (the first address in the line counts), or JSON objects with a `cidr` or `ip` field. A JSON document (such as the ranges Google and OpenAI publish for their crawlers) is understood too: every string in it that is an address or a prefix counts, or only those under a [JSON pointer](https://datatracker.ietf.org/doc/html/rfc6901) (`/services/Googlebot`). Loopback, link-local, multicast and other addresses that are never blocked are left out. The prefixes are merged before they are used.
+**Add**, on **Your own lists**, takes any other URL, with HTTP basic authentication if it needs it. A list of addresses is understood when its lines are addresses or prefixes, with comments after `#` or `;`, CSV or whitespace-separated columns (the first address in the line counts), or JSON objects with a `cidr` or `ip` field. A JSON document (such as the ranges Google and OpenAI publish for their crawlers) is understood too: every string in it that is an address or a prefix counts, or only those under a [JSON pointer](https://datatracker.ietf.org/doc/html/rfc6901) (`/services/Googlebot`). Loopback, link-local, multicast and other addresses that are never blocked are left out, and so is a prefix that holds one. The prefixes are merged before they are used.
 
 **CrowdSec**'s blocklists are added through a "blocklist integration" of a CrowdSec console account: its URL, user and password.
 
@@ -108,7 +108,7 @@ The shortest of the lengths for the address's country, network and lists counts,
 
 <Screenshot name="settings-lists" alt="Settings, Allow and deny: addresses and prefixes allowed or denied by hand, each with a note and when it ends, and a form to add one." />
 
-The **exempt networks** of the configuration (`exempt.nets`, by default `10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`, `100.64.0.0/10` and `fc00::/7`) are allowed too, always: your LAN, Docker's networks and carrier-grade NAT are never acted on. Loopback, link-local and multicast addresses can never be blocked.
+The **exempt networks** of the configuration (`exempt.nets`, by default `10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`, `100.64.0.0/10` and `fc00::/7`) are allowed too, always: your LAN, Docker's networks and carrier-grade NAT are never acted on. Loopback, link-local and multicast addresses can never be blocked, nor a prefix that holds one.
 
 ## The order of decisions
 

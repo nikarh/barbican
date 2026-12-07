@@ -137,17 +137,14 @@ impl Edge {
         let version = lists.version_for(ipv6)?;
         let encode = || {
             let mut out = Vec::new();
-            if ipv6 {
-                wire::encode_list(&mut out, &version, &lists.nets);
+            // IPv4 comes first in the lists: an edge without IPv6 gets the front of them, no copy.
+            let nets: &[Net] = if ipv6 {
+                &lists.nets
             } else {
-                let v4: Vec<Net> = lists
-                    .nets
-                    .iter()
-                    .filter(|n| n.family() == Family::V4)
-                    .copied()
-                    .collect();
-                wire::encode_list(&mut out, &version, &v4);
-            }
+                let v4 = lists.nets.partition_point(|n| n.family() == Family::V4);
+                lists.nets.get(..v4).unwrap_or(&[])
+            };
+            wire::encode_list(&mut out, &version, nets);
             Arc::new(out)
         };
         let Ok(mut cached) = self.list.lock() else {

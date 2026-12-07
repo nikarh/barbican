@@ -39,7 +39,7 @@ config upstream 'office'
 | `persist_interval` | `0` | Also save the state every this many seconds; `0`: only when the edge stops cleanly |
 | `check_interval` | `60` | Seconds between checks whether another program changed the firewall, and writes of the status (with the drop counters) |
 | `apply_interval_ms` | `300` | The least time between two updates of the firewall, in milliseconds. A change after a quiet moment is applied at once; the changes that follow within this time are applied together once it has passed, so a burst of bans costs the router a few updates rather than one per ban. Raise it on slow hardware (each update compares everything the hubs send with the kernel's sets); `0` on a fast one |
-| `exempt` | | `list exempt '<net>'`, repeated: addresses and prefixes this edge never blocks, whatever its hubs send (they go into its allow set). Loopback, link-local and multicast addresses are never blocked anyway |
+| `exempt` | | `list exempt '<net>'`, repeated: addresses and prefixes this edge never blocks, whatever its hubs send (they go into its allow set). Loopback, link-local and multicast addresses are never blocked anyway, nor a prefix that holds one |
 | `max_blocks` | `500000` | The most bans and deny-list entries one hub may have this edge hold (and, apart, allows). See [Limits](#limits) |
 | `max_listed` | `1000000` | The most country and blocklist prefixes one hub may have this edge load |
 | `status` | `/var/run/barbican-edge.json` (`/tmp/barbican-edge.json` for ipset) | The status file, which `status` and the LuCI pages read |
@@ -84,7 +84,7 @@ config upstream 'local'
 
 ## Limits
 
-An edge takes what its hubs send, but within limits of its own, so that a hub that goes wrong (or someone who controls it) can't do more than block and allow addresses: never this edge's `exempt` networks, never loopback, link-local or multicast addresses, and never more than `max_blocks` and `max_listed` allow. When a hub sends more, the edge keeps what that hub sent before, ignores its changes until it connects again, and says why: in its status, its log, LuCI, and the hub's **Settings → Edges**. Raise the limit and restart the edge if the hub really holds that much.
+An edge takes what its hubs send, but within limits of its own, so that a hub that goes wrong (or someone who controls it) can't do more than block and allow addresses: never this edge's `exempt` networks, never loopback, link-local or multicast addresses (a prefix that holds one is left out whole, as `0.0.0.0/0` is), and never more than `max_blocks` and `max_listed` allow. When a hub sends more, the edge keeps what that hub sent before, ignores its changes until it connects again, and says why: in its status, its log, LuCI, and the hub's **Settings → Edges**. Raise the limit and restart the edge if the hub really holds that much.
 
 ## Dry run
 
