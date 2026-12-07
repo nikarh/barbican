@@ -137,7 +137,8 @@ const DESKTOP = [
 			await page.locator('.mantine-Modal-content').waitFor();
 		},
 	},
-	{ name: 'settings-policy', hash: '#/settings?tab=policy' },
+	{ name: 'settings-durations', hash: '#/settings?tab=durations' },
+	{ name: 'settings-places', hash: '#/settings?tab=places' },
 	{ name: 'settings-lists', hash: '#/settings?tab=lists' },
 	{ name: 'settings-feeds', hash: '#/settings?tab=feeds' },
 	{
@@ -158,6 +159,8 @@ const PHONE = [
 	{ name: 'overview-phone', hash: '#/overview' },
 	{ name: 'address-phone', hash: `#/addresses?ip=${encodeURIComponent(featured)}` },
 	{ name: 'bans-phone', hash: '#/bans' },
+	{ name: 'rules-phone', hash: '#/rules' },
+	{ name: 'settings-phone', hash: '#/settings' },
 ];
 const SCREENS = [
 	// Drawn at twice the size, and scaled to `width` pixels.

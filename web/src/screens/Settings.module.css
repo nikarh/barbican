@@ -1,0 +1,88 @@
+/* The phone's menu of the settings' pages: a row per page, with its state in a line. */
+.group {
+  margin: 0 4px 6px;
+  font-size: 12px;
+  font-weight: 650;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--ink-faint);
+}
+
+.menu {
+  overflow: hidden;
+}
+
+.item {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 58px;
+  padding: 10px 12px;
+  color: inherit;
+  text-decoration: none;
+}
+
+.item + .item {
+  border-top: 1px solid var(--hairline);
+}
+
+.item:active {
+  background: var(--row-hover);
+}
+
+.icon {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  border-radius: 7px;
+  background: var(--row-hover);
+  color: var(--ink-dim);
+}
+
+.text {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.label {
+  font-size: 15px;
+  font-weight: 600;
+}
+
+.summary {
+  font-size: 12.5px;
+  color: var(--ink-faint);
+}
+
+.chevron {
+  flex: none;
+  color: var(--ink-faint);
+}
+
+/* A page opened from the menu: back, and its name. */
+.pageHeader {
+  margin: -4px 0 -4px -8px;
+}
+
+/* The durations of their own, on the durations page. */
+.owns > * + * {
+  border-top: 1px solid var(--hairline);
+}
+
+.own {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 48px;
+  padding: 6px 0;
+}
+
+/* A country's mode and duration: the whole width on a phone. */
+.mode {
+  width: 100%;
+}

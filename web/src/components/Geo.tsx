@@ -4,7 +4,9 @@ import type { ReactNode } from 'react'
 import { useGeoStatus } from '../api/hooks'
 import type { GeoDatabase, GeoStatus } from '../api/generated/model'
 import { ago, date, dateTime, fromNow, month } from '../lib/format'
+import { state } from '../lib/geo'
 import { useNow } from '../lib/useNow'
+import { Explain } from './ui'
 import classes from './Status.module.css'
 
 /** A database's name from its type: "DBIP-ASN-Lite (compat=GeoLite2-ASN)" is "DB-IP ASN Lite". */
@@ -13,14 +15,6 @@ function databaseName(kind: string): string {
     .replace(/\s*\(.*\)\s*$/u, '')
     .replaceAll('-', ' ')
     .replace(/^DBIP /u, 'DB-IP ')
-}
-
-/** In use, missing, failing or not configured. */
-function state(db: GeoDatabase): { ok: boolean; label: string } {
-  if (db.path === null) return { ok: false, label: 'Not configured' }
-  if (db.kind === null) return { ok: false, label: db.written === null ? 'Missing' : 'Unreadable' }
-  if (db.error !== null) return { ok: false, label: 'Download failing' }
-  return { ok: true, label: 'In use' }
 }
 
 /** When the next download is, in words. */
@@ -111,11 +105,11 @@ export function GeoDatabases() {
   if (!geo) return null
   return (
     <Stack gap="md">
-      <Text fz={13} c="var(--ink-dim)" maw={700}>
+      <Explain label="What these are for">
         The countries and networks (AS) of addresses come from these databases, in the MaxMind DB
         format: what addresses are shown with, what blocked countries are made of, and what ban
-        lengths by country and network go by.
-      </Text>
+        durations by country and network go by.
+      </Explain>
       <div className={classes.pair}>
         <Database title="Countries" db={geo.country} geo={geo} now={now} />
         <Database title="Networks" db={geo.asn} geo={geo} now={now} />

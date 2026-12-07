@@ -5,7 +5,7 @@ sidebar:
   order: 1
 ---
 
-`/etc/barbican/config.toml` (or `--config <path>`, or `$BARBICAN_CONFIG`) says where logs come from, and where the UI and the edge API listen. Rules, ban lengths, countries, the allow and deny lists and feeds are not here: they are edited in the UI and kept in the database.
+`/etc/barbican/config.toml` (or `--config <path>`, or `$BARBICAN_CONFIG`) says where logs come from, and where the UI and the edge API listen. Rules, ban durations, countries, the allow and deny lists and feeds are not here: they are edited in the UI and kept in the database.
 
 Every table is optional, and unknown settings are an error. A change takes effect when the hub restarts (`systemctl restart barbican`). The packages install an example, [`dist/config.toml`](https://github.com/nikarh/barbican/blob/main/dist/config.toml), and keep your edits on upgrades.
 

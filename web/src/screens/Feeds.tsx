@@ -28,7 +28,7 @@ import { useState, type ReactNode } from 'react'
 
 import { useAction, useFeedCatalog, useFeeds, usePolicy, useRules } from '../api/hooks'
 import type { Category, Content, Feed, FeedDef, Item, Source, Use } from '../api/generated/model'
-import { LengthInput } from '../components/ui'
+import { Explain, LengthInput } from '../components/ui'
 import {
   addresses,
   catalogOf,
@@ -37,9 +37,10 @@ import {
   USE_EFFECTS,
   USE_LABELS,
   feedUse,
+  health,
   withUse,
 } from '../lib/feeds'
-import { ago, count, fromNow, lengthInWords } from '../lib/format'
+import { ago, count, DURATIONS, fromNow, lengthInWords } from '../lib/format'
 import { useNow } from '../lib/useNow'
 import classes from './Feeds.module.css'
 import { NetworksDialog, Overlap } from './FeedDetails'
@@ -297,28 +298,49 @@ function FeedState({ feed: f, now }: { feed: Feed; now: number }) {
   )
 }
 
-/** Where a feed is used besides its own effect: rules that ask for it, a ban length the policy gives it. */
+/** The rules that use a feed (besides its own effect). */
 function useUsedBy(): (name: string) => string[] {
   const rules = useRules()
-  const policy = usePolicy()
-  return (name) => {
-    const by: string[] = []
-    for (const r of rules.data ?? []) {
-      if (r.conditions.listed.includes(name) || r.conditions.agents.includes(name))
-        by.push(`rule “${r.name}”${r.enabled ? '' : ' (off)'}`)
-    }
-    const length = policy.data?.listLengths.find((l) => l.list === name)
-    if (length !== undefined) by.push(`ban length ${lengthInWords(length.secs)}`)
-    return by
-  }
+  return (name) =>
+    (rules.data ?? [])
+      .filter((r) => r.conditions.listed.includes(name) || r.conditions.agents.includes(name))
+      .map((r) => `rule “${r.name}”${r.enabled ? '' : ' (off)'}`)
 }
 
-/** How a list is doing, as its row's dot shows it. */
-function health(f: Feed): 'off' | 'failing' | 'waiting' | 'ok' {
-  if (!f.def.enabled) return 'off'
-  if (f.error !== null) return 'failing'
-  if (f.changed === null) return 'waiting'
-  return 'ok'
+/** The ban duration a feed gives the addresses it lists, instead of the rule's; saved as it is picked. */
+function FeedDuration({ name }: { name: string }) {
+  const policy = usePolicy()
+  const save = useAction('policy.update', 'Saved')
+  const p = policy.data
+  if (p === undefined) return null
+  const own = p.listLengths.find((l) => l.list === name)
+  const secs = [...DURATIONS]
+  if (own !== undefined && !secs.includes(own.secs)) secs.push(own.secs)
+  return (
+    <Select
+      label="Ban its addresses for"
+      description="Instead of the rule’s duration; of a country’s, a network’s and the feeds’, the shortest counts"
+      data={[
+        { value: 'rule', label: 'The rule’s duration' },
+        ...secs
+          .toSorted((a, b) => a - b)
+          .map((s) => ({ value: String(s), label: lengthInWords(s) })),
+      ]}
+      value={own === undefined ? 'rule' : String(own.secs)}
+      onChange={(v) => {
+        const others = p.listLengths.filter((l) => l.list !== name)
+        save.mutate({
+          ...p,
+          listLengths:
+            v === null || v === 'rule' ? others : [...others, { list: name, secs: Number(v) }],
+        })
+      }}
+      allowDeselect={false}
+      disabled={save.isPending}
+      w={{ base: '100%', sm: 260 }}
+      mt={4}
+    />
+  )
 }
 
 /** A list in one line (its state, name, use, size and age), opened with a tap: then what it holds, its fetches,
@@ -327,12 +349,15 @@ function FeedRow({
   feed: f,
   now,
   usedBy,
+  duration,
   onEdit,
   onNetworks,
 }: {
   feed: Feed
   now: number
   usedBy: string[]
+  /** The ban duration it gives the addresses it lists, if it gives one. */
+  duration: number | undefined
   onEdit: () => void
   onNetworks: () => void
 }) {
@@ -346,7 +371,7 @@ function FeedRow({
       ? 'off'
       : f.changed === null
         ? 'not fetched yet'
-        : `${entries(f)}${f.def.networks.length > 0 ? ` (${networksSummary(f.def.networks)})` : ''} · ${ago(f.changed, now)}`
+        : `${entries(f)}${f.def.networks.length > 0 ? ` (${networksSummary(f.def.networks)})` : ''} · ${ago(f.changed, now)}${duration === undefined ? '' : ` · bans ${lengthInWords(duration)}`}`
   return (
     <div className={classes.row}>
       <button
@@ -383,7 +408,7 @@ function FeedRow({
                 : f.def.content === 'agents'
                   ? 'No rule asks for it yet (Rules: “User agent in list”)'
                   : u === 'data'
-                    ? 'No rule or ban length uses it yet; address pages show it'
+                    ? 'No rule asks for it yet (Rules: “Listed in”); address pages show it'
                     : null}
             </Text>
           )}
@@ -396,6 +421,9 @@ function FeedRow({
                 Choose networks
               </Anchor>
             </Text>
+          )}
+          {f.def.content !== 'agents' && (u === 'data' || duration !== undefined) && (
+            <FeedDuration name={f.def.name} />
           )}
           <Overlap feed={f} />
           <Group gap={6} mt={8}>
@@ -425,9 +453,12 @@ function FeedRow({
               leftSection={<IconTrash size={14} />}
               onClick={() => {
                 const warn =
-                  usedBy.length > 0
+                  (usedBy.length > 0
                     ? `\nIt is used by ${usedBy.join(', ')}: they will find nothing in it.`
-                    : ''
+                    : '') +
+                  (duration === undefined
+                    ? ''
+                    : `\nIts ban duration stays in Ban durations until removed there.`)
                 if (window.confirm(`Remove the list “${f.def.name}”?${warn}`))
                   remove.mutate({ id: f.def.id })
               }}
@@ -808,13 +839,13 @@ export function FeedsTab() {
   const catalogQuery = useFeedCatalog()
   const now = useNow(30_000)
   const usedBy = useUsedBy()
+  const policy = usePolicy()
   const phone = !useMediaQuery('(min-width: 48em)', true, { getInitialValueInEffect: false })
   const [editing, setEditing] = useState<FeedDef | null>(null)
   const [opened, setOpened] = useState<Source | null>(null)
   const [networksOf, setNetworksOf] = useState<number | null>(null)
   const [chosenView, setView] = useState<'used' | 'catalog' | null>(null)
   const [filter, setFilter] = useState<Filter>('all')
-  const [explained, setExplained] = useState(false)
   const list = feeds.data ?? []
   const catalog = catalogQuery.data ?? []
   // Until one is picked: the lists in use, or the catalog while there are none.
@@ -860,6 +891,7 @@ export function FeedsTab() {
       feed={f}
       now={now}
       usedBy={usedBy(f.def.name)}
+      duration={policy.data?.listLengths.find((l) => l.list === f.def.name)?.secs}
       onEdit={() => {
         setEditing(f.def)
       }}
@@ -871,30 +903,14 @@ export function FeedsTab() {
 
   return (
     <Stack gap="md">
-      <div>
-        <Text fz={13} c="var(--ink-dim)" maw={760} span>
-          Lists fetched from the internet and kept up to date: each one blocks, allows, or is data
-          for rules and ban lengths.{' '}
-        </Text>
-        <Anchor
-          component="button"
-          fz={13}
-          onClick={() => {
-            setExplained((e) => !e)
-          }}
-        >
-          {explained ? 'Less' : 'How lists work'}
-        </Anchor>
-        {explained && (
-          <Text fz={12.5} c="var(--ink-dim)" maw={760} mt={6}>
-            <b>Block</b>: {USE_EFFECTS.block} <b>Allow</b>: {USE_EFFECTS.allow} <b>Data</b>:{' '}
-            {USE_EFFECTS.data} Lists are fetched on their schedule; an unchanged list costs one
-            small request, and lists of one URL are fetched together. A failed fetch keeps the list
-            from before and is tried again after 5 minutes, then 10, 20, and so on up to the list’s
-            schedule.
-          </Text>
-        )}
-      </div>
+      <Explain label="How feeds work">
+        Lists fetched from the internet and kept up to date: each one blocks, allows, or is data for
+        rules and ban durations. <b>Block</b>: {USE_EFFECTS.block} <b>Allow</b>: {USE_EFFECTS.allow}{' '}
+        <b>Data</b>: {USE_EFFECTS.data} Lists are fetched on their schedule; an unchanged list costs
+        one small request, and lists of one URL are fetched together. A failed fetch keeps the list
+        from before and is tried again after 5 minutes, then 10, 20, and so on up to the list’s
+        schedule.
+      </Explain>
 
       <SegmentedControl
         fullWidth={phone}

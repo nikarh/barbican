@@ -54,7 +54,7 @@ Every recorded event, by hour, newest first: the address and its country, the ki
 
 ## Bans
 
-Bans in force (or all of them, lifted and expired too), newest first: what is blocked (an address or a prefix), its country, the reason (the rule, or the reason given by hand), when it started, and when it ends. It searches by address, prefix, country code or reason. **Ban** bans an address or a prefix by hand, for a length you choose.
+Bans in force (or all of them, lifted and expired too), newest first: what is blocked (an address or a prefix), its country, the reason (the rule, or the reason given by hand), when it started, and when it ends. It searches by address, prefix, country code or reason. **Ban** bans an address or a prefix by hand, for a duration you choose.
 
 <Screenshot name="bans" alt="The Bans screen: bans in force with the blocked address or prefix, its country, the rule that banned it, when it started and when it ends." />
 
@@ -68,11 +68,17 @@ The rules in the order they are tried, each with a switch, what it looks at, its
 
 ## Settings
 
-- **Lengths and countries**: the [policy](/guides/rules/#the-policy): ban lengths, repeat offenders, lengths per country, network and blocklist, countries and continents blocked as a whole, trust and event retention.
+On a desktop the settings are tabs; on a phone, a menu of the same pages, each with its state in a line (`90 days, ×2 up to 1 year`, `9 in use · 1 failing`), that opens them. A page's explanation is folded behind a link at its top.
+
+<Screenshot name="settings-phone" alt="Settings on a phone: a menu of the pages, in two groups, each with an icon, its name and its state in a line." />
+
+- **Ban durations**: the [policy](/guides/rules/#the-policy)'s default duration, repeat offenders and maximum, the durations of their own of countries, networks and feeds, and trust after a login.
+- **Countries and networks**: countries and continents [blocked as a whole](/guides/feeds/#countries-and-continents), countries and networks with a ban duration of their own.
+- **Feeds**: [lists fetched from the internet](/guides/feeds/#feeds), how they [overlap](/guides/feeds/#overlap), and [the catalog](/guides/feeds/#the-catalog) of public lists to add; a data list's ban duration is set on the list.
 - **Allow and deny**: the [allow and deny lists](/guides/feeds/#allow-and-deny-lists).
-- **Feeds**: [lists fetched from the internet](/guides/feeds/#feeds), how they [overlap](/guides/feeds/#overlap), and [the catalog](/guides/feeds/#the-catalog) of public lists to add.
 - **Geolocation**: the country and network databases: which ones are in use, from when, when they were downloaded, whether downloads are on and when the hub looks for new ones next, and download errors.
 - **Edges** (with the edge API on): every configured edge client and what it reports: see [Edges](/edge/overview/).
+- **Events**: how long events are kept.
 - **About**: the version, the sources, whether the edge API is on, and its certificate's fingerprint, which edges are configured with.
 
 <Screenshot name="settings-geoip" alt="Settings, Geolocation: the country and network databases in use, their state, build month and when they were downloaded, and whether downloads are on." />

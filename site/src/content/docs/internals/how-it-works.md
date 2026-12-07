@@ -1,6 +1,6 @@
 ---
 title: How a log line becomes a ban
-description: Sources and cursors, parsing and matching, counting windows, trust, ban lengths, storage, what is kept in memory, boot, and importing history.
+description: Sources and cursors, parsing and matching, counting windows, trust, ban durations, storage, what is kept in memory, boot, and importing history.
 sidebar:
   order: 1
 ---
@@ -27,7 +27,7 @@ The engine handles those events in order of their time, in batches written to th
 3. An event an allow rule matched counts towards no other rule. A successful login, or a request of a signed-in Authelia user, that a trust rule matched makes the address trusted for the policy's trust time.
 4. Unless the address is trusted or already banned, every banning rule it matched counts the event in that rule's time window for the address. A rule that reaches its threshold bans.
 
-A ban's length is decided when it starts: the rule's length or the default, then the shortest length that applies for the address's country, network or the feeds that list it, multiplied for each earlier ban of the address (repeat offenders), up to the policy's maximum. Lifting a ban by hand or letting it expire keeps it in the history, where it counts as an earlier ban next time.
+A ban's duration is decided when it starts: the rule's duration or the default, then the shortest duration that applies for the address's country, network or the feeds that list it, multiplied for each earlier ban of the address (repeat offenders), up to the policy's maximum. Lifting a ban by hand or letting it expire keeps it in the history, where it counts as an earlier ban next time.
 
 Counting per hour keeps the database small: a scanner that sends the same request a thousand times in an hour is one row with a count of a thousand.
 

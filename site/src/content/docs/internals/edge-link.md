@@ -39,7 +39,7 @@ An edge that can't reach its hub keeps what it has. Its blocks stay in the kerne
 
 At boot, the edge restores its saved state before the network comes up, so a router that restarts while the hub is down still blocks. The state is written to flash only on a clean stop (reboot or upgrade), as two compact files: about 320 KB for 25 000 bans and 500 KB for 100 000 list prefixes. Nothing else is written during normal operation, which matters for a router's flash.
 
-Routers without a battery-backed clock boot with the wrong time until NTP fixes it. Every change carries the hub's clock, and the saved state carries the time it was saved, so ban lengths come out right either way.
+Routers without a battery-backed clock boot with the wrong time until NTP fixes it. Every change carries the hub's clock, and the saved state carries the time it was saved, so ban durations come out right either way.
 
 ## The format and its cost
 
