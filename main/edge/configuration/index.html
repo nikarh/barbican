@@ -252,7 +252,7 @@
 <p>The edge saves what its hubs sent when it stops cleanly (a reboot, an upgrade, <code dir="auto">stop</code>), in two compact binary files:</p>
 <ul>
 <li><code dir="auto">state</code>: each hub’s bans and allows, 13 bytes a ban for IPv4 (about 320 KB for 25 000 bans);</li>
-<li><code dir="auto">state.lists</code>: the hubs’ country and blocklist prefixes, 5 bytes each for IPv4 and 17 for IPv6, only the families it loads (about 500 KB for 100 000 IPv4 prefixes). Rewritten only when a list changed.</li>
+<li><code dir="auto">state.lists</code>: each hub’s country and blocklist prefixes (merged where they overlap or touch) and how many it sent, 5 bytes per prefix for IPv4 and 17 for IPv6, only the families it loads (about 500 KB for 100 000 IPv4 prefixes). Rewritten only when a list changed.</li>
 </ul>
 <p>At boot the init script runs <code dir="auto">barbican-edge restore</code> before the firewall and the network start: the saved blocks are in place while no hub is reachable yet. Once one is, it sends whatever changed since.</p>
 <p>Nothing else is written to flash, which wears with every write. After a power cut the router starts from the last clean stop; <code dir="auto">option persist_interval</code> (seconds) also saves that often, at the cost of writes.</p>
