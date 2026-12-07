@@ -131,7 +131,7 @@
 <ol>
 <li>A source reads a line, and its parser turns it into an event, or skips it.</li>
 <li>Rules match the event: by path, method, status, host, user agent, user name, whether a blocklist lists the address, and so on. A rule bans when an address reaches its threshold within its time window.</li>
-<li>The hub records the event, keeps addresses people logged in from trusted, and picks a ban length from the rule and the policy (by country, network or blocklist, longer for repeat offenders).</li>
+<li>The hub records the event, keeps addresses people logged in from trusted, and picks a ban duration from the rule and the policy (by country, network or feed, longer for repeat offenders).</li>
 <li>The ban becomes an element of a kernel set with a timeout, on every edge, the one on the hub’s host among them. The kernel lifts it when it expires, whether Barbican is running or not.</li>
 </ol>
 <p>Allowed addresses (your allow list, allowing feeds, your LAN and container networks) are never banned, and logins keep their address trusted for a while, so you don’t lock yourself out.</p>
