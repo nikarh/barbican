@@ -1163,7 +1163,8 @@ fn covered_by(
                     covered.then_some((s4, s6, name))
                 })
                 .max_by_key(|(s4, s6, _)| (*s4, *s6))
-                .map(|(s4, s6, name)| (name.clone(), s4 == v4 && s6 == v6))
+                // Measured as the overlap is shown: by IPv4 addresses when the list has some.
+                .map(|(s4, s6, name)| (name.clone(), if v4 > 0 { s4 == v4 } else { s6 == v6 }))
         })
         .collect()
 }
@@ -1488,6 +1489,13 @@ mod tests {
             (2, Use::Block, part, "part".to_owned()),
             (3, Use::Block, almost, "almost".to_owned()),
             (4, Use::Data, set(&["198.51.100.0/28"]), "data".to_owned()),
+            // All its IPv4 addresses in the wide one, its IPv6 networks in none: compared by IPv4, all of it.
+            (
+                5,
+                Use::Block,
+                set(&["198.51.100.104/29", "2001:db8::/48"]),
+                "mixed".to_owned(),
+            ),
         ];
         let covered = covered_by(&feeds);
         assert_eq!(covered[0], None);
@@ -1495,6 +1503,7 @@ mod tests {
         assert_eq!(covered[2], Some(("wide".to_owned(), false)));
         // Used differently: not compared.
         assert_eq!(covered[3], None);
+        assert_eq!(covered[4], Some(("wide".to_owned(), true)));
     }
 
     #[test]

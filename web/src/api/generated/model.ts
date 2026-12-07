@@ -306,7 +306,7 @@ failures: number,
  */
 coveredBy: string | null, 
 /**
- * That list holds every one of its addresses, not only almost all.
+ * That list holds every one of its addresses (its IPv4 addresses, when it has some), not only almost all.
  */
 coveredAll: boolean, };
 

@@ -106,13 +106,15 @@ export function Overlap({
         const same = other !== undefined && feedUse(other.def) === feedUse(feed.def)
         const holds = (a: string) => (same ? `${a} is redundant` : null)
         const verdict =
-          ofThis >= ALMOST_ALL && ofThat >= ALMOST_ALL
-            ? 'They are almost the same list'
-            : ofThis >= ALMOST_ALL
-              ? holds(self)
-              : ofThat >= ALMOST_ALL
-                ? holds(x.name)
-                : null
+          ofThis >= 1 && ofThat >= 1
+            ? 'They hold the same addresses'
+            : ofThis >= ALMOST_ALL && ofThat >= ALMOST_ALL
+              ? 'They are almost the same list'
+              : ofThis >= ALMOST_ALL
+                ? holds(self)
+                : ofThat >= ALMOST_ALL
+                  ? holds(x.name)
+                  : null
         return (
           <Row
             key={x.id}
