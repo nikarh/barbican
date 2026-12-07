@@ -245,7 +245,7 @@ export function NetworksDialog({ feed, onClose }: { feed: Feed; onClose: () => v
             ? `Every network: ${USE_LABELS[whole].toLowerCase()}`
             : `${networksSummary(chosen)}; the rest: ${USE_LABELS[whole].toLowerCase()}`}
         </Text>
-        <Group gap="xs">
+        <Group gap="xs" wrap="nowrap" ml="auto">
           <Button variant="default" onClick={onClose}>
             Cancel
           </Button>

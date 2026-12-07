@@ -535,12 +535,6 @@ export function RulesScreen() {
               {list.length === 1 ? '1 rule' : `${String(list.length)} rules`}, checked top to bottom
             </Text>
           )}
-          <Explain label="How rules work">
-            Every line of every source is matched against these, in this order. An event is recorded
-            under the first rule it matches; every banning rule it matches counts it, unless an
-            allow rule matches it too. Addresses on the allow list, and ones a trust rule trusts
-            after a login, are never banned.
-          </Explain>
         </Stack>
         <Group gap={0} wrap="nowrap">
           <Button
@@ -590,6 +584,12 @@ export function RulesScreen() {
           )}
         </Group>
       </Group>
+      <Explain label="How rules work">
+        Every line of every source is matched against these, in this order. An event is recorded
+        under the first rule it matches; every banning rule it matches counts it, unless an allow
+        rule matches it too. Addresses on the allow list, and ones a trust rule trusts after a
+        login, are never banned.
+      </Explain>
       {list.map((r, i) => {
         const actions = (
           <RuleActions

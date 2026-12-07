@@ -138,7 +138,7 @@ const DESKTOP = [
 		},
 	},
 	{ name: 'settings-durations', hash: '#/settings?tab=durations' },
-	{ name: 'settings-places', hash: '#/settings?tab=places' },
+	{ name: 'settings-blocked', hash: '#/settings?tab=blocked' },
 	{ name: 'settings-lists', hash: '#/settings?tab=lists' },
 	{ name: 'settings-feeds', hash: '#/settings?tab=feeds' },
 	{
@@ -147,7 +147,7 @@ const DESKTOP = [
 		act: async (page) => {
 			await page.locator('label', { hasText: /^Catalog/ }).click();
 			await page.locator('.panel').filter({ has: page.getByText('Search engines and SEO crawlers', { exact: true }) })
-				.getByRole('button', { name: /Set up|Change/ }).click();
+				.getByRole('button', { name: /^Add( more)?$/ }).click();
 			await page.locator('.mantine-Modal-content').waitFor();
 		},
 	},
@@ -161,6 +161,15 @@ const PHONE = [
 	{ name: 'bans-phone', hash: '#/bans' },
 	{ name: 'rules-phone', hash: '#/rules' },
 	{ name: 'settings-phone', hash: '#/settings' },
+	{ name: 'settings-durations-phone', hash: '#/settings?tab=durations' },
+	{
+		name: 'feed-phone',
+		hash: '#/settings?tab=feeds',
+		act: async (page) => {
+			await page.getByRole('link', { name: /^Tor exit nodes/ }).click();
+			await page.waitForURL(/feed=/);
+		},
+	},
 ];
 const SCREENS = [
 	// Drawn at twice the size, and scaled to `width` pixels.

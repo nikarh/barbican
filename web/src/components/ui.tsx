@@ -105,7 +105,7 @@ export function Explain({ label, children }: { label: string; children: ReactNod
         />
       </Anchor>
       <Collapse expanded={open}>
-        <Text component="div" fz={12.5} c="var(--ink-dim)" maw={760} mt={6}>
+        <Text component="div" fz={12.5} c="var(--ink-dim)" mt={6}>
           {children}
         </Text>
       </Collapse>

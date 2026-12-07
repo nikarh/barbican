@@ -8,7 +8,8 @@ import {
 } from '@tanstack/react-query'
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
 
-import type { EdgeStatus, Live } from './generated/model'
+import type { EdgeStatus, FeedDef, Live, Policy } from './generated/model'
+import { savedWithUndo } from '../lib/saved'
 import { rpc, type Connection, type Params, type Result } from './rpc'
 
 export function useConnection(): Connection {
@@ -149,7 +150,7 @@ export function useFeedCatalog() {
   return useQuery(queries.feedCatalog)
 }
 
-type Mutating =
+export type Mutating =
   | 'ban.create'
   | 'ban.lift'
   | 'entry.save'
@@ -218,4 +219,42 @@ export function useEdges(enabled = true) {
     )
   }, [client, enabled])
   return useQuery({ ...queries.edges, enabled })
+}
+
+/** Changes the policy at once (what is shown changes before the hub answers), saying so with a way to undo it. */
+export function usePolicyEdit(): (patch: Partial<Policy>, message: string) => void {
+  const client = useQueryClient()
+  const save = useAction('policy.update')
+  const put = (next: Policy, onSuccess?: () => void) => {
+    client.setQueryData(queries.policy.queryKey, next)
+    save.mutate(next, {
+      ...(onSuccess === undefined ? {} : { onSuccess }),
+      onError: () => {
+        void client.invalidateQueries({ queryKey: queries.policy.queryKey })
+      },
+    })
+  }
+  return (patch, message) => {
+    const before = client.getQueryData(queries.policy.queryKey)
+    if (before === undefined) return
+    put({ ...before, ...patch }, () => {
+      savedWithUndo(message, () => {
+        put(before)
+      })
+    })
+  }
+}
+
+/** Saves a feed at once, saying so with a way to undo it. */
+export function useFeedEdit(): (next: FeedDef, before: FeedDef, message: string) => void {
+  const save = useAction('feed.save')
+  return (next, before, message) => {
+    save.mutate(next, {
+      onSuccess: () => {
+        savedWithUndo(message, () => {
+          save.mutate(before)
+        })
+      },
+    })
+  }
 }

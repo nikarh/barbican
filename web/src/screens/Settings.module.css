@@ -63,26 +63,3 @@
   flex: none;
   color: var(--ink-faint);
 }
-
-/* A page opened from the menu: back, and its name. */
-.pageHeader {
-  margin: -4px 0 -4px -8px;
-}
-
-/* The durations of their own, on the durations page. */
-.owns > * + * {
-  border-top: 1px solid var(--hairline);
-}
-
-.own {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  min-height: 48px;
-  padding: 6px 0;
-}
-
-/* A country's mode and duration: the whole width on a phone. */
-.mode {
-  width: 100%;
-}

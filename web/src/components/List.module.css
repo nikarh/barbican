@@ -1,0 +1,169 @@
+/* A section of a settings page: its name, its card of rows, a note under it. Not wider than reads well: a value
+ * at the far right of a wide screen is too far from what it is the value of. */
+.section {
+  max-width: 880px;
+}
+
+.section + .section {
+  margin-top: 6px;
+}
+
+.title {
+  margin: 0 4px 6px;
+  font-size: 12px;
+  font-weight: 650;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--ink-faint);
+}
+
+.description {
+  margin: 0 4px 8px;
+  max-width: 720px;
+  font-size: 13px;
+  line-height: 1.45;
+  color: var(--ink-dim);
+}
+
+.card {
+  container-type: inline-size;
+  background: var(--surface);
+  border: 1px solid var(--hairline);
+  border-radius: 8px;
+  overflow: hidden;
+}
+
+.card > * + * {
+  border-top: 1px solid var(--hairline);
+}
+
+.footer {
+  margin: 6px 4px 0;
+  max-width: 720px;
+  font-size: 12.5px;
+  line-height: 1.45;
+  color: var(--ink-dim);
+}
+
+/* What it is, then its value and its button at the right. */
+.row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  min-height: 54px;
+  padding: 8px 8px 8px 12px;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  text-decoration: none;
+}
+
+.row[data-link] {
+  cursor: pointer;
+}
+
+.row[data-link]:hover,
+.row[data-link]:active {
+  background: var(--row-hover);
+}
+
+.lead {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  color: var(--ink-dim);
+}
+
+.text {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  overflow-wrap: anywhere;
+}
+
+.rowTitle {
+  font-size: 14.5px;
+  font-weight: 600;
+}
+
+.sub {
+  margin-top: 1px;
+  font-size: 12.5px;
+  color: var(--ink-faint);
+}
+
+.value {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  color: var(--ink-dim);
+}
+
+.chevron {
+  flex: none;
+  color: var(--ink-faint);
+}
+
+.remove {
+  flex: none;
+  color: var(--ink-faint);
+}
+
+.remove:hover {
+  color: var(--status-bad);
+}
+
+.duration {
+  width: 132px;
+}
+
+.add {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  min-height: 48px;
+  padding: 0 12px;
+  border: 0;
+  background: none;
+  color: var(--accent);
+  font: inherit;
+  font-size: 14px;
+  font-weight: 600;
+  text-align: left;
+  text-decoration: none;
+  cursor: pointer;
+}
+
+.add:hover {
+  background: var(--row-hover);
+}
+
+.addPicker {
+  padding: 4px 4px 4px 2px;
+}
+
+.addInput {
+  min-height: 40px;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.addInput::placeholder {
+  color: var(--accent);
+  opacity: 1;
+}
+
+.empty {
+  padding: 12px;
+  font-size: 13px;
+  color: var(--ink-dim);
+}

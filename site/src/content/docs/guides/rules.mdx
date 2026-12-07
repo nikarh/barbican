@@ -107,33 +107,33 @@ The rule must name the host: the user name only means something where the route 
 
 ## The policy
 
-The policy is in **Settings**, over several pages:
+The policy is in **Settings**, over several pages. A change there is saved at once; the message that says so has **Undo**.
 
 | Setting | Default | |
 | --- | --- | --- |
 | **Ban durations** → Default | 90 days | For rules without a duration of their own |
 | **Ban durations** → Repeat offenders | ×2 | Each earlier ban of the address multiplies the duration by this (1: no escalation) |
-| **Ban durations** → At most | 365 days | Escalation stops here (a rule's own longer duration is kept) |
+| **Ban durations** → At most | 365 days | Repeat bans stop growing here (a rule's own longer duration is kept) |
+| **Ban durations** → Shared addresses | | The longest a ban lasts for addresses of a country, a network (ASN) or a data feed |
 | **Ban durations** → Trust after a login | 30 days | How long a login keeps an address trusted |
-| **Countries and networks** → a country | | Blocked as a whole (see [Countries](/guides/feeds/#countries-and-continents)), or a ban duration for its addresses instead of the rule's or the default |
-| **Countries and networks** → a continent | | Blocked as a whole |
-| **Countries and networks** → Networks | | Ban durations for addresses of these networks (ASNs) |
-| **Feeds** → an opened feed → Ban its addresses for | | A ban duration for the addresses the feed lists |
+| **Blocked countries** | | Countries and continents [blocked as a whole](/guides/feeds/#countries-and-continents) |
 | **Events** → Keep events | 365 days | Older events are deleted; bans and their addresses stay |
 
-**Ban durations** also lists every duration of its own that a country, a network or a feed has, with where to change it, and shows the durations of an address's first bans by the default.
+**Ban durations** shows the durations of an address's first bans by the default under them.
 
-<Screenshot name="settings-durations" alt="Settings, Ban durations: the default duration, the repeat multiplier and maximum, the durations of an address's first bans, the durations of their own of countries, networks and feeds, and how long a login keeps an address trusted." />
-
-<Screenshot name="settings-places" alt="Settings, Countries and networks: countries and continents, each blocked as a whole or banned for a duration of its own, with what the blocked ones amount to, and the networks with a ban duration of their own." />
+<Screenshot name="settings-durations" alt="Settings, Ban durations: the default duration, repeat offenders and the maximum, the durations of an address's first bans, the shared addresses (countries, networks and data feeds) with the longest their bans last, and how long a login keeps an address trusted." />
 
 A ban's duration is worked out when it starts:
 
-1. the rule's duration (or the default; a rule that bans until lifted is left as it is);
-2. replaced by the shortest of the durations for the address's country, network and the feeds that list it, if any applies;
-3. multiplied by the repeat multiplier once for each earlier ban of the address, up to the maximum.
+1. the rule's duration (or the default, or until lifted);
+2. multiplied by the repeat multiplier once for each earlier ban of the address, up to the maximum (a rule's own longer duration is kept);
+3. capped by **Shared addresses**: the shortest of the durations for the address's country, its network and the data feeds that list it, if any applies. A cap only ever shortens a ban, a ban until lifted too, and repeat bans don't grow past it.
 
-Durations by country are for addresses people you know share: shorter for your own country, where a ban hits a neighbour's mobile network as well as the scanner on it. Durations by network and feed are for [shared addresses](/guides/feeds/#shared-addresses).
+### Shared addresses
+
+**Shared addresses** are for addresses many people use, so that one bad request doesn't lock the others out for months: your own country, where a ban hits a neighbour's mobile network as well as the scanner on it, and VPNs and relays ([shared addresses](/guides/feeds/#shared-addresses)). Each one is a country, a network (type its AS number in the add row) or a data feed, with the longest its addresses are banned. Only data feeds count: a feed that blocks drops its addresses as long as it lists them, and one that allows never has them banned, so a cap kept for a feed that no longer is data says **Not used** and does nothing. A cap doesn't block or allow anything: blocking a country is **Blocked countries**.
+
+<Screenshot name="settings-blocked" alt="Settings, Blocked countries: the continents and countries blocked as a whole, each with how many prefixes and addresses it is, and the total under them." />
 
 ## Bans by hand
 

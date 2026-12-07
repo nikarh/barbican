@@ -68,14 +68,18 @@ The rules in the order they are tried, each with a switch, what it looks at, its
 
 ## Settings
 
-On a desktop the settings are tabs; on a phone, a menu of the same pages, each with its state in a line (`90 days, ×2 up to 1 year`, `9 in use · 1 failing`), that opens them. A page's explanation is folded behind a link at its top.
+On a desktop the settings are tabs; on a phone, a menu of the same pages, each with its state in a line (`90 days, ×2 up to 1 year`, `9 in use · 1 failing`), that opens them. A page opened from another (a settings page, a feed, an address) shows its name and a back arrow in the top bar on a phone; back returns to where it was opened from. Every list in the settings looks the same: a section's name, a card with a row for each entry (what it is, a line of what it does, its value and **×**), and a last row that adds to it. A change is saved at once, and the message that says so has **Undo**; adding what takes several fields (an address to allow, a list by URL) opens a dialog.
 
 <Screenshot name="settings-phone" alt="Settings on a phone: a menu of the pages, in two groups, each with an icon, its name and its state in a line." />
 
-- **Ban durations**: the [policy](/guides/rules/#the-policy)'s default duration, repeat offenders and maximum, the durations of their own of countries, networks and feeds, and trust after a login.
-- **Countries and networks**: countries and continents [blocked as a whole](/guides/feeds/#countries-and-continents), countries and networks with a ban duration of their own.
-- **Feeds**: [lists fetched from the internet](/guides/feeds/#feeds), how they [overlap](/guides/feeds/#overlap), and [the catalog](/guides/feeds/#the-catalog) of public lists to add; a data list's ban duration is set on the list.
-- **Allow and deny**: the [allow and deny lists](/guides/feeds/#allow-and-deny-lists).
+<Screenshot name="settings-durations-phone" alt="Ban durations on a phone: the back arrow and the page's name in the top bar, then sections of rows, each with its name, a line of what it does, and a duration to pick at the right; shared addresses with their remove buttons and a row to add one." />
+
+<Screenshot name="feed-phone" alt="A data feed's page on a phone: its state with Fetch now, what it does (off, block, allow or data), how long bans of its addresses last at most, how often it is fetched, the rules that use it, and Remove this list." />
+
+- **Ban durations**: the [policy](/guides/rules/#the-policy)'s default duration, repeat offenders and maximum, [shared addresses](/guides/rules/#shared-addresses) (the longest bans of countries, networks and data feeds), and trust after a login.
+- **Blocked countries**: countries and continents [blocked as a whole](/guides/feeds/#countries-and-continents).
+- **Feeds**: [lists fetched from the internet](/guides/feeds/#feeds), each with a page of its own, how they [overlap](/guides/feeds/#overlap), and [the catalog](/guides/feeds/#the-catalog) of public lists to add.
+- **Allow and deny**: the [allow and deny lists](/guides/feeds/#allow-and-deny-lists), allowed and denied in sections of their own.
 - **Geolocation**: the country and network databases: which ones are in use, from when, when they were downloaded, whether downloads are on and when the hub looks for new ones next, and download errors.
 - **Edges** (with the edge API on): every configured edge client and what it reports: see [Edges](/edge/overview/).
 - **Events**: how long events are kept.
