@@ -445,41 +445,41 @@ function CoverageTotal({ coverage, stale }: { coverage: BlockCoverage; stale: bo
       <Text fz={13} fw={620} c="var(--ink)">
         Blocked in all
       </Text>
-      <Text component="div" fz={13} c="var(--ink-dim)" mt={2}>
-        <Facts
-          items={[
-            <>
-              <b style={BOLD}>{count(t.prefixes)}</b> {t.prefixes === 1 ? 'prefix' : 'prefixes'} in
-              the firewall
-            </>,
-            <>
-              <b style={BOLD}>{compact(t.v4Addresses)}</b> IPv4 addresses (
-              {share(t.v4Addresses, coverage.known.v4Addresses)} of those located)
-            </>,
-            ...(t.v6Networks > 0
-              ? [
-                  <>
-                    <b style={BOLD}>{compact(t.v6Networks)}</b>{' '}
-                    <Tooltip label={V6_HINT} openDelay={300}>
-                      <span style={{ textDecoration: 'underline dotted', textUnderlineOffset: 3 }}>
-                        IPv6 /48s
-                      </span>
-                    </Tooltip>
-                  </>,
-                ]
-              : []),
-            ...(coverage.ipv6
-              ? []
-              : [
-                  <Tooltip key="v4" label={V4_ONLY_HINT} openDelay={300}>
-                    <span style={{ textDecoration: 'underline dotted', textUnderlineOffset: 3 }}>
-                      IPv4 only
-                    </span>
-                  </Tooltip>,
-                ]),
-          ]}
-        />
-      </Text>
+      {/* One fact a line: the line is long, and wrapped it reads worse than three short ones. */}
+      <Stack gap={1} mt={2} fz={13} c="var(--ink-dim)" className="num">
+        <div>
+          <b style={BOLD}>{count(t.prefixes)}</b> {t.prefixes === 1 ? 'prefix' : 'prefixes'} in the
+          firewall
+        </div>
+        <div>
+          <b style={BOLD}>{compact(t.v4Addresses)}</b> IPv4 addresses (
+          {share(t.v4Addresses, coverage.known.v4Addresses)} of those located)
+        </div>
+        {coverage.ipv6 ? (
+          t.v6Networks > 0 && (
+            <div>
+              <b style={BOLD}>{compact(t.v6Networks)}</b>{' '}
+              <Tooltip label={V6_HINT} openDelay={300}>
+                <span style={{ textDecoration: 'underline dotted', textUnderlineOffset: 3 }}>
+                  IPv6 /48s
+                </span>
+              </Tooltip>
+            </div>
+          )
+        ) : (
+          <Tooltip label={V4_ONLY_HINT} openDelay={300}>
+            <div
+              style={{
+                textDecoration: 'underline dotted',
+                textUnderlineOffset: 3,
+                width: 'fit-content',
+              }}
+            >
+              IPv4 only
+            </div>
+          </Tooltip>
+        )}
+      </Stack>
     </div>
   )
 }
