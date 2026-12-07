@@ -18,7 +18,7 @@ import type { Feed, FeedOverlap, NetworkUse, Use } from '../api/generated/model'
 import { feedUse, networksSummary, USE_LABELS, withUse } from '../lib/feeds'
 import { compact, count, share } from '../lib/format'
 import { oneOf } from '../lib/oneOf'
-import { AddRow, Empty, Facts, Row, Section } from '../components/List'
+import { AddRow, Empty, Row, Section } from '../components/List'
 import classes from './Feeds.module.css'
 
 /** A list's size in words: IPv4 addresses, else IPv6 /48s. */
@@ -32,6 +32,15 @@ function part(p4: number, p6: number, w4: number, w6: number): string {
   return w4 > 0 ? share(p4, w4) : share(p6, w6)
 }
 
+/** The fraction `part` is of `whole`, by IPv4 addresses when there are some, else by IPv6 space. */
+function fraction(p4: number, p6: number, w4: number, w6: number): number {
+  if (w4 > 0) return p4 / w4
+  return w6 > 0 ? p6 / w6 : 0
+}
+
+/** Almost all: what the hub calls a list covered by another (95%). */
+const ALMOST_ALL = 0.95
+
 function overlapLines(o: FeedOverlap) {
   const byV4 = o.v4 > 0
   const whole = byV4 ? o.v4 : o.v6
@@ -41,7 +50,16 @@ function overlapLines(o: FeedOverlap) {
 
 /** How much of a list the other lists (that are on) hold too: what only it has, and each other list's share, one
  * row each, the largest first. Below what the list does and its settings: it informs them, it isn't one. */
-export function Overlap({ feed, href }: { feed: Feed; href: (id: number) => string }) {
+export function Overlap({
+  feed,
+  feeds,
+  href,
+}: {
+  feed: Feed
+  /** All the lists: whether another is used the same way, which makes one of the two redundant. */
+  feeds: Feed[]
+  href: (id: number) => string
+}) {
   const overlap = useFeedOverlap(feed.def.id)
   const [all, setAll] = useState(false)
   if (feed.def.content === 'agents' || feed.changed === null) return null
@@ -60,32 +78,63 @@ export function Overlap({ feed, href }: { feed: Feed; href: (id: number) => stri
   }
   const { whole, unique } = overlapLines(o)
   if (whole === 0) return null
-  const shown = all ? o.others : o.others.slice(0, 4)
+  const self = feed.def.name
+  // The closest first: by how much of either list is in the other.
+  const rows = o.others
+    .map((x) => {
+      const ofThis = fraction(x.v4, x.v6, o.v4, o.v6)
+      const ofThat = fraction(x.v4, x.v6, x.otherV4, x.otherV6)
+      return { x, ofThis, ofThat }
+    })
+    .toSorted((a, b) => Math.max(b.ofThis, b.ofThat) - Math.max(a.ofThis, a.ofThat))
+  const shown = all ? rows : rows.slice(0, 4)
   return (
     <Section
       title="Overlap"
       description={
         o.others.length === 0
           ? 'No other list that is on holds any of its addresses.'
-          : `${share(unique, whole)} of its addresses are in no other list that is on.`
+          : unique === 0
+            ? 'Every one of its addresses is in another list that is on.'
+            : `${share(unique, whole)} of its addresses are in no other list that is on.`
       }
     >
-      {shown.map((x) => (
-        <Row
-          key={x.id}
-          title={x.name}
-          sub={
-            <Facts
-              items={[
-                `${size(x.v4, x.v6)} in both`,
-                `${part(x.v4, x.v6, o.v4, o.v6)} of this list`,
-                `${part(x.v4, x.v6, x.otherV4, x.otherV6)} of that one`,
-              ]}
-            />
-          }
-          href={href(x.id)}
-        />
-      ))}
+      {shown.map(({ x, ofThis, ofThat }) => {
+        // Which one is redundant, said with both names: the one almost all in the other. Both: the same list.
+        // Used differently (one blocks, the other is data), neither is redundant, only held in the other.
+        const other = feeds.find((f) => f.def.id === x.id)
+        const same = other !== undefined && feedUse(other.def) === feedUse(feed.def)
+        const holds = (a: string) => (same ? `${a} is redundant` : null)
+        const verdict =
+          ofThis >= ALMOST_ALL && ofThat >= ALMOST_ALL
+            ? 'They are almost the same list'
+            : ofThis >= ALMOST_ALL
+              ? holds(self)
+              : ofThat >= ALMOST_ALL
+                ? holds(x.name)
+                : null
+        return (
+          <Row
+            key={x.id}
+            title={x.name}
+            sub={
+              <>
+                {verdict !== null && (
+                  <span style={{ display: 'block', color: 'var(--status-warn)' }}>{verdict}</span>
+                )}
+                <span style={{ display: 'block' }}>
+                  {part(x.v4, x.v6, o.v4, o.v6)} of {self} is in {x.name}
+                </span>
+                <span style={{ display: 'block' }}>
+                  {part(x.v4, x.v6, x.otherV4, x.otherV6)} of {x.name} is in {self}
+                </span>
+                <span style={{ display: 'block' }}>{size(x.v4, x.v6)} in both</span>
+              </>
+            }
+            href={href(x.id)}
+          />
+        )
+      })}
       {o.others.length > 4 && (
         <AddRow
           label={all ? 'Fewer' : `${String(o.others.length - 4)} more`}

@@ -42,7 +42,7 @@ A list opens its page, the one place it is changed: its state (what it holds, wh
 
 Lists overlap: FireHOL's level 1 includes Spamhaus DROP, level 2 includes blocklist.de, and every blocklist shares addresses with the others. A list whose addresses are 95% or more in another list used the same way (both blocking, both allowing or both data) says so under its line, **Almost all of it is in "…" too**, and the **Redundant** filter shows those: with the other list on, it adds little. Lists used differently are not compared that way: Googlebot's addresses being among the hosting networks doesn't make an allowing list redundant.
 
-A list's page shows its **Overlap**: how much of it no other list (that is on) holds, and for each list that shares addresses with it, how many, and which share of each list that is. IPv4 lists are compared by addresses, IPv6 ones by /48 networks.
+A list's page shows its **Overlap**: how much of it no other list (that is on) holds, and for each list that shares addresses with it, which share of each of the two is in the other and how many addresses that is; the closest first. When one of two lists used the same way is 95% or more in the other, its row says which one is redundant. IPv4 lists are compared by addresses, IPv6 ones by /48 networks.
 
 ### Choosing networks
 

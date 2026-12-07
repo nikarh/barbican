@@ -1110,7 +1110,11 @@ function FeedPage({ id }: { id: number }) {
         )}
       </Section>
 
-      <Overlap feed={f} href={(other) => href('settings', { tab: 'feeds', feed: String(other) })} />
+      <Overlap
+        feed={f}
+        feeds={feeds.data}
+        href={(other) => href('settings', { tab: 'feeds', feed: String(other) })}
+      />
 
       {(rules.length > 0 || u === 'data') && (
         <Section title="Used by">
