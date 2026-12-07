@@ -1883,10 +1883,7 @@ mod tests {
                     until: Some(10_000 + 60),
                 },
             ]),
-            lists: Arc::new(CheckedLists::new([
-                net("203.0.113.0/24"),
-                net("240.0.0.0/4"),
-            ])),
+            lists: Arc::new(CheckedLists::new([net("203.0.113.0/24")])),
             lists_version: "v1".to_owned(),
         };
         let changes = fw.reconcile(&desired, 10_000).unwrap();
@@ -1928,7 +1925,6 @@ mod tests {
                 ch(ADD, "list4", "0.0.0.0 end"),
                 ch(ADD, "list4", "203.0.113.0"),
                 ch(ADD, "list4", "203.0.114.0 end"),
-                ch(ADD, "list4", "240.0.0.0 open"),
                 ch(FLUSH, "list6", "flush"),
                 // The mark of what the lists hold, a host-order u32 (here written as an address).
                 ch(FLUSH, "lists_version", "flush"),
@@ -2068,7 +2064,8 @@ mod tests {
         s.parse().unwrap()
     }
 
-    /// Adjacent prefixes that are no prefix together, one alone, a run up to the top of IPv4, and an IPv6 run.
+    /// Adjacent prefixes that are no prefix together, one alone, two that make a range, and an IPv6 run. (Lists
+    /// never reach the top of an address space: the top addresses are never blocked.)
     fn runs() -> Vec<Net> {
         crate::net::aggregate(&[
             net("192.0.2.0/24"),
@@ -2076,7 +2073,7 @@ mod tests {
             net("192.0.4.0/24"),
             net("198.51.100.0/25"),
             net("250.0.0.0/7"),
-            net("252.0.0.0/6"),
+            net("252.0.0.0/7"),
             net("2001:db8::/32"),
             net("2001:db9::/32"),
             net("2001:dba::/32"),
@@ -2106,7 +2103,8 @@ mod tests {
                 ch(ADD, "list4", "192.0.5.0 end"),
                 ch(ADD, "list4", "198.51.100.0"),
                 ch(ADD, "list4", "198.51.100.128 end"),
-                ch(ADD, "list4", "250.0.0.0 open"),
+                ch(ADD, "list4", "250.0.0.0"),
+                ch(ADD, "list4", "254.0.0.0 end"),
                 ch(FLUSH, "list6", "flush"),
                 ch(ADD, "list6", ":: end"),
                 ch(ADD, "list6", "2001:db8::"),
@@ -2150,7 +2148,7 @@ mod tests {
         assert!(
             script.contains(
                 "flush set inet barbican list4\nadd element inet barbican list4 { 192.0.2.0-192.0.4.255, \
-                 198.51.100.0/25, 250.0.0.0-255.255.255.255 }\n"
+                 198.51.100.0/25, 250.0.0.0-253.255.255.255 }\n"
             ),
             "{script}"
         );

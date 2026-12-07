@@ -108,28 +108,27 @@ impl Net {
         }
     }
 
-    /// Addresses that are never blocked, whatever a rule or a list says: loopback, unspecified, link-local,
-    /// multicast and broadcast addresses. Blocking them would only break the host itself.
+    /// Whether the prefix holds an address that is never blocked, whatever a rule or a list says: loopback,
+    /// unspecified, link-local, multicast and broadcast addresses. Blocking them would only break the host itself,
+    /// so a prefix that holds any of them (e.g. 0.0.0.0/0, or 126.0.0.0/7 with loopback) is refused as a whole.
     #[must_use]
     pub fn is_never_blocked(&self) -> bool {
-        let ip = self.addr();
-        let special = match ip {
-            IpAddr::V4(v4) => {
-                v4.is_loopback()
-                    || v4.is_unspecified()
-                    || v4.is_link_local()
-                    || v4.is_multicast()
-                    || v4.is_broadcast()
-            }
-            IpAddr::V6(v6) => {
-                v6.is_loopback()
-                    || v6.is_unspecified()
-                    || v6.is_multicast()
-                    || v6.is_unicast_link_local()
-            }
+        let overlaps = |never: &[(u128, u128)], (first, last): (u128, u128)| {
+            never.iter().any(|&(f, l)| f <= last && first <= l)
         };
-        // A prefix that contains any of them, e.g. 0.0.0.0/0, is refused as a whole.
-        special || self.prefix_len() == 0
+        match self.0 {
+            IpNet::V4(n) => overlaps(
+                &NEVER_BLOCKED_V4,
+                (
+                    u32::from(n.network()).into(),
+                    u32::from(n.broadcast()).into(),
+                ),
+            ),
+            IpNet::V6(n) => overlaps(
+                &NEVER_BLOCKED_V6,
+                (u128::from(n.network()), u128::from(n.broadcast())),
+            ),
+        }
     }
 }
 
@@ -335,6 +334,24 @@ fn intersection<T: Copy + Ord, N>(a: &[(T, T)], b: &[(T, T)], size: impl Fn(T, T
     }
     out
 }
+
+/// The IPv4 addresses that are never blocked, first and last: unspecified, loopback (127.0.0.0/8), link-local
+/// (169.254.0.0/16), multicast (224.0.0.0/4) and broadcast.
+const NEVER_BLOCKED_V4: [(u128, u128); 5] = [
+    (0, 0),
+    (0x7f00_0000, 0x7fff_ffff),
+    (0xa9fe_0000, 0xa9fe_ffff),
+    (0xe000_0000, 0xefff_ffff),
+    (0xffff_ffff, 0xffff_ffff),
+];
+
+/// The IPv6 addresses that are never blocked, first and last: unspecified and loopback (`::`, `::1`), link-local
+/// (`fe80::/10`) and multicast (`ff00::/8`).
+const NEVER_BLOCKED_V6: [(u128, u128); 3] = [
+    (0, 1),
+    (0xfe80 << 112, (0xfe80 << 112) | ((1 << 118) - 1)),
+    (0xff00 << 112, u128::MAX),
+];
 
 /// Merges prefixes into the fewest that cover the same addresses (adjacent ones joined, contained ones dropped).
 #[must_use]
@@ -690,7 +707,8 @@ fn rejoined<T: Copy + Ord + num::Bound>(mut all: Vec<(T, T)>) -> Vec<(T, T)> {
 
 /// The prefixes the lists block: without any that is never blocked ([`Net::is_never_blocked`], left out as a
 /// whole), merged as [`aggregate`] merges them (IPv4 first, then IPv6, each in address order and without
-/// overlaps). Made only that way, so that what takes them can count on both.
+/// overlaps). Made only that way, so that what takes them can count on both. Merging adds no address, so no merged
+/// prefix holds one that is never blocked either.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct CheckedLists(Vec<Net>);
 
@@ -793,6 +811,51 @@ pub mod num {
 
 #[cfg(test)]
 mod tests {
+    /// Lists hold no prefix with an address that is never blocked, and every other address they were given.
+    /// Prefixes are drawn around the addresses that are never blocked.
+    #[test]
+    fn checked_lists_hold_no_never_blocked_address() {
+        let mut seed = 0x2545_f491_4f6c_dd1du64;
+        let mut rnd = move || {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            seed
+        };
+        let near4 = [0u32, 0x7f00_0000, 0xa9fe_0000, 0xe000_0000, u32::MAX];
+        let near6 = [0u128, 1, 0xfe80 << 112, 0xff00 << 112];
+        for _ in 0..2000 {
+            let mut nets = Vec::new();
+            for _ in 0..=rnd() % 40 {
+                let r = rnd();
+                let shift = u32::try_from(r >> 32 & 31).unwrap_or(0);
+                if r % 4 == 0 {
+                    let at = near6[usize::try_from(r % 4).unwrap_or(0)];
+                    let a = at
+                        .wrapping_add(u128::from(rnd()) << shift)
+                        .wrapping_sub(1 << shift);
+                    let len = u8::try_from(rnd() % 129).unwrap_or(0);
+                    nets.push(Net::prefix(std::net::Ipv6Addr::from(a).into(), len));
+                } else {
+                    let at = near4[usize::try_from(r % 5).unwrap_or(0)];
+                    let a = at
+                        .wrapping_add(u32::try_from(rnd() >> 32).unwrap_or(0) >> (31 - shift))
+                        .wrapping_sub(1 << shift);
+                    let len = u8::try_from(rnd() % 33).unwrap_or(0);
+                    nets.push(Net::prefix(std::net::Ipv4Addr::from(a).into(), len));
+                }
+            }
+            let merged = CheckedLists::new(nets.iter().copied());
+            assert!(
+                merged.iter().all(|n| !n.is_never_blocked()),
+                "{nets:?} -> {merged:?}"
+            );
+            // The same addresses as the prefixes that aren't never blocked.
+            nets.retain(|n| !n.is_never_blocked());
+            assert_eq!(ranges(merged.iter().copied()), ranges(nets));
+        }
+    }
+
     /// Merging makes what ipnet's aggregation makes, and a merged list's ranges, read as they come, are what
     /// [`ranges`] makes of them.
     #[test]
@@ -921,10 +984,36 @@ mod tests {
             "ff02::1",
             "0.0.0.0/0",
             "::/0",
+            // Prefixes that hold one, wherever they start.
+            "126.0.0.0/7",
+            "96.0.0.0/3",
+            "128.0.0.0/2",
+            "169.254.255.0/24",
+            "239.255.255.255",
+            "255.255.255.0/24",
+            "0.0.0.0/8",
+            "::/127",
+            "fe00::/7",
+            "febf:ffff::/32",
+            "8000::/1",
         ] {
             assert!(net(s).is_never_blocked(), "{s}");
         }
-        for s in ["192.0.2.1", "10.1.2.3", "2001:db8::1", "198.51.100.0/24"] {
+        for s in [
+            "192.0.2.1",
+            "10.1.2.3",
+            "2001:db8::1",
+            "198.51.100.0/24",
+            "126.0.0.0/8",
+            "128.0.0.0/3",
+            "169.253.0.0/16",
+            "240.0.0.0/5",
+            "255.255.255.254",
+            "0.0.0.1",
+            "::2",
+            "fec0::/10",
+            "fe00::/9",
+        ] {
             assert!(!net(s).is_never_blocked(), "{s}");
         }
     }
