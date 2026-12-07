@@ -547,7 +547,10 @@ struct Edge {
     config: Config,
     firewall: Option<Box<dyn Backend>>,
     mirrors: Vec<Mirror>,
-    lists: Vec<Vec<Net>>,
+    /// Each upstream's list, checked: the merged lists are the same one while a single upstream sends any.
+    lists: Vec<Arc<CheckedLists>>,
+    /// How many prefixes each upstream's list has, as it sent it.
+    list_counts: Vec<usize>,
     list_versions: Vec<String>,
     /// The upstreams' threads, once started.
     lines: Vec<Line>,
@@ -582,7 +585,12 @@ impl Edge {
             let lists = self
                 .merged
                 .get_or_insert_with(|| {
-                    Arc::new(CheckedLists::new(self.lists.iter().flatten().copied()))
+                    let mut sent = self.lists.iter().filter(|l| !l.is_empty());
+                    match (sent.next(), sent.next()) {
+                        (None, _) => Arc::default(),
+                        (Some(one), None) => Arc::clone(one),
+                        _ => Arc::new(CheckedLists::union(self.lists.iter().map(|l| &**l))),
+                    }
                 })
                 .clone();
             (lists, self.list_versions.join(","))
@@ -612,11 +620,12 @@ impl Edge {
         let desired = self.desired();
         self.status.blocks = desired.block.len();
         // Prefixes, as the lists have them; without IPv6, its prefixes aren't loaded.
-        self.status.listed = desired
-            .lists
-            .iter()
-            .filter(|n| self.ipv6 || n.family() == Family::V4)
-            .count();
+        self.status.listed = desired.lists.prefixes(Family::V4)
+            + if self.ipv6 {
+                desired.lists.prefixes(Family::V6)
+            } else {
+                0
+            };
         if let Some(fw) = &mut self.firewall {
             match fw.reconcile(&desired, now) {
                 Ok(()) => {
@@ -670,8 +679,8 @@ impl Edge {
             s.blocks = m.blocks.len();
             s.allows = m.allows.len();
         }
-        for (s, l) in self.status.upstreams.iter_mut().zip(&self.lists) {
-            s.listed = l.len();
+        for (s, l) in self.status.upstreams.iter_mut().zip(&self.list_counts) {
+            s.listed = *l;
         }
         self.status.recent = self
             .mirrors
@@ -922,12 +931,21 @@ impl Edge {
         if self.frozen(i, frames.as_ref().err()) {
             return false;
         }
-        match frames.and_then(|f| wire::assemble_list(f).map_err(|e| e.to_string())) {
-            Ok((version, nets)) => {
-                if let (Some(list), Some(v)) =
-                    (self.lists.get_mut(i), self.list_versions.get_mut(i))
-                {
-                    *list = nets;
+        // Checked as the frames are, then read from them: the prefixes are never all held as such.
+        let checked = frames.and_then(|f| {
+            let (version, count) = wire::check_list(&f).map_err(|e| e.to_string())?;
+            let list = CheckedLists::new(f.iter().flat_map(|l| l.nets.iter()));
+            Ok((version.to_owned(), count, list))
+        });
+        match checked {
+            Ok((version, count, nets)) => {
+                if let (Some(list), Some(n), Some(v)) = (
+                    self.lists.get_mut(i),
+                    self.list_counts.get_mut(i),
+                    self.list_versions.get_mut(i),
+                ) {
+                    *list = Arc::new(nets);
+                    *n = count;
                     v.clone_from(&version);
                     self.lists_dirty = true;
                     self.merged = None;
@@ -1057,10 +1075,14 @@ impl Edge {
                 m
             })
             .collect();
-        let lists: Vec<Vec<Net>> = config
+        let lists: Vec<Arc<CheckedLists>> = config
             .upstreams
             .iter()
             .map(|u| saved.lists.remove(&u.name).unwrap_or_default())
+            .collect();
+        let list_counts = lists
+            .iter()
+            .map(|l| l.prefixes(Family::V4) + l.prefixes(Family::V6))
             .collect();
         // A list saved without its version (or none) is asked for again.
         let list_versions: Vec<String> = config
@@ -1093,6 +1115,7 @@ impl Edge {
             firewall,
             mirrors,
             lists,
+            list_counts,
             list_versions,
             lines: Vec::new(),
             started: Instant::now(),
@@ -1544,7 +1567,8 @@ mod tests {
         assert!(edge.handle(list(&["192.0.2.0/24", "198.51.100.0/24"])));
         assert!(!edge.handle(list(&["192.0.2.0/24", "198.51.100.0/24", "203.0.113.0/24"])));
         assert!(edge.status.upstreams[0].over_limit);
-        assert_eq!(edge.lists[0].len(), 2);
+        assert_eq!(edge.list_counts[0], 2);
+        assert_eq!(edge.lists[0].nets().len(), 2);
     }
 
     #[test]
@@ -1565,7 +1589,7 @@ mod tests {
         wire::encode_list(&mut buf, "v1", &nets);
         assert!(edge.handle(Message::List(0, vec![buf[4..].to_vec()])));
         let lists = edge.desired().lists;
-        assert_eq!(**lists, [net("126.0.0.0/8"), net("2001:db8::/32")]);
+        assert_eq!(lists.nets(), [net("126.0.0.0/8"), net("2001:db8::/32")]);
     }
 
     const REVISION_FOR_TESTS: u16 = barbican_common::edge::REVISION;

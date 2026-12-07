@@ -69,6 +69,10 @@ COPY --from=build-musl --chown=65534:65534 /state/ /
 FROM scratch AS gnu
 COPY --from=build-gnu /rootfs/ /
 COPY --from=build-gnu --chown=65534:65534 /state/ /
+# glibc's allocator raises the size from which it maps an allocation of its own whenever one is freed, and keeps
+# what it frees below that size: the large buffers of a list change would stay resident for good. A fixed threshold
+# hands them back.
+ENV GLIBC_TUNABLES=glibc.malloc.mmap_threshold=131072
 
 FROM ${VARIANT}
 LABEL org.opencontainers.image.source="https://github.com/nikarh/barbican" \

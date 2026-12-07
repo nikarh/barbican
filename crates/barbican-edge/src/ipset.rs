@@ -435,9 +435,9 @@ impl<E: Exec> Backend for Ipset<E> {
                 let fresh = format!("{set}-new");
                 let _ = writeln!(script, "create {fresh} {}", Kind::List.create(family));
                 let _ = writeln!(script, "flush {fresh}");
-                for net in desired.lists.iter().filter(|n| n.family() == family) {
+                desired.lists.for_each_prefix(family, |net| {
                     let _ = writeln!(script, "add {fresh} {net}");
-                }
+                });
                 let _ = writeln!(script, "swap {fresh} {set}");
                 let _ = writeln!(script, "destroy {fresh}");
             }

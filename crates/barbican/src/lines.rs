@@ -62,7 +62,7 @@ impl Splitter {
             self.line.clear();
             self.done = false;
         }
-        let Some(end) = bytes.iter().position(|b| *b == b'\n') else {
+        let Some(end) = memchr::memchr(b'\n', bytes) else {
             self.append(bytes);
             *bytes = &[];
             return None;
@@ -96,7 +96,12 @@ impl Splitter {
     /// The line [`Self::next`] or [`Self::finish`] found, without its line break.
     #[must_use]
     pub fn line(&self) -> Cow<'_, str> {
-        String::from_utf8_lossy(&self.line)
+        // Nearly every line is valid: checking that is several times quicker than `from_utf8_lossy`'s scan, which
+        // goes through it in chunks.
+        match std::str::from_utf8(&self.line) {
+            Ok(line) => Cow::Borrowed(line),
+            Err(_) => String::from_utf8_lossy(&self.line),
+        }
     }
 
     /// Its bytes, as they came.

@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO event (ip, hour, rule, source, what, count)\n         SELECT r.value ->> 0, r.value ->> 1, r.value ->> 2, r.value ->> 3, r.value ->> 4, r.value ->> 5\n         FROM json_each(?) AS r WHERE true\n         ON CONFLICT (ip, hour, rule, source, what) DO UPDATE SET count = count + excluded.count",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": []
+  },
+  "hash": "58d0c855c6a15d7f95ef5e343825043304f5419b76d29aa7899ce34a114ad4a9"
+}

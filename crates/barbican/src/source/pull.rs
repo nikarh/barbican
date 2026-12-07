@@ -146,7 +146,7 @@ pub async fn run(mut feeder: Feeder, store: impl Store) {
                     }
                 }
                 start = to;
-                feeder.cursor(to.to_string()).await;
+                feeder.cursor(to).await;
             }
             Err(e) => {
                 feeder.failed(&e);

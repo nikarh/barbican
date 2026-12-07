@@ -978,8 +978,7 @@ impl<R: Runner> Firewall<R> {
         let holds = |version: &str, lists: &CheckedLists| {
             mark == Some(loaded_mark(version, ipv6))
                 && has.iter().all(|(family, has)| {
-                    *has == ((ipv6 || *family == Family::V4)
-                        && lists.iter().any(|n| n.family() == *family))
+                    *has == ((ipv6 || *family == Family::V4) && lists.has(*family))
                 })
         };
         self.lists = match self.lists.take() {
@@ -2380,7 +2379,7 @@ mod tests {
             Err(_) => generate(320_000),
         };
         let nets = CheckedLists::new(nets);
-        let mut changed = nets.to_vec();
+        let mut changed = nets.nets();
         // A later version: every 100th prefix gone, another every 100th added.
         let mut i = 0;
         changed.retain(|_| {
@@ -2388,7 +2387,8 @@ mod tests {
             i % 100 != 0
         });
         changed.extend(
-            nets.iter()
+            nets.nets()
+                .iter()
                 .step_by(100)
                 .map(|n| Net::prefix(n.addr(), n.prefix_len().saturating_sub(1))),
         );
@@ -2426,11 +2426,11 @@ mod tests {
                 "{} prefixes ({} IPv4) -> {} IPv4 + {} IPv6 ranges in {ranges_took:?}; \
              a version with {} prefixes: {} ranges, +{} -{} in {diff_took:?}; \
              the transaction loading the IPv4 ranges: {} KiB in {batch_took:?}\n",
-                nets.len(),
-                nets.iter().filter(|n| n.family() == Family::V4).count(),
+                nets.prefixes(Family::V4) + nets.prefixes(Family::V6),
+                nets.prefixes(Family::V4),
                 v4.len(),
                 v6.len(),
-                changed.len(),
+                changed.prefixes(Family::V4) + changed.prefixes(Family::V6),
                 (v4.len() + add.len()).saturating_sub(remove.len()),
                 add.len(),
                 remove.len(),

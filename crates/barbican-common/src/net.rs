@@ -373,19 +373,27 @@ pub fn aggregate_iter(nets: impl IntoIterator<Item = Net>) -> Vec<Net> {
     }
     let v4 = merged(v4, |x: u32| x.checked_add(1));
     let v6 = merged(v6, |x: u128| x.checked_add(1));
-    let mut out = Vec::with_capacity(v4.len() + v6.len());
+    // Counted first, so that the prefixes take what they need and no more (growing a vector of hundreds of thousands
+    // would hold up to twice that for a moment, and keep up to twice).
+    let mut count = 0;
+    for &(first, last) in &v4 {
+        split4(first, last, &mut |_| count += 1);
+    }
+    for &(first, last) in &v6 {
+        split6(first, last, &mut |_| count += 1);
+    }
+    let mut out = Vec::with_capacity(count);
     for (first, last) in v4 {
-        split4(first, last, &mut out);
+        split4(first, last, &mut |n| out.push(n));
     }
     for (first, last) in v6 {
-        split6(first, last, &mut out);
+        split6(first, last, &mut |n| out.push(n));
     }
-    out.shrink_to_fit();
     out
 }
 
 /// The fewest prefixes covering `first..=last`.
-fn split4(mut first: u32, last: u32, out: &mut Vec<Net>) {
+fn split4(mut first: u32, last: u32, out: &mut impl FnMut(Net)) {
     loop {
         let align = if first == 0 {
             32
@@ -396,7 +404,7 @@ fn split4(mut first: u32, last: u32, out: &mut Vec<Net>) {
         let fit = span.ilog2();
         let bits = align.min(fit);
         let len = u8::try_from(32 - bits).unwrap_or(0);
-        out.push(Net(IpNet::V4(Ipv4Net::new_assert(
+        out(Net(IpNet::V4(Ipv4Net::new_assert(
             std::net::Ipv4Addr::from(first),
             len,
         ))));
@@ -408,7 +416,7 @@ fn split4(mut first: u32, last: u32, out: &mut Vec<Net>) {
     }
 }
 
-fn split6(mut first: u128, last: u128, out: &mut Vec<Net>) {
+fn split6(mut first: u128, last: u128, out: &mut impl FnMut(Net)) {
     loop {
         let align = if first == 0 {
             128
@@ -423,7 +431,7 @@ fn split6(mut first: u128, last: u128, out: &mut Vec<Net>) {
         };
         let bits = align.min(fit);
         let len = u8::try_from(128 - bits).unwrap_or(0);
-        out.push(Net(IpNet::V6(ipnet::Ipv6Net::new_assert(
+        out(Net(IpNet::V6(ipnet::Ipv6Net::new_assert(
             std::net::Ipv6Addr::from(first),
             len,
         ))));
@@ -705,69 +713,94 @@ fn rejoined<T: Copy + Ord + num::Bound>(mut all: Vec<(T, T)>) -> Vec<(T, T)> {
     out
 }
 
-/// The prefixes the lists block: without any that is never blocked ([`Net::is_never_blocked`], left out as a
-/// whole), merged as [`aggregate`] merges them (IPv4 first, then IPv6, each in address order and without
-/// overlaps). Made only that way, so that what takes them can count on both. Merging adds no address, so no merged
-/// prefix holds one that is never blocked either.
+/// What the lists block: their prefixes without any that is never blocked ([`Net::is_never_blocked`], left out as a
+/// whole), as ranges ([`ranges`]: IPv4 apart from IPv6, each in address order, without overlaps, touching ones
+/// joined). Made only that way, so that what takes them can count on it. Joining adds no address, so no range holds
+/// one that is never blocked either.
+///
+/// Ranges rather than prefixes: what an nftables interval set holds, and an IPv4 range takes 8 bytes where a prefix
+/// takes 18, with fewer ranges than prefixes.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct CheckedLists(Vec<Net>);
+pub struct CheckedLists(Ranges);
 
 impl CheckedLists {
     #[must_use]
     pub fn new(nets: impl IntoIterator<Item = Net>) -> Self {
-        Self(aggregate_iter(
-            nets.into_iter().filter(|n| !n.is_never_blocked()),
-        ))
+        Self(ranges(nets.into_iter().filter(|n| !n.is_never_blocked())))
     }
 
-    /// A family's ranges, as [`ranges`] makes them, in one pass and without holding them.
+    /// The addresses any of these lists hold.
     #[must_use]
-    pub fn ranges<T: num::Bound>(&self) -> Joined<T, impl Iterator<Item = Net> + '_> {
-        Joined {
-            nets: self.0.iter().copied(),
-            next: None,
+    pub fn union<'a>(lists: impl IntoIterator<Item = &'a Self> + Clone) -> Self {
+        let mut v4 = Vec::with_capacity(lists.clone().into_iter().map(|l| l.0.v4.len()).sum());
+        let mut v6 = Vec::new();
+        for list in lists {
+            v4.extend_from_slice(&list.0.v4);
+            v6.extend_from_slice(&list.0.v6);
         }
+        Self(Ranges {
+            v4: rejoined(v4),
+            v6: rejoined(v6),
+        })
     }
-}
 
-impl std::ops::Deref for CheckedLists {
-    type Target = [Net];
-
-    fn deref(&self) -> &[Net] {
-        &self.0
+    /// A family's ranges.
+    pub fn ranges<T: num::Bound>(&self) -> impl Iterator<Item = (T, T)> + '_ {
+        T::of_ranges(&self.0).iter().copied()
     }
-}
 
-/// See [`CheckedLists::ranges`]: prefixes in address order, joined as they come. Prefixes of the other family are
-/// skipped.
-pub struct Joined<T, I> {
-    nets: I,
-    next: Option<(T, T)>,
-}
-
-impl<T: num::Bound, I: Iterator<Item = Net>> Joined<T, I> {
-    fn read(&mut self) -> Option<(T, T)> {
-        self.nets.by_ref().find_map(|n| T::of(&n))
+    /// Ranges, of both families.
+    #[must_use]
+    pub fn len(&self) -> usize {
+        self.0.len()
     }
-}
 
-impl<T: num::Bound, I: Iterator<Item = Net>> Iterator for Joined<T, I> {
-    type Item = (T, T);
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
 
-    fn next(&mut self) -> Option<(T, T)> {
-        let mut range = match self.next.take() {
-            Some(r) => r,
-            None => self.read()?,
-        };
-        while let Some(next) = self.read() {
-            if range.1.after().is_none_or(|after| next.0 <= after) {
-                range.1 = range.1.max(next.1);
-            } else {
-                self.next = Some(next);
-                break;
+    /// A family's addresses as the fewest prefixes, in address order, each handed to `each`.
+    pub fn for_each_prefix(&self, family: Family, mut each: impl FnMut(Net)) {
+        match family {
+            Family::V4 => {
+                for &(first, last) in &self.0.v4 {
+                    split4(first, last, &mut each);
+                }
+            }
+            Family::V6 => {
+                for &(first, last) in &self.0.v6 {
+                    split6(first, last, &mut each);
+                }
             }
         }
-        Some(range)
+    }
+
+    /// Whether they hold addresses of the family.
+    #[must_use]
+    pub fn has(&self, family: Family) -> bool {
+        match family {
+            Family::V4 => !self.0.v4.is_empty(),
+            Family::V6 => !self.0.v6.is_empty(),
+        }
+    }
+
+    /// Every prefix, IPv4 first (see [`Self::for_each_prefix`]).
+    #[must_use]
+    pub fn nets(&self) -> Vec<Net> {
+        let mut out = Vec::with_capacity(self.prefixes(Family::V4) + self.prefixes(Family::V6));
+        for family in [Family::V4, Family::V6] {
+            self.for_each_prefix(family, |n| out.push(n));
+        }
+        out
+    }
+
+    /// How many prefixes [`Self::for_each_prefix`] hands out for a family.
+    #[must_use]
+    pub fn prefixes(&self, family: Family) -> usize {
+        let mut count = 0;
+        self.for_each_prefix(family, |_| count += 1);
+        count
     }
 }
 
@@ -775,9 +808,11 @@ pub mod num {
     use super::{IpNet, Net};
 
     /// An address as a number, of one family.
-    pub trait Bound: Copy + Ord {
+    pub trait Bound: Copy + Ord + 'static {
         /// The next address: none after the top.
         fn after(self) -> Option<Self>;
+        /// The ranges of this family.
+        fn of_ranges(ranges: &super::Ranges) -> &[(Self, Self)];
         /// The first and last address of a prefix of this family.
         fn of(net: &Net) -> Option<(Self, Self)>;
     }
@@ -785,6 +820,10 @@ pub mod num {
     impl Bound for u32 {
         fn after(self) -> Option<Self> {
             self.checked_add(1)
+        }
+
+        fn of_ranges(ranges: &super::Ranges) -> &[(Self, Self)] {
+            &ranges.v4
         }
 
         fn of(net: &Net) -> Option<(Self, Self)> {
@@ -798,6 +837,10 @@ pub mod num {
     impl Bound for u128 {
         fn after(self) -> Option<Self> {
             self.checked_add(1)
+        }
+
+        fn of_ranges(ranges: &super::Ranges) -> &[(Self, Self)] {
+            &ranges.v6
         }
 
         fn of(net: &Net) -> Option<(Self, Self)> {
@@ -847,12 +890,17 @@ mod tests {
             }
             let merged = CheckedLists::new(nets.iter().copied());
             assert!(
-                merged.iter().all(|n| !n.is_never_blocked()),
+                merged.nets().iter().all(|n| !n.is_never_blocked()),
                 "{nets:?} -> {merged:?}"
             );
-            // The same addresses as the prefixes that aren't never blocked.
+            // Lists made of each half, put together, are the lists of the whole.
+            let (a, b) = nets.split_at(nets.len() / 2);
+            let halves = [CheckedLists::new(a.to_vec()), CheckedLists::new(b.to_vec())];
+            assert_eq!(CheckedLists::union(&halves), merged, "{nets:?}");
+            // The same addresses as the prefixes that aren't never blocked, as the fewest prefixes.
             nets.retain(|n| !n.is_never_blocked());
-            assert_eq!(ranges(merged.iter().copied()), ranges(nets));
+            assert_eq!(merged.nets(), aggregate(&nets), "{nets:?}");
+            assert_eq!(ranges(merged.nets()), ranges(nets));
         }
     }
 
@@ -895,7 +943,7 @@ mod tests {
             let theirs: Vec<Net> = IpNet::aggregate(&inner).into_iter().map(Net).collect();
             assert_eq!(aggregate(&nets), theirs, "round {round}");
             let merged = CheckedLists::new(nets.iter().copied());
-            let all = ranges(merged.iter().copied());
+            let all = ranges(merged.nets());
             let v4: Vec<(u32, u32)> = merged.ranges().collect();
             let v6: Vec<(u128, u128)> = merged.ranges().collect();
             assert_eq!((v4, v6), (all.v4, all.v6), "round {round}");
