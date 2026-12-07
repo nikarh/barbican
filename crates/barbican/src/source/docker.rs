@@ -110,8 +110,9 @@ async fn refused(container: &str, what: &str, response: hyper::Response<Body>) -
 /// Splits Docker's multiplexed stream (8-byte headers: stream, 3 zero bytes, big-endian length) into payloads.
 #[derive(Default)]
 struct Demux {
-    /// The header being read (8 bytes: the stream, and the payload's length).
-    header: Vec<u8>,
+    /// The header being read (the stream, and the payload's length), `filled` bytes of it so far.
+    header: [u8; 8],
+    filled: usize,
     /// What is left of the payload being read.
     remaining: usize,
 }
@@ -122,12 +123,16 @@ impl Demux {
     fn push<'a>(&mut self, mut data: &'a [u8], mut each: impl FnMut(&'a [u8])) {
         while !data.is_empty() {
             if self.remaining == 0 {
-                let (part, rest) = data.split_at((8 - self.header.len()).min(data.len()));
-                self.header.extend_from_slice(part);
+                let (part, rest) = data.split_at((8 - self.filled).min(data.len()));
+                if let Some(to) = self.header.get_mut(self.filled..self.filled + part.len()) {
+                    to.copy_from_slice(part);
+                }
+                self.filled += part.len();
                 data = rest;
-                if let Ok([_, _, _, _, size @ ..]) = <[u8; 8]>::try_from(self.header.as_slice()) {
+                if self.filled == 8 {
+                    let [_, _, _, _, size @ ..] = self.header;
                     self.remaining = u32::from_be_bytes(size) as usize;
-                    self.header.clear();
+                    self.filled = 0;
                 }
                 continue;
             }
@@ -139,32 +144,63 @@ impl Demux {
     }
 }
 
-/// `since` for the logs request: the saved cursor, or the last hour on the first start.
-fn since(cursor: Option<&str>) -> String {
+/// Where a container's log was read up to: the time of its last line, in seconds and nanoseconds. Saved as Docker's
+/// `since` takes it (`<seconds>.<nanoseconds>`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+struct Cursor {
+    secs: i64,
+    nanos: u32,
+}
+
+impl std::fmt::Display for Cursor {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}.{:09}", self.secs, self.nanos)
+    }
+}
+
+impl Cursor {
+    /// Of a line's RFC 3339 time.
+    fn of(time: &str) -> Option<Self> {
+        let secs = crate::time::rfc3339(time)?;
+        let mut nanos = 0;
+        let mut digits = 0;
+        if let Some((_, fraction)) = time.split_once('.') {
+            for b in fraction.bytes().take_while(u8::is_ascii_digit).take(9) {
+                nanos = nanos * 10 + u32::from(b - b'0');
+                digits += 1;
+            }
+        }
+        Some(Self {
+            secs,
+            nanos: nanos * 10u32.pow(9 - digits),
+        })
+    }
+
+    /// As it was saved.
+    fn parse(saved: &str) -> Option<Self> {
+        let (secs, nanos) = saved.split_once('.').unwrap_or((saved, "0"));
+        Some(Self {
+            secs: secs.parse().ok()?,
+            nanos: nanos.parse().ok().filter(|n| *n < 1_000_000_000)?,
+        })
+    }
+}
+
+/// `since` for the logs request: the cursor, or the last hour on the first start.
+fn since(cursor: Option<Cursor>) -> String {
     match cursor {
-        Some(c) => c.to_owned(),
+        Some(c) => c.to_string(),
         None => (crate::app::now() - 3_600).to_string(),
     }
 }
 
-/// The cursor of a line's RFC 3339 time: seconds and nanoseconds, as Docker's `since` takes it.
-fn cursor_of(time: &str) -> Option<String> {
-    let secs = crate::time::rfc3339(time)?;
-    let nanos = time
-        .split_once('.')
-        .map(|(_, rest)| {
-            rest.chars()
-                .take_while(char::is_ascii_digit)
-                .take(9)
-                .collect::<String>()
-        })
-        .unwrap_or_default();
-    Some(format!("{secs}.{nanos:0<9}"))
-}
-
 pub async fn run(mut feeder: Feeder, socket: PathBuf, container: String) {
     let mut backoff = Backoff::default();
-    let mut cursor = feeder.saved_cursor().await;
+    let mut cursor = feeder
+        .saved_cursor()
+        .await
+        .as_deref()
+        .and_then(Cursor::parse);
     loop {
         match follow(&mut feeder, &socket, &container, &mut cursor, &mut backoff).await {
             Ok(true) => return,
@@ -181,12 +217,12 @@ async fn follow(
     feeder: &mut Feeder,
     socket: &Path,
     container: &str,
-    cursor: &mut Option<String>,
+    cursor: &mut Option<Cursor>,
     backoff: &mut Backoff,
 ) -> Result<bool, Error> {
     let path = format!(
         "/containers/{container}/logs?follow=1&stdout=1&stderr=1&timestamps=1&since={}",
-        since(cursor.as_deref())
+        since(*cursor)
     );
     let response = get(socket, &path).await?;
     if !response.status().is_success() {
@@ -200,8 +236,10 @@ async fn follow(
     let mut body = response.into_body();
     let mut demux = Demux::default();
     let mut split = crate::lines::Splitter::new(feeder.max_line());
-    // The lines of what was received, `None` for one too long: no more than one frame's worth.
-    let mut lines: Vec<Option<String>> = Vec::new();
+    // The lines of what was received, one after another in `text`: where each ends, `None` for one too long. No more
+    // than one frame's worth, and kept from frame to frame, so that a line takes no allocation of its own.
+    let mut text = String::new();
+    let mut ends: Vec<Option<usize>> = Vec::new();
     loop {
         let frame = match tokio::time::timeout(Duration::from_secs(3_600), body.frame()).await {
             // Nothing logged for an hour: reconnect, in case the container was replaced quietly.
@@ -216,38 +254,42 @@ async fn follow(
             continue;
         };
         backoff.reset();
+        text.clear();
+        ends.clear();
         let mut take = |mut piece: &[u8]| {
             while let Some(ended) = split.next(&mut piece) {
-                lines.push((ended == crate::lines::Ended::Line).then(|| split.line().into_owned()));
+                ends.push((ended == crate::lines::Ended::Line).then(|| {
+                    text.push_str(&split.line());
+                    text.len()
+                }));
             }
         };
         match framing {
             Framing::Raw => take(data),
             Framing::Multiplexed => demux.push(data, take),
         }
-        for line in lines.drain(..) {
-            let Some(line) = line else {
+        let mut start = 0;
+        for end in &ends {
+            let Some(end) = *end else {
                 feeder.too_long();
                 continue;
             };
+            let line = text.get(start..end).unwrap_or_default();
+            start = end;
             let Some((time, message)) = line.split_once(' ') else {
                 continue;
             };
-            let Some(new_cursor) = cursor_of(time) else {
+            let Some(new_cursor) = Cursor::of(time) else {
                 continue;
             };
             // `since` is inclusive: the line the cursor points at comes again.
-            if cursor
-                .as_deref()
-                .is_some_and(|c| c.len() == new_cursor.len() && c >= new_cursor.as_str())
-            {
+            if cursor.is_some_and(|c| c >= new_cursor) {
                 continue;
             }
-            let at = crate::time::rfc3339(time).unwrap_or_else(crate::app::now);
-            if !feeder.line(message, at).await {
+            if !feeder.line(message, new_cursor.secs).await {
                 return Ok(true);
             }
-            *cursor = Some(new_cursor.clone());
+            *cursor = Some(new_cursor);
             feeder.cursor(new_cursor).await;
         }
     }
@@ -421,7 +463,7 @@ mod tests {
             demux.push(piece, |p| out.extend_from_slice(p));
         }
         assert_eq!(out, b"first\nsecond\n");
-        assert_eq!((demux.header.len(), demux.remaining), (0, 0));
+        assert_eq!((demux.filled, demux.remaining), (0, 0));
     }
 
     #[test]
@@ -439,15 +481,34 @@ mod tests {
 
     #[test]
     fn cursors() {
+        let of = |time| Cursor::of(time).map(|c| c.to_string());
         assert_eq!(
-            cursor_of("2026-11-10T15:42:51.995856621Z").as_deref(),
+            of("2026-11-10T15:42:51.995856621Z").as_deref(),
             Some("1794325371.995856621")
         );
         assert_eq!(
-            cursor_of("2026-11-10T15:42:51.5Z").as_deref(),
+            of("2026-11-10T15:42:51.5Z").as_deref(),
             Some("1794325371.500000000")
         );
-        assert_eq!(cursor_of("nope"), None);
-        assert_eq!(since(Some("1794325371.5")), "1794325371.5");
+        assert_eq!(
+            of("2026-11-10T15:42:51Z").as_deref(),
+            Some("1794325371.000000000")
+        );
+        assert_eq!(of("nope"), None);
+        // Saved by this version or an earlier one (the same text), and read back.
+        assert_eq!(
+            Cursor::parse("1794325371.995856621")
+                .map(|c| c.to_string())
+                .as_deref(),
+            Some("1794325371.995856621")
+        );
+        assert_eq!(
+            since(Cursor::parse("1794325371.500000000")),
+            "1794325371.500000000"
+        );
+        assert_eq!(Cursor::parse("x"), None);
+        // In time order, as the text compared before.
+        assert!(Cursor::of("2026-11-10T15:42:51.5Z") > Cursor::of("2026-11-10T15:42:51.123Z"));
+        assert!(Cursor::of("2026-11-10T15:42:52Z") > Cursor::of("2026-11-10T15:42:51.999Z"));
     }
 }

@@ -1,6 +1,7 @@
 //! Log sources: where lines come from. Each runs on its own, reconnecting (with a growing pause) when its input
 //! goes away, and continues where it stopped after a restart of the hub.
 
+use std::fmt::Write as _;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -157,10 +158,13 @@ impl Feeder {
             .flatten()
     }
 
-    /// Remembers where reading got to; saved every few seconds (and by [`Self::flush_cursor`]).
-    pub async fn cursor(&mut self, position: String) {
+    /// Remembers where reading got to; saved every few seconds (and by [`Self::flush_cursor`]). Written over the
+    /// text kept, so that a line read doesn't allocate one.
+    pub async fn cursor(&mut self, position: impl std::fmt::Display + Send) {
         if let Ok(mut cursor) = self.cursor.lock() {
-            *cursor = Some(position);
+            let text = cursor.get_or_insert_with(String::new);
+            text.clear();
+            let _ = write!(text, "{position}");
         }
         if self.cursor_at.elapsed() >= CURSOR_EVERY {
             self.flush_cursor().await;

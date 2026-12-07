@@ -103,7 +103,7 @@ pub async fn run(
                 }
                 if let Some(n) = nanos {
                     last = Some(n);
-                    feeder.cursor(n.to_string()).await;
+                    feeder.cursor(n).await;
                 }
             }
         }
