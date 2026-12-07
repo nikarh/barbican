@@ -143,11 +143,34 @@ enum Transport {
     Unix(UnixStream),
 }
 
+/// Appends what arrived to `incoming`, of which `taken` bytes were taken.
+fn push(incoming: &mut Vec<u8>, taken: &mut usize, bytes: &[u8]) -> Result<(), String> {
+    if incoming.len() - *taken > wire::MAX_FRAME * 4 {
+        return Err("the hub sends faster than this edge takes it in".to_owned());
+    }
+    // What was taken goes, before the buffer would grow for it.
+    if *taken > 0 && incoming.len() + bytes.len() > incoming.capacity() {
+        incoming.drain(..*taken);
+        *taken = 0;
+    }
+    incoming.extend_from_slice(bytes);
+    Ok(())
+}
+
+/// What one read takes at most.
+const CHUNK: usize = 64 * 1024;
+/// What `incoming` keeps of its capacity once it is empty.
+const KEPT: usize = 256 * 1024;
+
 /// One connection to a hub.
 pub struct Link {
     transport: Transport,
-    /// What arrived and isn't a whole frame yet, or wasn't taken yet.
+    /// What arrived and isn't a whole frame yet, or wasn't taken yet: from `taken` on.
     incoming: Vec<u8>,
+    /// How much of `incoming` was taken: frames are taken from the front without moving the rest each time.
+    taken: usize,
+    /// What a read goes into, kept from one to the next.
+    chunk: Vec<u8>,
     /// The hub closed the connection: once the frames before are taken, there is nothing more.
     closed: bool,
 }
@@ -238,6 +261,8 @@ fn connect_unix(path: &Path, uid: u32) -> Result<Link, String> {
     Ok(Link {
         transport: Transport::Unix(stream),
         incoming: Vec::new(),
+        taken: 0,
+        chunk: Vec::new(),
         closed: false,
     })
 }
@@ -271,6 +296,8 @@ fn connect_tls(host: &str, port: u16, config: &Arc<ClientConfig>) -> Result<Link
                 tcp,
             },
             incoming: Vec::new(),
+            taken: 0,
+            chunk: Vec::new(),
             closed: false,
         };
         // Anything that came with the handshake's last records.
@@ -302,14 +329,23 @@ impl Link {
 
     /// The next whole frame that arrived (its type and payload), if any.
     pub fn next_frame(&mut self) -> Result<Option<Vec<u8>>, String> {
-        let Some(n) = wire::complete(&self.incoming).map_err(|e| e.to_string())? else {
+        let rest = self.incoming.get(self.taken..).unwrap_or_default();
+        let Some(n) = wire::complete(rest).map_err(|e| e.to_string())? else {
             if self.closed {
                 return Err("the hub closed the connection".to_owned());
             }
             return Ok(None);
         };
-        let frame = self.incoming.get(4..n).unwrap_or_default().to_vec();
-        self.incoming.drain(..n);
+        let frame = rest.get(4..n).unwrap_or_default().to_vec();
+        self.taken += n;
+        if self.taken == self.incoming.len() {
+            self.incoming.clear();
+            self.taken = 0;
+            // A list's frames come in a burst of megabytes: not kept for the bans that come after.
+            if self.incoming.capacity() > KEPT {
+                self.incoming.shrink_to(KEPT);
+            }
+        }
         Ok(Some(frame))
     }
 
@@ -349,13 +385,19 @@ impl Link {
             Transport::Tls { tls, tcp } => (tls, tcp),
             Transport::Unix(stream) => {
                 // Once: poll said there is something, a second read could wait.
-                let mut chunk = vec![0u8; 64 * 1024];
-                return match stream.read(&mut chunk) {
+                let mut chunk = std::mem::take(&mut self.chunk);
+                chunk.resize(CHUNK, 0);
+                let read = stream.read(&mut chunk);
+                let result = match read {
                     Ok(0) => {
                         self.closed = true;
                         Ok(())
                     }
-                    Ok(n) => self.push(chunk.get(..n).unwrap_or_default()),
+                    Ok(n) => push(
+                        &mut self.incoming,
+                        &mut self.taken,
+                        chunk.get(..n).unwrap_or_default(),
+                    ),
                     Err(e)
                         if e.kind() == ErrorKind::WouldBlock
                             || e.kind() == ErrorKind::Interrupted =>
@@ -364,6 +406,8 @@ impl Link {
                     }
                     Err(e) => Err(e.to_string()),
                 };
+                self.chunk = chunk;
+                return result;
             }
         };
         match tls.read_tls(tcp) {
@@ -383,30 +427,23 @@ impl Link {
         self.take_plaintext()
     }
 
-    fn push(&mut self, bytes: &[u8]) -> Result<(), String> {
-        if self.incoming.len() > wire::MAX_FRAME * 4 {
-            return Err("the hub sends faster than this edge takes it in".to_owned());
-        }
-        self.incoming.extend_from_slice(bytes);
-        Ok(())
-    }
-
     /// Moves what TLS decrypted to `incoming`.
     fn take_plaintext(&mut self) -> Result<(), String> {
-        let Transport::Tls { tls, .. } = &mut self.transport else {
+        let Self {
+            transport,
+            incoming,
+            taken,
+            chunk,
+            ..
+        } = self;
+        let Transport::Tls { tls, .. } = transport else {
             return Ok(());
         };
-        let mut chunk = vec![0u8; 64 * 1024];
+        chunk.resize(CHUNK, 0);
         loop {
-            match tls.reader().read(&mut chunk) {
+            match tls.reader().read(chunk) {
                 Ok(0) => return Ok(()),
-                Ok(n) => {
-                    if self.incoming.len() > wire::MAX_FRAME * 4 {
-                        return Err("the hub sends faster than this edge takes it in".to_owned());
-                    }
-                    self.incoming
-                        .extend_from_slice(chunk.get(..n).unwrap_or_default());
-                }
+                Ok(n) => push(incoming, taken, chunk.get(..n).unwrap_or_default())?,
                 Err(e) if e.kind() == ErrorKind::WouldBlock => return Ok(()),
                 Err(e) => return Err(e.to_string()),
             }
@@ -458,6 +495,56 @@ mod tests {
             Client::unix("unix:///run/b/edge.sock", 65_534).unwrap(),
             Client::Unix { uid: 65_534, .. }
         ));
+    }
+
+    /// Frames come out whole and in order however the bytes arrive: many at once, or split across reads.
+    #[test]
+    fn frames_however_they_arrive() {
+        let (ours, mut hub) = UnixStream::pair().unwrap();
+        let (wake, _waker) = UnixStream::pair().unwrap();
+        let mut link = Link {
+            transport: Transport::Unix(ours),
+            incoming: Vec::new(),
+            taken: 0,
+            chunk: Vec::new(),
+            closed: false,
+        };
+        let mut bytes = Vec::new();
+        for i in 0..60u32 {
+            let nets: Vec<_> = (0..i * 97)
+                .map(|n| format!("10.{}.{}.0/24", n / 256, n % 256).parse().unwrap())
+                .collect();
+            wire::encode_list(&mut bytes, &format!("v{i}"), &nets);
+            wire::encode_ping(&mut bytes);
+        }
+        // The frames, as the hub sent them.
+        let mut sent = Vec::new();
+        let mut rest = bytes.as_slice();
+        while let Some(n) = wire::complete(rest).unwrap() {
+            sent.push(rest.get(4..n).unwrap().to_vec());
+            rest = rest.get(n..).unwrap();
+        }
+        // Written in odd pieces from another thread, while this one reads.
+        let writer = std::thread::spawn(move || {
+            for piece in bytes.chunks(70_001) {
+                hub.write_all(piece).unwrap();
+            }
+            hub
+        });
+        let deadline = std::time::Instant::now() + Duration::from_secs(20);
+        let mut got = Vec::new();
+        while got.len() < sent.len() && std::time::Instant::now() < deadline {
+            link.wait(&wake, Duration::from_millis(50)).unwrap();
+            while let Some(frame) = link.next_frame().unwrap() {
+                got.push(frame);
+            }
+        }
+        drop(writer.join().unwrap());
+        assert_eq!(got.len(), sent.len());
+        assert_eq!(got, sent);
+        // Nothing kept of the burst but a little room.
+        assert_eq!(link.incoming.len(), 0);
+        assert!(link.incoming.capacity() <= KEPT);
     }
 
     /// Only a socket made by the hub's user is spoken to; the frames pass both ways otherwise.
