@@ -22,7 +22,8 @@ import { countryName, DURATIONS, flag, lengthInWords, parseLength } from '../lib
 export function Country({ code, name = false }: { code: string | null; name?: boolean }) {
   return (
     <Tooltip label={countryName(code)} disabled={name} openDelay={300}>
-      <span>
+      {/* The flag and the code (or the name) never apart, whatever the column's width. */}
+      <span style={{ whiteSpace: 'nowrap' }}>
         <span aria-hidden="true">{flag(code)}</span> {name ? countryName(code) : (code ?? '—')}
       </span>
     </Tooltip>
