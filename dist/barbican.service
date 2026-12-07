@@ -14,6 +14,10 @@ NotifyAccess=main
 # Settings are in /etc/barbican/config.toml: change them there, then restart.
 ExecStart=/usr/bin/barbican
 Restart=on-failure
+# glibc's allocator raises the size from which it maps an allocation of its own whenever one is freed, and keeps
+# what it frees below that size: the large buffers of a list change would stay resident for good. A fixed threshold
+# hands them back (musl and mimalloc builds ignore it).
+Environment=GLIBC_TUNABLES=glibc.malloc.mmap_threshold=131072
 RestartSec=2s
 
 # Its own user, made up by systemd, without any capability: it never changes the firewall.

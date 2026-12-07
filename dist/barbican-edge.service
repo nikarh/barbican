@@ -19,6 +19,10 @@ LoadCredential=edge.conf:/etc/barbican/edge.conf
 ExecStartPre=/usr/bin/barbican-edge --config %d/edge.conf restore
 ExecStart=/usr/bin/barbican-edge --config %d/edge.conf
 Restart=always
+# glibc's allocator raises the size from which it maps an allocation of its own whenever one is freed, and keeps
+# what it frees below that size: the large buffers of a list change would stay resident for good. A fixed threshold
+# hands them back (musl and mimalloc builds ignore it).
+Environment=GLIBC_TUNABLES=glibc.malloc.mmap_threshold=131072
 RestartSec=2s
 
 # Its own user, made up by systemd, with one capability: changing the firewall (nftables).

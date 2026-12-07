@@ -14,7 +14,7 @@ Releases are tagged `X.Y.Z`, `X.Y` and `latest`; the newest build of `main` is `
 | `latest`, `X.Y.Z`, `X.Y`, `main` | The hub linked against glibc, with glibc's loader and the four libraries it needs (from Debian), and Debian's record of the `libc6` package they are from, so scanners match them against Debian's advisories; about 20 MB. The one to use |
 | `latest-musl`, `X.Y.Z-musl`, `X.Y-musl`, `main-musl` | The static musl binary alone, with mimalloc for its memory allocator, about 16 MB |
 
-The musl build links [mimalloc](https://github.com/microsoft/mimalloc) in place of musl's allocator, which is slow and keeps the memory the hub frees; the hub, SQLite and the TLS library all allocate with it. It runs with mimalloc's defaults, which can be changed with its [environment variables](https://microsoft.github.io/mimalloc/environment.html) (for example `MIMALLOC_PURGE_DELAY=0` hands freed memory back at once). The glibc build uses glibc's allocator.
+The musl build links [mimalloc](https://github.com/microsoft/mimalloc) in place of musl's allocator, which is slow and keeps the memory the hub frees; the hub, SQLite and the TLS library all allocate with it. It runs with mimalloc's defaults, which can be changed with its [environment variables](https://microsoft.github.io/mimalloc/environment.html) (for example `MIMALLOC_PURGE_DELAY=0` hands freed memory back at once). The glibc build uses glibc's allocator, with `GLIBC_TUNABLES=glibc.malloc.mmap_threshold=131072` set in the image: by default glibc keeps the large buffers the hub frees after a list or country change (tens of MB), and with a fixed threshold it hands them back. Setting `GLIBC_TUNABLES` on the container replaces it.
 
 ## The hub
 
