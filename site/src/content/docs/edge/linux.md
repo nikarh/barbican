@@ -50,4 +50,5 @@ The hub's **Settings → Edges** shows it once it connects.
 - At boot it starts before the network is configured (`network-pre.target`) and before Docker, and puts its [saved state](/edge/configuration/#saved-state) back (`barbican-edge restore`) before it counts as started: the blocks hold while no hub is reachable yet, and before a hub in a container is running.
 - It saves the state when it stops and every `persist_interval` seconds (60 in the packaged file).
 - It runs as a user made up by systemd, with one capability, `CAP_NET_ADMIN`, and the file system read-only but for its state and status directories. It restarts after a failure for as long as it takes; the blocks stay in place meanwhile.
+- It sets `GLIBC_TUNABLES=glibc.malloc.mmap_threshold=131072`: otherwise glibc keeps the large buffers freed after a list change (tens of MB with large lists) instead of handing them back. The static (musl) build ignores it.
 - An upgrade restarts a running edge. Removing the package stops it and, if it ever ran, removes its table (`barbican-edge remove`); its state in `/var/lib/barbican-edge` stays.
