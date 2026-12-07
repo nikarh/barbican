@@ -492,17 +492,35 @@ function SourceDialog({
           )}
         </Section>
       ) : (
-        <Section title="Lists">
-          {source.items.map((item) => {
-            const f = now.get(item.key)
-            const u = uses.get(item.key) ?? 'off'
-            return (
-              <Row
-                key={item.key}
-                title={f?.def.name ?? item.name}
-                sub={`${item.description}${f === undefined && item.suggested !== 'off' ? ' · suggested' : ''}`}
-                value={
-                  f === undefined ? (
+        <Section
+          title="Lists to add"
+          footer={
+            now.size === 0 ? undefined : (
+              <>
+                Already added:{' '}
+                {[...now.values()].map((f, i) => (
+                  <span key={f.def.id}>
+                    {i > 0 && ', '}
+                    <Anchor href={feedHref(f)} onClick={onClose} fz="inherit">
+                      {f.def.name}
+                    </Anchor>
+                  </span>
+                ))}
+                . What a list does is changed on its page.
+              </>
+            )
+          }
+        >
+          {source.items
+            .filter((item) => !now.has(item.key))
+            .map((item) => {
+              const u = uses.get(item.key) ?? 'off'
+              return (
+                <Row
+                  key={item.key}
+                  title={item.name}
+                  sub={`${item.description}${item.suggested === 'off' ? '' : ' · suggested'}`}
+                  value={
                     <Select
                       aria-label={`What ${item.name} does`}
                       data={usesFor(item.content).map((x) => ({
@@ -516,13 +534,10 @@ function SourceDialog({
                       allowDeselect={false}
                       w={110}
                     />
-                  ) : (
-                    inUse(f)
-                  )
-                }
-              />
-            )
-          })}
+                  }
+                />
+              )
+            })}
         </Section>
       )}
       <Text fz={12} c="var(--ink-dim)">
