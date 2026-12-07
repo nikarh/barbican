@@ -717,6 +717,8 @@ pub struct Feed {
     pub failures: u32,
     /// Another list, used the same way, that holds 95% or more of its addresses: with it, this one adds little.
     pub covered_by: Option<String>,
+    /// That list holds every one of its addresses, not only almost all.
+    pub covered_all: bool,
 }
 
 /// A network of a list of networks.

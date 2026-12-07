@@ -342,7 +342,7 @@ function FeedRow({ feed: f, now }: { feed: Feed; now: number }) {
           <UseWord use={feedUse(f.def)} content={f.def.content} /> · {facts}
           {f.coveredBy !== null && (
             <span style={{ display: 'block', color: 'var(--status-warn)' }}>
-              Almost all of it is in “{f.coveredBy}” too
+              {f.coveredAll ? 'All' : 'Almost all'} of it is in “{f.coveredBy}” too
             </span>
           )}
         </>
@@ -978,8 +978,8 @@ function FeedPage({ id }: { id: number }) {
         <FeedState feed={f} now={now} />
         {f.coveredBy !== null && (
           <Text fz={12.5} c="var(--status-warn)" mt={4}>
-            Almost all of it is in “{f.coveredBy}” too, which is used the same way: with that list
-            on, this one adds little.
+            {f.coveredAll ? 'All' : 'Almost all'} of it is in “{f.coveredBy}” too, which is used the
+            same way: with that list on, this one adds little.
           </Text>
         )}
       </div>

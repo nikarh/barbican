@@ -304,7 +304,11 @@ failures: number,
 /**
  * Another list, used the same way, that holds 95% or more of its addresses: with it, this one adds little.
  */
-coveredBy: string | null, };
+coveredBy: string | null, 
+/**
+ * That list holds every one of its addresses, not only almost all.
+ */
+coveredAll: boolean, };
 
 export type FeedDef = { 
 /**
