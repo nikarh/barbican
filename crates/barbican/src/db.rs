@@ -1,5 +1,6 @@
 //! The SQLite database: addresses, what they did, decisions, lists, rules and settings.
 
+use std::collections::HashMap;
 use std::path::Path;
 use std::str::FromStr;
 use std::time::Duration;
@@ -184,12 +185,21 @@ fn json_rows<const N: usize>(rows: impl IntoIterator<Item = [i64; N]>) -> String
     json
 }
 
-/// Counts more hits of addresses: `(id, hits, last seen)`.
-pub async fn ip_hits(
-    conn: &mut SqliteConnection,
-    rows: impl IntoIterator<Item = [i64; 3]>,
-) -> Result<(), Error> {
-    let rows = json_rows(rows);
+/// Hits of an address not counted in the database yet.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Hits {
+    pub count: i64,
+    pub last_seen: i64,
+}
+
+/// Counts more hits of addresses, by their id. One statement updates them all, and SQLite updates a row once in it
+/// however many of its rows match: an id given twice would count only one of its hits. Keyed by id, they can't be.
+pub async fn ip_hits(conn: &mut SqliteConnection, hits: &HashMap<i64, Hits>) -> Result<(), Error> {
+    let rows = json_rows(
+        hits.iter()
+            .filter(|(_, h)| h.count > 0)
+            .map(|(id, h)| [*id, h.count, h.last_seen]),
+    );
     if rows.len() <= 2 {
         return Ok(());
     }
@@ -828,6 +838,59 @@ mod tests {
         );
         assert_eq!(prune(&db.pool, 11, false).await.unwrap(), 3);
         assert_eq!(hours().await, vec![(11, 2, 5), (12, 1, 6)]);
+    }
+
+    #[tokio::test]
+    async fn hits_are_counted_per_address_in_one_statement() {
+        async fn read(conn: &mut SqliteConnection) -> Vec<(i64, i64, i64)> {
+            sqlx::query_as("SELECT id, hits, last_seen FROM ip ORDER BY id")
+                .fetch_all(conn)
+                .await
+                .unwrap()
+        }
+        let db = Db::memory().await;
+        let mut conn = db.pool.acquire().await.unwrap();
+        let a = ip_seen(&mut conn, &[192, 0, 2, 1], 100, None, None)
+            .await
+            .unwrap();
+        let b = ip_seen(&mut conn, &[192, 0, 2, 2], 100, None, None)
+            .await
+            .unwrap();
+        let before = read(&mut conn).await;
+        let hits = HashMap::from([
+            (
+                a,
+                Hits {
+                    count: 3,
+                    last_seen: 150,
+                },
+            ),
+            // An earlier time doesn't move it back.
+            (
+                b,
+                Hits {
+                    count: 2,
+                    last_seen: 50,
+                },
+            ),
+        ]);
+        ip_hits(&mut conn, &hits).await.unwrap();
+        // Nothing to count: no statement.
+        ip_hits(
+            &mut conn,
+            &HashMap::from([(
+                a,
+                Hits {
+                    count: 0,
+                    last_seen: 999,
+                },
+            )]),
+        )
+        .await
+        .unwrap();
+        let after = read(&mut conn).await;
+        assert_eq!(after[0], (a, before[0].1 + 3, 150));
+        assert_eq!(after[1], (b, before[1].1 + 2, 100));
     }
 
     #[tokio::test]

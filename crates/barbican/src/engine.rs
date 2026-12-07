@@ -35,8 +35,10 @@ const GEO_CACHE: usize = 50_000;
 /// What a batch did, applied to the state once its transaction is committed.
 #[derive(Default)]
 struct Outcome {
-    /// Addresses of this batch: their id, and the hits and last time not counted in the database yet.
-    ips: HashMap<IpAddr, (i64, i64, i64)>,
+    /// Addresses of this batch, and their id.
+    ips: HashMap<IpAddr, i64>,
+    /// Hits of this batch's addresses not counted in the database yet, by their id.
+    hits: HashMap<i64, db::Hits>,
     /// Events of this batch, counted: `(ip, hour, rule, source, what)`.
     events: HashMap<(i64, i64, i64, i64, i64), i64>,
     bans: Vec<BanRow>,
@@ -191,14 +193,7 @@ impl Engine {
         for hit in batch {
             self.handle(&mut tx, &mut out, hit, now).await?;
         }
-        db::ip_hits(
-            &mut tx,
-            out.ips
-                .values()
-                .filter(|(_, hits, _)| *hits > 0)
-                .map(|(id, hits, last)| [*id, *hits, *last]),
-        )
-        .await?;
+        db::ip_hits(&mut tx, &out.hits).await?;
         db::events_add(
             &mut tx,
             out.events
@@ -283,10 +278,14 @@ impl Engine {
         let info = self.geo(hit.ip);
         let asn = info.asn.map(i64::from);
         let seen = now;
-        let ip_id = if let Some((id, hits, last)) = out.ips.get_mut(&hit.ip) {
-            *hits += 1;
-            *last = (*last).max(seen);
-            *id
+        let ip_id = if let Some(&id) = out.ips.get(&hit.ip) {
+            let hits = out.hits.entry(id).or_insert(db::Hits {
+                count: 0,
+                last_seen: seen,
+            });
+            hits.count += 1;
+            hits.last_seen = hits.last_seen.max(seen);
+            id
         } else {
             let id = db::ip_seen(
                 tx,
@@ -296,7 +295,7 @@ impl Engine {
                 asn,
             )
             .await?;
-            out.ips.insert(hit.ip, (id, 0, seen));
+            out.ips.insert(hit.ip, id);
             id
         };
         if let (Some(asn), Some(name)) = (asn, &info.as_name)
