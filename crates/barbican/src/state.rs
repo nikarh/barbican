@@ -234,6 +234,17 @@ impl State {
             .collect()
     }
 
+    /// The names of the enabled data lists (feeds that neither block nor allow) that list the address: the ones
+    /// whose ban length counts.
+    #[must_use]
+    pub fn listed_data(&self, ip: IpAddr) -> Vec<&str> {
+        self.feeds
+            .iter()
+            .filter(|f| !f.def.block && !f.def.allow && f.effect.listed.contains(ip))
+            .map(|f| f.def.name.as_str())
+            .collect()
+    }
+
     /// Forgets bans that ran out (the edges' kernels lifted them already), and trust that expired.
     pub fn expire_bans(&mut self, now: i64) {
         self.bans.retain(|b| b.until.is_none_or(|u| u > now));
@@ -471,10 +482,13 @@ mod tests {
         assert_ne!(a.version, b.version);
         assert_eq!(b.nets.len(), 2);
         assert_eq!(state.listed(ip("203.0.113.5")), vec!["x"]);
+        // A blocking list's ban length doesn't count; a data list's does.
+        assert_eq!(state.listed_data(ip("203.0.113.5")), Vec::<&str>::new());
         state.feeds[0].def.block = false;
         state.feeds[0].refresh();
         assert_eq!(state.lists().version, a.version);
         assert_eq!(state.listed(ip("203.0.113.5")), vec!["x"]);
+        assert_eq!(state.listed_data(ip("203.0.113.5")), vec!["x"]);
     }
 
     /// IPv6 is in the lists only when something loads it; the IPv4 version doesn't change with it.

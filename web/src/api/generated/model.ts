@@ -565,15 +565,16 @@ export type Policy = {
  */
 banSecs: number, 
 /**
- * Ban lengths for addresses of these countries, instead of the rule's or the default.
+ * The longest a ban of an address of these countries lasts.
  */
 countryLengths: Array<CountryLength>, 
 /**
- * Ban lengths for addresses of these networks (ASNs), e.g. shared VPN or relay egress.
+ * The longest a ban of an address of these networks (ASNs) lasts, e.g. shared VPN or relay egress.
  */
 asnLengths: Array<AsnLength>, 
 /**
- * Ban lengths for addresses these blocklists list, e.g. a list of a relay's egress addresses.
+ * The longest a ban of an address these data lists list lasts, e.g. a list of a relay's egress addresses. A list
+ * that blocks or allows doesn't count.
  */
 listLengths: Array<ListLength>, 
 /**

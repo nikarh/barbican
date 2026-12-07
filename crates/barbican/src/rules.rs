@@ -133,7 +133,7 @@ pub struct ListLength {
 pub struct Who<'a> {
     pub country: Option<&'a str>,
     pub asn: Option<u32>,
-    /// The blocklists that list it.
+    /// The data lists (feeds that neither block nor allow) that list it.
     pub listed: &'a [&'a str],
 }
 
@@ -155,11 +155,12 @@ pub struct Policy {
     /// A rule's ban, unless the rule or a country says otherwise.
     #[cfg_attr(test, ts(type = "number"))]
     pub ban_secs: u64,
-    /// Ban lengths for addresses of these countries, instead of the rule's or the default.
+    /// The longest a ban of an address of these countries lasts.
     pub country_lengths: Vec<CountryLength>,
-    /// Ban lengths for addresses of these networks (ASNs), e.g. shared VPN or relay egress.
+    /// The longest a ban of an address of these networks (ASNs) lasts, e.g. shared VPN or relay egress.
     pub asn_lengths: Vec<AsnLength>,
-    /// Ban lengths for addresses these blocklists list, e.g. a list of a relay's egress addresses.
+    /// The longest a ban of an address these data lists list lasts, e.g. a list of a relay's egress addresses. A list
+    /// that blocks or allows doesn't count.
     pub list_lengths: Vec<ListLength>,
     /// Each earlier ban of the same address multiplies the length by this (1: no escalation).
     pub repeat_multiplier: u32,
@@ -196,16 +197,32 @@ impl Default for Policy {
 }
 
 impl Policy {
-    /// How long a ban by `rule` lasts for an address that was banned `previous` times before. Of the lengths
-    /// for its country, its network and the blocklists that list it, the shortest replaces the rule's.
-    /// `None`: until lifted.
+    /// How long a ban by `rule` lasts for an address that was banned `previous` times before: the rule's length (or
+    /// the default), multiplied for each earlier ban up to `max_ban_secs`, then capped by the shortest of the lengths
+    /// for its country, its network and the data lists that list it. A cap only ever shortens a ban, also one until
+    /// lifted. `None`: until lifted.
     #[must_use]
     pub fn length(&self, rule: BanLength, who: &Who<'_>, previous: u32) -> Option<u64> {
-        let base = match rule {
-            BanLength::Forever => return None,
-            BanLength::Default => self.ban_secs,
-            BanLength::Secs { secs } => secs,
-        };
+        let escalated = match rule {
+            BanLength::Forever => None,
+            BanLength::Default => Some(self.ban_secs),
+            BanLength::Secs { secs } => Some(secs),
+        }
+        .map(|base| {
+            let factor = u64::from(self.repeat_multiplier.max(1)).saturating_pow(previous.min(32));
+            base.saturating_mul(factor).min(self.max_ban_secs.max(base))
+        });
+        match (escalated, self.cap(who)) {
+            (Some(length), Some(cap)) => Some(length.min(cap)),
+            (None, Some(cap)) => Some(cap),
+            (length, None) => length,
+        }
+    }
+
+    /// The longest a ban of the address may last: the shortest of the lengths for its country, its network and the
+    /// data lists that list it.
+    #[must_use]
+    pub fn cap(&self, who: &Who<'_>) -> Option<u64> {
         let country = who.country.and_then(|c| {
             self.country_lengths
                 .iter()
@@ -221,13 +238,7 @@ impl Policy {
             .filter(|l| who.listed.contains(&l.list.as_str()))
             .map(|l| l.secs)
             .min();
-        let base = [country, asn, list]
-            .into_iter()
-            .flatten()
-            .min()
-            .unwrap_or(base);
-        let factor = u64::from(self.repeat_multiplier.max(1)).saturating_pow(previous.min(32));
-        Some(base.saturating_mul(factor).min(self.max_ban_secs.max(base)))
+        [country, asn, list].into_iter().flatten().min()
     }
 }
 
@@ -1027,7 +1038,12 @@ mod tests {
             listed: &[],
         };
         assert_eq!(policy.length(BanLength::Default, &asn, 0), Some(HOUR));
-        assert_eq!(policy.length(BanLength::Default, &asn, 1), Some(2 * HOUR));
+        assert_eq!(policy.length(BanLength::Default, &asn, 1), Some(HOUR));
+        assert_eq!(
+            policy.length(BanLength::Secs { secs: 600 }, &asn, 0),
+            Some(600)
+        );
+        assert_eq!(policy.length(BanLength::Forever, &asn, 0), Some(HOUR));
         let relay = Who {
             country: None,
             asn: Some(1),
@@ -1071,7 +1087,7 @@ mod tests {
         );
         assert_eq!(
             policy.length(BanLength::Default, &country("LV"), 3),
-            Some(8 * HOUR)
+            Some(HOUR)
         );
         assert_eq!(
             policy.length(BanLength::Default, &country("DE"), 2),
@@ -1085,7 +1101,11 @@ mod tests {
             policy.length(BanLength::Secs { secs: 400 * DAY }, &Who::default(), 0),
             Some(400 * DAY)
         );
-        assert_eq!(policy.length(BanLength::Forever, &country("LV"), 0), None);
+        assert_eq!(
+            policy.length(BanLength::Forever, &country("LV"), 0),
+            Some(HOUR)
+        );
+        assert_eq!(policy.length(BanLength::Forever, &country("DE"), 0), None);
         assert_eq!(
             policy.length(BanLength::Default, &Who::default(), 1000),
             Some(365 * DAY)
