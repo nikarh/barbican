@@ -264,7 +264,8 @@ export function OverviewScreen() {
             }
           >
             <Table.ScrollContainer minWidth={420}>
-              <Table verticalSpacing={6} fz={13}>
+              {/* A row is one line: a reason wrapped onto a second one reads worse than scrolling sideways. */}
+              <Table verticalSpacing={6} fz={13} style={{ whiteSpace: 'nowrap' }}>
                 <Table.Tbody>
                   {o.recent.map((b) => (
                     <Table.Tr key={b.id}>
