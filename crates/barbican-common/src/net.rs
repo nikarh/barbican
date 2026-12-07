@@ -749,7 +749,8 @@ impl CheckedLists {
         T::of_ranges(&self.0).iter().copied()
     }
 
-    /// Ranges, of both families.
+    /// How many ranges, of both families: not how many prefixes, which a range may take several of (see
+    /// [`Self::prefixes`]), nor how many the lists came as.
     #[must_use]
     pub fn len(&self) -> usize {
         self.0.len()
