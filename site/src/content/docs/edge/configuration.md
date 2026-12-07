@@ -103,7 +103,7 @@ A hub computes IPv6 list prefixes only once an edge that loads IPv6 connects: th
 The edge saves what its hubs sent when it stops cleanly (a reboot, an upgrade, `stop`), in two compact binary files:
 
 - `state`: each hub's bans and allows, 13 bytes a ban for IPv4 (about 320 KB for 25 000 bans);
-- `state.lists`: the hubs' country and blocklist prefixes, 5 bytes each for IPv4 and 17 for IPv6, only the families it loads (about 500 KB for 100 000 IPv4 prefixes). Rewritten only when a list changed.
+- `state.lists`: each hub's country and blocklist prefixes (merged where they overlap or touch) and how many it sent, 5 bytes per prefix for IPv4 and 17 for IPv6, only the families it loads (about 500 KB for 100 000 IPv4 prefixes). Rewritten only when a list changed.
 
 At boot the init script runs `barbican-edge restore` before the firewall and the network start: the saved blocks are in place while no hub is reachable yet. Once one is, it sends whatever changed since.
 

@@ -9,7 +9,9 @@
 //!
 //! * state: `saved_at` u64, upstream count u16; per upstream: name, epoch (u16 length + UTF-8 each), seq u64, then
 //!   blocks (nets, each followed by its end, u64, `u64::MAX` for never) and allows (nets);
-//! * lists: upstream count u16; per upstream: name, version, then nets;
+//! * lists: upstream count u16; per upstream: name, version, then nets; after them, per upstream in the same order,
+//!   the number of prefixes it sent (u32), which merging them into ranges doesn't keep. A file without those
+//!   (written before they were) counts the prefixes it holds instead. Older versions stop reading before them;
 //!
 //! where nets are an IPv4 count u32 and that many 5-byte records (address, prefix length), then an IPv6 count u32 and
 //! 17-byte records. A state written by an older version (JSON) is still read.
@@ -35,6 +37,9 @@ pub struct Saved {
     pub lists: BTreeMap<String, Arc<CheckedLists>>,
     #[serde(default)]
     pub list_versions: BTreeMap<String, String>,
+    /// How many prefixes each upstream sent in its list, as its status shows it.
+    #[serde(default)]
+    pub list_counts: BTreeMap<String, usize>,
 }
 
 /// Lists as an older version wrote them in its JSON state: prefixes.
@@ -142,11 +147,14 @@ impl<'a> Reader<'a> {
         String::from_utf8(self.take(n)?.to_vec()).map_err(|_| "not UTF-8".to_owned())
     }
 
-    /// Nets without anything after them, read in place: checked first, then handed out as they are read.
-    fn plain_nets(&mut self) -> Result<impl Iterator<Item = Net> + 'a, String> {
+    /// Nets without anything after them, read in place: checked first, then handed out as they are read; with
+    /// their number.
+    fn plain_nets(&mut self) -> Result<(usize, impl Iterator<Item = Net> + 'a), String> {
         let mut records = Vec::with_capacity(2);
+        let mut count = 0;
         for size in [V4, V6] {
             let n = self.u32()?;
+            count += n;
             let bytes = self.take(n.checked_mul(size).ok_or("too large")?)?;
             if bytes
                 .chunks_exact(size)
@@ -156,7 +164,10 @@ impl<'a> Reader<'a> {
             }
             records.push(bytes.chunks_exact(size));
         }
-        Ok(records.into_iter().flatten().filter_map(Net::from_bytes))
+        Ok((
+            count,
+            records.into_iter().flatten().filter_map(Net::from_bytes),
+        ))
     }
 
     /// Nets in place: records of a fixed size, each followed by `extra` bytes.
@@ -209,6 +220,9 @@ pub fn encode_lists(saved: &Saved, ipv6: bool) -> Result<Vec<u8>, String> {
         })?;
         w.lists(nets, ipv6)?;
     }
+    for name in saved.lists.keys() {
+        w.u32(saved.list_counts.get(name).copied().unwrap_or_default())?;
+    }
     Ok(w.0)
 }
 
@@ -250,10 +264,12 @@ fn decode_lists(bytes: &[u8], ipv6: bool, saved: &mut Saved) -> Result<(), Strin
     if r.take(8)? != LISTS_MAGIC {
         return Err("not a lists file".to_owned());
     }
+    let mut names = Vec::new();
     for _ in 0..r.u16()? {
         let name = r.str()?;
         let version = r.str()?;
-        let nets = Arc::new(CheckedLists::new(r.plain_nets()?));
+        let (count, nets) = r.plain_nets()?;
+        let nets = Arc::new(CheckedLists::new(nets));
         // Saved without IPv6 while it is on now (or the other way round): its version is no longer known.
         let version = match version.strip_suffix("\0v4") {
             Some(v) if !ipv6 => v.to_owned(),
@@ -261,7 +277,15 @@ fn decode_lists(bytes: &[u8], ipv6: bool, saved: &mut Saved) -> Result<(), Strin
             _ => String::new(),
         };
         saved.list_versions.insert(name.clone(), version);
-        saved.lists.insert(name, nets);
+        saved.list_counts.insert(name.clone(), count);
+        saved.lists.insert(name.clone(), nets);
+        names.push(name);
+    }
+    // The counts as sent, unless the file was written before they were.
+    if !r.0.is_empty() {
+        for name in names {
+            saved.list_counts.insert(name, r.u32()?);
+        }
     }
     Ok(())
 }
@@ -293,6 +317,7 @@ pub fn load(state: &Path, ipv6: bool, warn: &dyn Fn(String)) -> Saved {
         ));
         saved.lists.clear();
         saved.list_versions.clear();
+        saved.list_counts.clear();
     }
     saved
 }
@@ -348,6 +373,8 @@ mod tests {
             ])),
         );
         saved.list_versions.insert("files".into(), "v1".into());
+        // More than the list holds: what the upstream sent, overlapping prefixes included.
+        saved.list_counts.insert("files".into(), 5);
         saved
     }
 
@@ -365,12 +392,26 @@ mod tests {
         let v4 = load(&state, false, &|e| panic!("{e}"));
         assert_eq!(v4.lists["files"].nets(), [net("203.0.113.0/24")]);
         assert_eq!(v4.list_versions["files"], "v1");
+        assert_eq!(v4.list_counts["files"], 5);
         assert_eq!(v4.mirrors, saved.mirrors);
         assert_eq!(
             load(&state, true, &|e| panic!("{e}")).list_versions["files"],
             ""
         );
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_lists_file_without_the_counts_counts_its_prefixes() {
+        let saved = sample();
+        let bytes = encode_lists(&saved, true).unwrap();
+        // As written before the counts were: without the u32 at the end.
+        let mut read = Saved::default();
+        decode_lists(&bytes[..bytes.len() - 4], true, &mut read).unwrap();
+        assert_eq!(read.list_counts["files"], 2);
+        assert_eq!(read.lists, saved.lists);
+        // A count cut short is an error, as any truncation is.
+        assert!(decode_lists(&bytes[..bytes.len() - 1], true, &mut Saved::default()).is_err());
     }
 
     #[test]
