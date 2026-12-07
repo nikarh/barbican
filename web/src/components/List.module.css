@@ -147,6 +147,30 @@
   background: var(--row-hover);
 }
 
+/* Facts apart by dots. Each fact's dot is before it, in a margin the line starts in, so the first fact of each line
+ * has its dot cut off. */
+.facts {
+  display: block;
+  overflow: hidden;
+}
+
+.factsLine {
+  display: flex;
+  flex-wrap: wrap;
+  margin-left: -14px;
+}
+
+.fact {
+  white-space: nowrap;
+}
+
+.fact::before {
+  content: '·';
+  display: inline-block;
+  width: 14px;
+  text-align: center;
+}
+
 /* A narrow card (a phone): a row with a value puts it, full width, and its button on a line under what it is, so the
  * name and its line get the whole width. */
 @container (max-width: 520px) {

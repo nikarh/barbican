@@ -91,6 +91,23 @@ export function Row({
   )
 }
 
+/** A row's line of facts, apart by dots: each is kept whole, and one that doesn't fit starts the next line, with no
+ * dot before it. */
+export function Facts({ items }: { items: ReactNode[] }) {
+  return (
+    <span className={classes.facts}>
+      <span className={classes.factsLine}>
+        {items.map((item, i) => (
+          // oxlint-disable-next-line react/no-array-index-key -- the facts are a fixed line, never reordered
+          <span key={i} className={[classes.fact, 'num'].join(' ')}>
+            {item}
+          </span>
+        ))}
+      </span>
+    </span>
+  )
+}
+
 /** A row's remove button. */
 export function RemoveButton({ label, onClick }: { label: string; onClick: () => void }) {
   return (

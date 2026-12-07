@@ -37,7 +37,7 @@ import {
   usePolicy,
   usePolicyEdit,
 } from '../api/hooks'
-import type { BlockCoverage, Entry, Extent, Feed, Policy } from '../api/generated/model'
+import type { BlockCoverage, Entry, Extent, Policy } from '../api/generated/model'
 import { EdgeCard } from '../components/Edges'
 import { GeoDatabases } from '../components/Geo'
 import {
@@ -45,6 +45,7 @@ import {
   AddRow,
   DurationPicker,
   Empty,
+  Facts,
   RemoveButton,
   Row,
   Section,
@@ -115,23 +116,6 @@ function CountryTitle({ code }: { code: string }) {
   )
 }
 
-/** Why a list's cap doesn't count, or `null` when it does: only an enabled data list's does. */
-function capUnused(list: string, feeds: Feed[] | undefined): string | null {
-  if (feeds === undefined) return null
-  const f = feeds.find((x) => x.def.name === list)
-  if (f === undefined) return 'No list has this name'
-  switch (feedUse(f.def)) {
-    case 'block':
-      return 'It blocks now'
-    case 'allow':
-      return 'It allows now'
-    case 'off':
-      return 'It is off'
-    case 'data':
-      return null
-  }
-}
-
 const REPEATS = [1, 2, 3, 4, 5, 10]
 
 function DurationsPage() {
@@ -140,13 +124,7 @@ function DurationsPage() {
   return (
     <WithPolicy>
       {(p) => {
-        // A list's cap counts only while the list is an enabled data list; the others wait apart.
-        const unused = p.listLengths.flatMap((l) => {
-          const why = capUnused(l.list, feeds.data)
-          return why === null ? [] : [{ ...l, why }]
-        })
-        const used = p.listLengths.filter((l) => !unused.some((u) => u.list === l.list))
-        const caps = p.countryLengths.length + p.asnLengths.length + used.length
+        const caps = p.countryLengths.length + p.asnLengths.length + p.listLengths.length
         const capped = new Set(p.listLengths.map((l) => l.list))
         const dataLists = (feeds.data ?? []).filter(
           (f) => feedUse(f.def) === 'data' && f.def.content !== 'agents' && !capped.has(f.def.name),
@@ -290,7 +268,7 @@ function DurationsPage() {
                   }
                 />
               ))}
-              {used.map((l) => (
+              {p.listLengths.map((l) => (
                 <Row
                   key={`l${l.list}`}
                   title={l.list}
@@ -372,49 +350,6 @@ function DurationsPage() {
               />
             </Section>
 
-            {unused.length > 0 && (
-              <Section
-                title="Not used"
-                description="These lists’ caps don’t apply: only a data list in use caps bans. They come back when the list is a data list again."
-                footer={
-                  <Button
-                    variant="subtle"
-                    color="red"
-                    size="compact-sm"
-                    onClick={() => {
-                      edit(
-                        { listLengths: used },
-                        unused.length === 1
-                          ? `${unused[0]?.list ?? ''} removed from shared addresses`
-                          : `${String(unused.length)} unused caps removed`,
-                      )
-                    }}
-                  >
-                    Remove all
-                  </Button>
-                }
-              >
-                {unused.map((l) => (
-                  <Row
-                    key={`u${l.list}`}
-                    title={l.list}
-                    sub={`${l.why}. It capped bans at ${lengthInWords(l.secs)}.`}
-                    action={
-                      <RemoveButton
-                        label={`Remove ${l.list}`}
-                        onClick={() => {
-                          edit(
-                            { listLengths: p.listLengths.filter((x) => x.list !== l.list) },
-                            `${l.list} removed from shared addresses`,
-                          )
-                        }}
-                      />
-                    }
-                  />
-                ))}
-              </Section>
-            )}
-
             <Section title="Trust">
               <Row
                 title="After a login"
@@ -455,23 +390,21 @@ const V6_HINT = 'IPv6 space counted in /48 networks, the usual allocation of one
 const V4_ONLY_HINT = 'No edge that blocks IPv6 has connected, so only IPv4 is counted'
 
 /** "1,234 prefixes · 343M IPv4 addresses (9.2%) · 12K IPv6 /48s" */
-function ExtentLine({ extent, known }: { extent: Extent; known: Extent }) {
-  return (
-    <span className="num">
-      {count(extent.prefixes)} {extent.prefixes === 1 ? 'prefix' : 'prefixes'} ·{' '}
-      {compact(extent.v4Addresses)} IPv4 addresses ({share(extent.v4Addresses, known.v4Addresses)})
-      {extent.v6Networks > 0 && (
-        <>
-          {' · '}
-          <Tooltip label={V6_HINT} openDelay={300}>
+/** The parts of what a place amounts to; each is kept whole, and a part that doesn't fit goes on a line of its own. */
+function extentFacts(extent: Extent, known: Extent): ReactNode[] {
+  return [
+    `${count(extent.prefixes)} ${extent.prefixes === 1 ? 'prefix' : 'prefixes'}`,
+    `${compact(extent.v4Addresses)} IPv4 addresses (${share(extent.v4Addresses, known.v4Addresses)})`,
+    ...(extent.v6Networks > 0
+      ? [
+          <Tooltip key="v6" label={V6_HINT} openDelay={300}>
             <span style={{ textDecoration: 'underline dotted', textUnderlineOffset: 3 }}>
               {compact(extent.v6Networks)} IPv6 /48s
             </span>
-          </Tooltip>
-        </>
-      )}
-    </span>
-  )
+          </Tooltip>,
+        ]
+      : []),
+  ]
 }
 
 /** What a blocked country or continent amounts to, under its name. */
@@ -491,16 +424,18 @@ function PlaceExtentLine({
       coverage.continents.some((c) => c.code === area),
     ) ?? null
   return (
-    <>
-      {within !== null && (
-        <span style={{ color: 'var(--ink-faint)' }}>
-          In {CONTINENT_NAMES.get(within) ?? within}, blocked already ·{' '}
-        </span>
-      )}
-      <ExtentLine extent={found.extent} known={coverage.known} />
-    </>
+    <Facts
+      items={[
+        ...(within === null
+          ? []
+          : [`In ${CONTINENT_NAMES.get(within) ?? within}, blocked already`]),
+        ...extentFacts(found.extent, coverage.known),
+      ]}
+    />
   )
 }
+
+const BOLD = { color: 'var(--ink)', fontWeight: 620 }
 
 /** All of the blocked countries and continents together. */
 function CoverageTotal({ coverage, stale }: { coverage: BlockCoverage; stale: boolean }) {
@@ -510,33 +445,40 @@ function CoverageTotal({ coverage, stale }: { coverage: BlockCoverage; stale: bo
       <Text fz={13} fw={620} c="var(--ink)">
         Blocked in all
       </Text>
-      <Text fz={13} c="var(--ink-dim)" className="num" mt={2}>
-        <b style={{ color: 'var(--ink)', fontWeight: 620 }}>{count(t.prefixes)}</b>{' '}
-        {t.prefixes === 1 ? 'prefix' : 'prefixes'} in the firewall ·{' '}
-        <b style={{ color: 'var(--ink)', fontWeight: 620 }}>{compact(t.v4Addresses)}</b> IPv4
-        addresses ({share(t.v4Addresses, coverage.known.v4Addresses)} of all the country database
-        locates)
-        {t.v6Networks > 0 && (
-          <>
-            {' · '}
-            <b style={{ color: 'var(--ink)', fontWeight: 620 }}>{compact(t.v6Networks)}</b>{' '}
-            <Tooltip label={V6_HINT} openDelay={300}>
-              <span style={{ textDecoration: 'underline dotted', textUnderlineOffset: 3 }}>
-                IPv6 /48s
-              </span>
-            </Tooltip>
-          </>
-        )}
-        {!coverage.ipv6 && (
-          <>
-            {' · '}
-            <Tooltip label={V4_ONLY_HINT} openDelay={300}>
-              <span style={{ textDecoration: 'underline dotted', textUnderlineOffset: 3 }}>
-                IPv4 only
-              </span>
-            </Tooltip>
-          </>
-        )}
+      <Text component="div" fz={13} c="var(--ink-dim)" mt={2}>
+        <Facts
+          items={[
+            <>
+              <b style={BOLD}>{count(t.prefixes)}</b> {t.prefixes === 1 ? 'prefix' : 'prefixes'} in
+              the firewall
+            </>,
+            <>
+              <b style={BOLD}>{compact(t.v4Addresses)}</b> IPv4 addresses (
+              {share(t.v4Addresses, coverage.known.v4Addresses)} of those located)
+            </>,
+            ...(t.v6Networks > 0
+              ? [
+                  <>
+                    <b style={BOLD}>{compact(t.v6Networks)}</b>{' '}
+                    <Tooltip label={V6_HINT} openDelay={300}>
+                      <span style={{ textDecoration: 'underline dotted', textUnderlineOffset: 3 }}>
+                        IPv6 /48s
+                      </span>
+                    </Tooltip>
+                  </>,
+                ]
+              : []),
+            ...(coverage.ipv6
+              ? []
+              : [
+                  <Tooltip key="v4" label={V4_ONLY_HINT} openDelay={300}>
+                    <span style={{ textDecoration: 'underline dotted', textUnderlineOffset: 3 }}>
+                      IPv4 only
+                    </span>
+                  </Tooltip>,
+                ]),
+          ]}
+        />
       </Text>
     </div>
   )
