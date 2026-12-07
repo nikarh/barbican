@@ -16,9 +16,10 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use barbican_common::edge::Mirror;
-use barbican_common::net::{Family, Net};
+use barbican_common::net::{CheckedLists, Family, Net};
 
 const STATE_MAGIC: &[u8; 8] = b"BRBNst01";
 const LISTS_MAGIC: &[u8; 8] = b"BRBNls01";
@@ -30,9 +31,21 @@ const V6: usize = 17;
 pub struct Saved {
     pub saved_at: u64,
     pub mirrors: BTreeMap<String, Mirror>,
-    pub lists: BTreeMap<String, Vec<Net>>,
+    #[serde(deserialize_with = "checked_lists")]
+    pub lists: BTreeMap<String, Arc<CheckedLists>>,
     #[serde(default)]
     pub list_versions: BTreeMap<String, String>,
+}
+
+/// Lists as an older version wrote them in its JSON state: prefixes.
+fn checked_lists<'de, D: serde::Deserializer<'de>>(
+    d: D,
+) -> Result<BTreeMap<String, Arc<CheckedLists>>, D::Error> {
+    let lists: BTreeMap<String, Vec<Net>> = serde::Deserialize::deserialize(d)?;
+    Ok(lists
+        .into_iter()
+        .map(|(name, nets)| (name, Arc::new(CheckedLists::new(nets))))
+        .collect())
 }
 
 /// The file of the lists, next to the state's.
@@ -63,6 +76,19 @@ impl Writer {
     fn str(&mut self, s: &str) -> Result<(), String> {
         self.u16(s.len())?;
         self.0.extend_from_slice(s.as_bytes());
+        Ok(())
+    }
+
+    /// The prefixes of lists, IPv4 first; IPv6 only with `ipv6`.
+    fn lists(&mut self, lists: &CheckedLists, ipv6: bool) -> Result<(), String> {
+        for family in [Family::V4, Family::V6] {
+            if family == Family::V6 && !ipv6 {
+                self.u32(0)?;
+                continue;
+            }
+            self.u32(lists.prefixes(family))?;
+            lists.for_each_prefix(family, |net| self.0.extend_from_slice(&net.to_bytes()));
+        }
         Ok(())
     }
 
@@ -116,6 +142,23 @@ impl<'a> Reader<'a> {
         String::from_utf8(self.take(n)?.to_vec()).map_err(|_| "not UTF-8".to_owned())
     }
 
+    /// Nets without anything after them, read in place: checked first, then handed out as they are read.
+    fn plain_nets(&mut self) -> Result<impl Iterator<Item = Net> + 'a, String> {
+        let mut records = Vec::with_capacity(2);
+        for size in [V4, V6] {
+            let n = self.u32()?;
+            let bytes = self.take(n.checked_mul(size).ok_or("too large")?)?;
+            if bytes
+                .chunks_exact(size)
+                .any(|r| Net::from_bytes(r).is_none())
+            {
+                return Err("an invalid net".to_owned());
+            }
+            records.push(bytes.chunks_exact(size));
+        }
+        Ok(records.into_iter().flatten().filter_map(Net::from_bytes))
+    }
+
     /// Nets in place: records of a fixed size, each followed by `extra` bytes.
     fn nets(&mut self, extra: usize) -> Result<Vec<(Net, &'a [u8])>, String> {
         let mut out = Vec::new();
@@ -164,10 +207,7 @@ pub fn encode_lists(saved: &Saved, ipv6: bool) -> Result<Vec<u8>, String> {
         } else {
             format!("{version}\0v4")
         })?;
-        w.nets(
-            &nets.iter().filter(|n| ipv6 || n.family() == Family::V4),
-            |_, _| {},
-        )?;
+        w.lists(nets, ipv6)?;
     }
     Ok(w.0)
 }
@@ -213,7 +253,7 @@ fn decode_lists(bytes: &[u8], ipv6: bool, saved: &mut Saved) -> Result<(), Strin
     for _ in 0..r.u16()? {
         let name = r.str()?;
         let version = r.str()?;
-        let nets = r.nets(0)?.into_iter().map(|(n, _)| n).collect();
+        let nets = Arc::new(CheckedLists::new(r.plain_nets()?));
         // Saved without IPv6 while it is on now (or the other way round): its version is no longer known.
         let version = match version.strip_suffix("\0v4") {
             Some(v) if !ipv6 => v.to_owned(),
@@ -302,7 +342,10 @@ mod tests {
         );
         saved.lists.insert(
             "files".into(),
-            vec![net("203.0.113.0/24"), net("2001:db8:2::/48")],
+            Arc::new(CheckedLists::new([
+                net("203.0.113.0/24"),
+                net("2001:db8:2::/48"),
+            ])),
         );
         saved.list_versions.insert("files".into(), "v1".into());
         saved
@@ -320,7 +363,7 @@ mod tests {
         // Without IPv6 the list file holds IPv4 only, and its version is kept only while IPv6 stays off.
         write(&lists_path(&state), &encode_lists(&saved, false).unwrap()).unwrap();
         let v4 = load(&state, false, &|e| panic!("{e}"));
-        assert_eq!(v4.lists["files"], vec![net("203.0.113.0/24")]);
+        assert_eq!(v4.lists["files"].nets(), [net("203.0.113.0/24")]);
         assert_eq!(v4.list_versions["files"], "v1");
         assert_eq!(v4.mirrors, saved.mirrors);
         assert_eq!(

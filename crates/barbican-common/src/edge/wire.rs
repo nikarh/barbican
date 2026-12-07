@@ -859,25 +859,36 @@ pub fn encode_status<'a>(
 pub fn assemble_list<'a>(
     frames: impl IntoIterator<Item = ListFrame<'a>>,
 ) -> Result<(String, Vec<Net>), Error> {
-    let mut frames = frames.into_iter().peekable();
-    let first = *frames.peek().ok_or(Error::Invalid("no list frames"))?;
-    let mut nets = Vec::with_capacity(first.total as usize);
+    let frames: Vec<ListFrame<'a>> = frames.into_iter().collect();
+    let (version, total) = check_list(&frames)?;
+    let mut nets = Vec::with_capacity(total);
+    for f in &frames {
+        nets.extend(f.nets.iter());
+    }
+    Ok((version.to_owned(), nets))
+}
+
+/// Checks that frames are a whole list, in order: its version and how many prefixes it has. The prefixes can then
+/// be read from the frames as they are, without a copy of them all.
+pub fn check_list<'a>(frames: &[ListFrame<'a>]) -> Result<(&'a str, usize), Error> {
+    let first = *frames.first().ok_or(Error::Invalid("no list frames"))?;
+    let mut count = 0;
     let mut last = false;
     for f in frames {
         if last
             || f.version != first.version
             || f.total != first.total
-            || f.offset as usize != nets.len()
+            || f.offset as usize != count
         {
             return Err(Error::Invalid("list frames out of order"));
         }
-        nets.extend(f.nets.iter());
+        count += f.nets.len();
         last = f.last;
     }
-    if !last || nets.len() != first.total as usize {
+    if !last || count != first.total as usize {
         return Err(Error::Invalid("an incomplete list"));
     }
-    Ok((first.version.to_owned(), nets))
+    Ok((first.version, count))
 }
 
 #[cfg(test)]
