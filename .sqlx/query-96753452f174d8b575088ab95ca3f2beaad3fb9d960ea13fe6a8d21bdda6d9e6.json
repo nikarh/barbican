@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE ip SET hits = hits + (r.value ->> 1), last_seen = max(last_seen, r.value ->> 2)\n         FROM json_each(?) AS r WHERE ip.id = r.value ->> 0",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": []
+  },
+  "hash": "96753452f174d8b575088ab95ca3f2beaad3fb9d960ea13fe6a8d21bdda6d9e6"
+}

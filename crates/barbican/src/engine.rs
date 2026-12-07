@@ -191,14 +191,23 @@ impl Engine {
         for hit in batch {
             self.handle(&mut tx, &mut out, hit, now).await?;
         }
-        for (id, hits, last) in out.ips.values() {
-            if *hits > 0 {
-                db::ip_hits(&mut tx, *id, *hits, *last).await?;
-            }
-        }
-        for ((ip, hour, rule, source, what), count) in &out.events {
-            db::event_add(&mut tx, *ip, *hour, *rule, *source, *what, *count).await?;
-        }
+        db::ip_hits(
+            &mut tx,
+            out.ips
+                .values()
+                .filter(|(_, hits, _)| *hits > 0)
+                .map(|(id, hits, last)| [*id, *hits, *last]),
+        )
+        .await?;
+        db::events_add(
+            &mut tx,
+            out.events
+                .iter()
+                .map(|((ip, hour, rule, source, what), count)| {
+                    [*ip, *hour, *rule, *source, *what, *count]
+                }),
+        )
+        .await?;
         tx.commit().await?;
 
         if let Ok(mut state) = self.app.state.write() {

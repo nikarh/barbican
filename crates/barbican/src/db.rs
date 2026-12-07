@@ -162,18 +162,41 @@ pub async fn ip_seen(
     Ok(row.id)
 }
 
-/// Counts more hits of an address, seen up to `last_seen`.
+/// Rows as a JSON array of arrays of integers, for a statement that reads them with `json_each`: one statement for
+/// many rows, instead of one each (each is a round trip to the database's thread).
+fn json_rows<const N: usize>(rows: impl IntoIterator<Item = [i64; N]>) -> String {
+    use std::fmt::Write as _;
+    let mut json = String::from("[");
+    for row in rows {
+        if json.len() > 1 {
+            json.push(',');
+        }
+        json.push('[');
+        for (i, value) in row.iter().enumerate() {
+            if i > 0 {
+                json.push(',');
+            }
+            let _ = write!(json, "{value}");
+        }
+        json.push(']');
+    }
+    json.push(']');
+    json
+}
+
+/// Counts more hits of addresses: `(id, hits, last seen)`.
 pub async fn ip_hits(
     conn: &mut SqliteConnection,
-    id: i64,
-    hits: i64,
-    last_seen: i64,
+    rows: impl IntoIterator<Item = [i64; 3]>,
 ) -> Result<(), Error> {
+    let rows = json_rows(rows);
+    if rows.len() <= 2 {
+        return Ok(());
+    }
     sqlx::query!(
-        "UPDATE ip SET hits = hits + ?, last_seen = max(last_seen, ?) WHERE id = ?",
-        hits,
-        last_seen,
-        id
+        "UPDATE ip SET hits = hits + (r.value ->> 1), last_seen = max(last_seen, r.value ->> 2)
+         FROM json_each(?) AS r WHERE ip.id = r.value ->> 0",
+        rows
     )
     .execute(&mut *conn)
     .await?;
@@ -214,24 +237,22 @@ pub async fn source_id(conn: &mut SqliteConnection, name: &str) -> Result<i64, E
     Ok(row.id)
 }
 
-pub async fn event_add(
+/// Counts events: `(ip, hour, rule, source, what, count)`.
+pub async fn events_add(
     conn: &mut SqliteConnection,
-    ip: i64,
-    hour: i64,
-    rule: i64,
-    source: i64,
-    what: i64,
-    count: i64,
+    rows: impl IntoIterator<Item = [i64; 6]>,
 ) -> Result<(), Error> {
+    let rows = json_rows(rows);
+    if rows.len() <= 2 {
+        return Ok(());
+    }
+    // `WHERE true`: without it, SQLite would read ON CONFLICT as part of the join.
     sqlx::query!(
-        "INSERT INTO event (ip, hour, rule, source, what, count) VALUES (?, ?, ?, ?, ?, ?)
+        "INSERT INTO event (ip, hour, rule, source, what, count)
+         SELECT r.value ->> 0, r.value ->> 1, r.value ->> 2, r.value ->> 3, r.value ->> 4, r.value ->> 5
+         FROM json_each(?) AS r WHERE true
          ON CONFLICT (ip, hour, rule, source, what) DO UPDATE SET count = count + excluded.count",
-        ip,
-        hour,
-        rule,
-        source,
-        what,
-        count
+        rows
     )
     .execute(&mut *conn)
     .await?;
@@ -777,18 +798,21 @@ mod tests {
         let source = source_id(&mut conn, "web").await.unwrap();
         let x = what_id(&mut conn, 1, "/x").await.unwrap();
         let y = what_id(&mut conn, 1, "/y").await.unwrap();
-        for (ip, hour, rule, what, count) in [
-            (a, 10, 1, x, 2),
-            (a, 10, 1, x, 3),
-            (b, 10, 1, y, 1),
-            (a, 10, 0, y, 4),
-            (b, 11, 2, x, 5),
-            (a, 12, 1, x, 6),
-        ] {
-            event_add(&mut conn, ip, hour, rule, source, what, count)
-                .await
-                .unwrap();
-        }
+        // In one statement, the same event twice among them.
+        events_add(
+            &mut conn,
+            [
+                (a, 10, 1, x, 2),
+                (a, 10, 1, x, 3),
+                (b, 10, 1, y, 1),
+                (a, 10, 0, y, 4),
+                (b, 11, 2, x, 5),
+                (a, 12, 1, x, 6),
+            ]
+            .map(|(ip, hour, rule, what, count)| [ip, hour, rule, source, what, count]),
+        )
+        .await
+        .unwrap();
         drop(conn);
         let hours = || async {
             sqlx::query_as::<_, (i64, i64, i64)>(
@@ -866,9 +890,9 @@ mod tests {
         let w = what_id(&mut conn, 1, "GET /.env → 404").await.unwrap();
         assert_eq!(what_id(&mut conn, 1, "GET /.env → 404").await.unwrap(), w);
         let s = source_id(&mut conn, "web").await.unwrap();
-        event_add(&mut conn, id, 1, 7, s, w, 1).await.unwrap();
-        event_add(&mut conn, id, 1, 7, s, w, 2).await.unwrap();
-        event_add(&mut conn, id, 9, 7, s, w, 1).await.unwrap();
+        events_add(&mut conn, [[id, 1, 7, s, w, 1]]).await.unwrap();
+        events_add(&mut conn, [[id, 1, 7, s, w, 2]]).await.unwrap();
+        events_add(&mut conn, [[id, 9, 7, s, w, 1]]).await.unwrap();
         let row = sqlx::query!("SELECT sum(count) AS n FROM event")
             .fetch_one(&mut *conn)
             .await
@@ -919,10 +943,14 @@ mod tests {
         let x = what_id(&mut conn, 1, "/x").await.unwrap();
         let y = what_id(&mut conn, 1, "/y").await.unwrap();
         what_id(&mut conn, 1, "/unused").await.unwrap();
-        event_add(&mut conn, old, 1, 0, s, x, 1).await.unwrap();
-        event_add(&mut conn, both, 1, 0, s, x, 1).await.unwrap();
-        event_add(&mut conn, both, 9, 0, s, y, 1).await.unwrap();
-        event_add(&mut conn, old, 1, 0, s, y, 1).await.unwrap();
+        events_add(&mut conn, [[old, 1, 0, s, x, 1]]).await.unwrap();
+        events_add(&mut conn, [[both, 1, 0, s, x, 1]])
+            .await
+            .unwrap();
+        events_add(&mut conn, [[both, 9, 0, s, y, 1]])
+            .await
+            .unwrap();
+        events_add(&mut conn, [[old, 1, 0, s, y, 1]]).await.unwrap();
         drop(conn);
         let left = async || {
             sqlx::query_as::<_, (i64, i64)>(
