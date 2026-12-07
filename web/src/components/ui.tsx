@@ -1,8 +1,10 @@
 import {
+  Anchor,
   Autocomplete,
   type StyleProp,
   Badge,
   Button,
+  Collapse,
   Group,
   Modal,
   Select,
@@ -11,10 +13,11 @@ import {
   TextInput,
   Tooltip,
 } from '@mantine/core'
+import { IconChevronDown } from '@tabler/icons-react'
 import { useState, type ReactNode } from 'react'
 
 import { useAction } from '../api/hooks'
-import { countryName, flag, lengthInWords, parseLength } from '../lib/format'
+import { countryName, DURATIONS, flag, lengthInWords, parseLength } from '../lib/format'
 
 export function Country({ code, name = false }: { code: string | null; name?: boolean }) {
   return (
@@ -81,7 +84,36 @@ export function Panel({
   )
 }
 
-/** Lengths offered for bans and entries; `null` is "until lifted". */
+/** What a screen is for and how it works, folded behind a link: worth reading once, not on every visit. */
+export function Explain({ label, children }: { label: string; children: ReactNode }) {
+  const [open, setOpen] = useState(false)
+  return (
+    <div>
+      <Anchor
+        component="button"
+        fz={13}
+        aria-expanded={open}
+        onClick={() => {
+          setOpen((o) => !o)
+        }}
+        style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}
+      >
+        {label}
+        <IconChevronDown
+          size={14}
+          style={{ transform: open ? 'rotate(180deg)' : undefined, transition: 'transform 150ms' }}
+        />
+      </Anchor>
+      <Collapse expanded={open}>
+        <Text component="div" fz={12.5} c="var(--ink-dim)" maw={760} mt={6}>
+          {children}
+        </Text>
+      </Collapse>
+    </div>
+  )
+}
+
+/** Durations offered for bans and entries; `null` is "until lifted". */
 const LENGTHS: { value: string; label: string }[] = [
   { value: '3600', label: '1 hour' },
   { value: '86400', label: '1 day' },
@@ -118,16 +150,14 @@ export function LengthSelect({
   )
 }
 
-/** Lengths a length input offers; any other can be typed. */
-const PRESETS = [3_600, 6 * 3_600, 86_400, 7 * 86_400, 30 * 86_400, 90 * 86_400, 365 * 86_400].map(
-  lengthInWords,
-)
+/** Durations a duration input offers; any other can be typed. */
+const PRESETS = DURATIONS.map(lengthInWords)
 
 // Full width on a phone, like every input there.
 const PHONE_WIDE = { base: '100%', sm: 160 }
 
-/** A length, typed ("90d", "12h", "2 weeks") or picked from a few, and shown in words ("3 months") once typed. A
- * length it can't read is refused (and marked). */
+/** A duration, typed ("90d", "12h", "2 weeks") or picked from a few, and shown in words ("3 months") once typed. A
+ * duration it can't read is refused (and marked). */
 export function LengthInput({
   label,
   description,
@@ -161,7 +191,7 @@ export function LengthInput({
       aria-label={ariaLabel ?? label}
       value={text}
       data={PRESETS}
-      // What was typed narrows the choice, unless it is the current length (then all are offered).
+      // What was typed narrows the choice, unless it is the current duration (then all are offered).
       filter={({ options, search }) => {
         const typed = search.trim().toLowerCase()
         if (typed === '' || parseLength(typed) === value) return options

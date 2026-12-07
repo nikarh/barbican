@@ -1,6 +1,14 @@
 import type { Feed, FeedDef, Item, NetworkUse, Source, Use } from '../api/generated/model'
 import { compact, count } from './format'
 
+/** How a list is doing, as its row's dot shows it. */
+export function health(f: Feed): 'off' | 'failing' | 'waiting' | 'ok' {
+  if (!f.def.enabled) return 'off'
+  if (f.error !== null) return 'failing'
+  if (f.changed === null) return 'waiting'
+  return 'ok'
+}
+
 /** What a feed does with what it lists. */
 export function feedUse(def: FeedDef): Use {
   if (!def.enabled) return 'off'
@@ -68,7 +76,7 @@ export const USE_EFFECTS: Record<Use, string> = {
     'Every address it lists is dropped, here and on the edges, like a blocked country. Bans and the allow list come first.',
   allow:
     'Every address it lists is never banned and is let through before any block, here and on the edges, like the allow list.',
-  data: 'Nothing by itself: rules can ask whether an address (or a user agent) is in it, address pages show it, and the policy can give its addresses a ban length of their own.',
+  data: 'Nothing by itself: rules can ask whether an address (or a user agent) is in it, address pages show it, and its addresses can have a ban duration of their own.',
 }
 
 /** "3 blocked · 1 off": the networks of a list that do otherwise than the list. */

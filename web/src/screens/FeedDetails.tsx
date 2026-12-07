@@ -168,7 +168,7 @@ export function NetworksDialog({ feed, onClose }: { feed: Feed; onClose: () => v
           <Text fz={12.5}>
             Every network not set otherwise is allowed: never banned, and let through before any
             block. For hosting networks, that is where most scanners and bots run from: allow only
-            what you trust, and give the rest data or a short ban length instead.
+            what you trust, and give the rest data or a short ban duration instead.
           </Text>
         </Alert>
       )}

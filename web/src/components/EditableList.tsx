@@ -27,6 +27,7 @@ export function EditableList<T>({
   items: T[]
   itemKey: (item: T) => string
   label: (item: T) => ReactNode
+  /** `null` for an item that has none. */
   value?: (item: T, index: number) => ReactNode
   onRemove: (index: number) => void
   removeLabel: (item: T) => string
@@ -51,25 +52,28 @@ export function EditableList<T>({
       {items.length === 0 && <div className={classes.empty}>{empty}</div>}
       {items.length > 0 && (
         <ul className={classes.rows}>
-          {items.map((item, i) => (
-            <li key={itemKey(item)} className={classes.row}>
-              <div className={classes.label}>{label(item)}</div>
-              {value !== undefined && <div className={classes.value}>{value(item, i)}</div>}
-              <Tooltip label={removeLabel(item)} openDelay={400}>
-                <ActionIcon
-                  className={classes.remove}
-                  variant="subtle"
-                  color="gray"
-                  onClick={() => {
-                    onRemove(i)
-                  }}
-                  aria-label={removeLabel(item)}
-                >
-                  <IconX size={16} />
-                </ActionIcon>
-              </Tooltip>
-            </li>
-          ))}
+          {items.map((item, i) => {
+            const v = value?.(item, i)
+            return (
+              <li key={itemKey(item)} className={classes.row}>
+                <div className={classes.label}>{label(item)}</div>
+                {v !== undefined && v !== null && <div className={classes.value}>{v}</div>}
+                <Tooltip label={removeLabel(item)} openDelay={400}>
+                  <ActionIcon
+                    className={classes.remove}
+                    variant="subtle"
+                    color="gray"
+                    onClick={() => {
+                      onRemove(i)
+                    }}
+                    aria-label={removeLabel(item)}
+                  >
+                    <IconX size={16} />
+                  </ActionIcon>
+                </Tooltip>
+              </li>
+            )
+          })}
         </ul>
       )}
       {add !== undefined && <div className={classes.add}>{add}</div>}

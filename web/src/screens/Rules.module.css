@@ -1,0 +1,22 @@
+/* A rule's card on a phone: its text across the whole width, its switch and buttons in a row under it. */
+.card {
+  overflow-wrap: anywhere;
+}
+
+.body {
+  padding: 10px 12px 8px;
+}
+
+.footer {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 6px 6px 12px;
+  border-top: 1px solid var(--hairline);
+}
+
+.actions {
+  display: flex;
+  gap: 2px;
+  margin-left: auto;
+}

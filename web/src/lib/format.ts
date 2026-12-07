@@ -98,6 +98,17 @@ const UNIT_NAMES: Record<string, [string, string]> = {
   s: ['second', 'seconds'],
 }
 
+/** The durations offered for bans: any other can be typed. */
+export const DURATIONS = [
+  3_600,
+  6 * 3_600,
+  86_400,
+  7 * 86_400,
+  30 * 86_400,
+  90 * 86_400,
+  365 * 86_400,
+]
+
 /** "90 days", "1 year", "1 hour 30 minutes": a length in words (two units at most). */
 export function lengthInWords(seconds: number): string {
   if (seconds <= 0) return '0 seconds'

@@ -43,7 +43,7 @@ Packages exist for Debian and Ubuntu (`.deb`, plus an apt repository), Arch Linu
 
 1. A source reads a line, and its parser turns it into an event, or skips it.
 2. Rules match the event: by path, method, status, host, user agent, user name, whether a blocklist lists the address, and so on. A rule bans when an address reaches its threshold within its time window.
-3. The hub records the event, keeps addresses people logged in from trusted, and picks a ban length from the rule and the policy (by country, network or blocklist, longer for repeat offenders).
+3. The hub records the event, keeps addresses people logged in from trusted, and picks a ban duration from the rule and the policy (by country, network or feed, longer for repeat offenders).
 4. The ban becomes an element of a kernel set with a timeout, on every edge, the one on the hub's host among them. The kernel lifts it when it expires, whether Barbican is running or not.
 
 Allowed addresses (your allow list, allowing feeds, your LAN and container networks) are never banned, and logins keep their address trusted for a while, so you don't lock yourself out.
