@@ -365,8 +365,10 @@ function FeedRow({
             </>
           )}
           {facts}
+          {/* On a phone on a line of its own; wider, in the line, so that every row is one line high. */}
           {f.coveredBy !== null && (
-            <span style={{ display: 'block', color: 'var(--status-warn)' }}>
+            <span style={{ color: 'var(--status-warn)' }}>
+              {bySource ? ' · ' : <br />}
               {f.coveredAll ? 'All' : 'Almost all'} of it is in “{f.coveredBy}” too
             </span>
           )}

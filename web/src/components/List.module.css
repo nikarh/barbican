@@ -204,9 +204,10 @@
     gap: 14px;
   }
 
+  /* Centred like the row's dot, value and button, also when the line under it takes several. */
   .text {
     flex-direction: row;
-    align-items: baseline;
+    align-items: center;
     gap: 14px;
   }
 
