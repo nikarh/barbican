@@ -36,6 +36,7 @@ import type {
   Use,
 } from '../api/generated/model'
 import { AddRow, DurationPicker, Empty, Row, Section } from '../components/List'
+import { valueControl } from '../components/listColumns'
 import { Explain, LengthInput } from '../components/ui'
 import { goBack, usePageHeader } from '../lib/back'
 import { useTier } from '../lib/columns'
@@ -1041,32 +1042,102 @@ function FeedPage({ id }: { id: number }) {
     waiting: 'Not fetched yet',
     ok: 'Up to date',
   }[state]
+  const whatItDoes = (
+    <Section
+      title="What it does"
+      footer={
+        <Explain label="What these mean">
+          <Stack gap={4}>
+            {usesFor(def.content)
+              .filter((x) => x !== 'off')
+              .map((x) => (
+                <div key={x}>
+                  <b>{labelOf(x, def.content)}</b>: {USE_EFFECTS[x]}
+                  {x === 'data' && def.content !== 'agents' && (
+                    <>
+                      {' '}
+                      {cap === undefined
+                        ? 'To keep bans of its addresses short, add it to '
+                        : `Bans of its addresses last at most ${lengthInWords(cap.secs)}: `}
+                      <Anchor href={href('settings', { tab: 'durations' })} fz="inherit">
+                        Ban durations › Shared addresses
+                      </Anchor>
+                      .
+                    </>
+                  )}
+                </div>
+              ))}
+          </Stack>
+        </Explain>
+      }
+    >
+      {/* Wider than a phone, the choice is as wide as its words, and what the chosen one does is beside it. */}
+      <div
+        style={
+          phone
+            ? { padding: 6 }
+            : { padding: '6px 14px 6px 6px', display: 'flex', alignItems: 'center', gap: 16 }
+        }
+      >
+        <SegmentedControl
+          fullWidth={phone}
+          value={u}
+          color={USE_COLORS[u]}
+          onChange={(v) => {
+            const next = withUse(def, v)
+            edit(next, def, `${def.name}: ${labelOf(v, def.content).toLowerCase()}`)
+          }}
+          data={usesFor(def.content).map((x) => ({ value: x, label: labelOf(x, def.content) }))}
+          style={phone ? undefined : { flex: 'none' }}
+        />
+        {!phone && (
+          <Text fz={13} c="var(--ink-dim)">
+            {USE_EFFECTS[u]}
+          </Text>
+        )}
+      </div>
+    </Section>
+  )
   return (
     <Stack gap="md">
       {!phone && (
-        <Title order={2} fz={22}>
-          {def.name}
-        </Title>
+        // Wider than a phone, where it is from is beside its name, as a link to the source's page.
+        <Group gap={10} align="baseline" wrap="wrap">
+          <Title order={2} fz={22}>
+            {def.name}
+          </Title>
+          {m !== null && (
+            <Text fz={13} c="var(--ink-dim)">
+              from{' '}
+              <Anchor href={m.source.homepage} target="_blank" rel="noreferrer" fz={13}>
+                {m.source.name} <IconExternalLink size={12} style={{ verticalAlign: -1 }} />
+              </Anchor>
+            </Text>
+          )}
+        </Group>
       )}
+      {/* Wider than a phone, what it does comes first: changing it changes the state under it, and the choice
+       * itself doesn't move. */}
+      {!phone && whatItDoes}
       <div className="panel" style={{ padding: 12 }}>
         <Group gap={8} wrap="nowrap" align="center">
           <span className={classes.dot} data-state={state} />
           <Text fw={600} fz={14.5} style={{ flex: 1 }}>
             {stateWord}
           </Text>
-          {def.enabled && (
-            <Button
-              size="xs"
-              variant="default"
-              leftSection={<IconRefresh size={14} />}
-              loading={refresh.isPending}
-              onClick={() => {
-                refresh.mutate({ id: def.id })
-              }}
-            >
-              Fetch now
-            </Button>
-          )}
+          {/* Off, it stays, disabled: the card keeps its height when the list is turned off. */}
+          <Button
+            size="xs"
+            variant="default"
+            leftSection={<IconRefresh size={14} />}
+            loading={refresh.isPending}
+            disabled={!def.enabled}
+            onClick={() => {
+              refresh.mutate({ id: def.id })
+            }}
+          >
+            Fetch now
+          </Button>
         </Group>
         <FeedState feed={f} now={now} />
         {f.coveredBy !== null && (
@@ -1077,60 +1148,7 @@ function FeedPage({ id }: { id: number }) {
         )}
       </div>
 
-      <Section
-        title="What it does"
-        footer={
-          <Explain label="What these mean">
-            <Stack gap={4}>
-              {usesFor(def.content)
-                .filter((x) => x !== 'off')
-                .map((x) => (
-                  <div key={x}>
-                    <b>{labelOf(x, def.content)}</b>: {USE_EFFECTS[x]}
-                    {x === 'data' && def.content !== 'agents' && (
-                      <>
-                        {' '}
-                        {cap === undefined
-                          ? 'To keep bans of its addresses short, add it to '
-                          : `Bans of its addresses last at most ${lengthInWords(cap.secs)}: `}
-                        <Anchor href={href('settings', { tab: 'durations' })} fz="inherit">
-                          Ban durations › Shared addresses
-                        </Anchor>
-                        .
-                      </>
-                    )}
-                  </div>
-                ))}
-            </Stack>
-          </Explain>
-        }
-      >
-        {/* Wider than a phone, the choice is as wide as its words, and what the chosen one does is beside it. */}
-        <div
-          style={
-            phone
-              ? { padding: 6 }
-              : { padding: '6px 14px 6px 6px', display: 'flex', alignItems: 'center', gap: 16 }
-          }
-        >
-          <SegmentedControl
-            fullWidth={phone}
-            value={u}
-            color={USE_COLORS[u]}
-            onChange={(v) => {
-              const next = withUse(def, v)
-              edit(next, def, `${def.name}: ${labelOf(v, def.content).toLowerCase()}`)
-            }}
-            data={usesFor(def.content).map((x) => ({ value: x, label: labelOf(x, def.content) }))}
-            style={phone ? undefined : { flex: 'none' }}
-          />
-          {!phone && (
-            <Text fz={13} c="var(--ink-dim)">
-              {USE_EFFECTS[u]}
-            </Text>
-          )}
-        </div>
-      </Section>
+      {phone && whatItDoes}
 
       <Section title="Settings">
         <Row
@@ -1173,7 +1191,7 @@ function FeedPage({ id }: { id: number }) {
                   )
                 }}
                 allowDeselect={false}
-                w={150}
+                className={valueControl}
               />
             }
           />
@@ -1204,15 +1222,17 @@ function FeedPage({ id }: { id: number }) {
             }}
           />
         ) : (
-          <Row
-            title="From"
-            sub={m.source.name}
-            value={
-              <Anchor href={m.source.homepage} target="_blank" rel="noreferrer" fz={13}>
-                About <IconExternalLink size={12} style={{ verticalAlign: -1 }} />
-              </Anchor>
-            }
-          />
+          phone && (
+            <Row
+              title="From"
+              sub={m.source.name}
+              value={
+                <Anchor href={m.source.homepage} target="_blank" rel="noreferrer" fz={13}>
+                  About <IconExternalLink size={12} style={{ verticalAlign: -1 }} />
+                </Anchor>
+              }
+            />
+          )
         )}
       </Section>
 

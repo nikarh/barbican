@@ -89,7 +89,8 @@ export function Overlap({
       return { x, ofThis, ofThat }
     })
     .toSorted((a, b) => Math.max(b.ofThis, b.ofThat) - Math.max(a.ofThis, a.ofThat))
-  const shown = all ? rows : rows.slice(0, 4)
+  // Wider than a phone, all of them: there is room.
+  const shown = all || !phone ? rows : rows.slice(0, 4)
   return (
     <Section
       title="Overlap"
@@ -158,7 +159,7 @@ export function Overlap({
           />
         )
       })}
-      {o.others.length > 4 && (
+      {phone && o.others.length > 4 && (
         <AddRow
           label={all ? 'Fewer' : `${String(o.others.length - 4)} more`}
           onClick={() => {
