@@ -371,7 +371,7 @@ export function DurationPicker({
       }}
       allowDeselect={false}
       className={classes.duration}
-      comboboxProps={{ position: 'bottom-end', width: 160 }}
+      comboboxProps={{ position: 'bottom-end' }}
       {...(remove === undefined
         ? {}
         : {

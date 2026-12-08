@@ -120,7 +120,7 @@
 }
 
 .duration {
-  width: 132px;
+  width: 180px;
 }
 
 .add {
@@ -218,7 +218,7 @@
   }
 
   .value {
-    flex: 0 0 var(--value-column, 150px);
+    flex: 0 0 var(--value-column, 200px);
     justify-content: flex-end;
   }
 
@@ -312,7 +312,7 @@
 }
 
 .addValue {
-  flex: 0 0 var(--value-column, 150px);
+  flex: 0 0 var(--value-column, 200px);
 }
 
 /* The list to pick from, in its dialog. */
