@@ -22,7 +22,7 @@ import {
   IconRefresh,
   IconTrash,
 } from '@tabler/icons-react'
-import { Fragment, useState, type ReactNode } from 'react'
+import { useState } from 'react'
 
 import { useAction, useFeedCatalog, useFeedEdit, useFeeds, usePolicy, useRules } from '../api/hooks'
 import type {
@@ -35,7 +35,7 @@ import type {
   Source,
   Use,
 } from '../api/generated/model'
-import { AddRow, Card, DurationPicker, Empty, GroupHead, Row, Section } from '../components/List'
+import { AddRow, DurationPicker, Empty, Row, Section } from '../components/List'
 import { Explain, LengthInput } from '../components/ui'
 import { goBack, usePageHeader } from '../lib/back'
 import { useTier } from '../lib/columns'
@@ -327,7 +327,18 @@ function feedHref(f: Feed): string {
 
 /** A list in a row: its state, its name, and a line of what it does, its size and age (or its failure). Opens its
  * page. */
-function FeedRow({ feed: f, now }: { feed: Feed; now: number }) {
+function FeedRow({
+  feed: f,
+  now,
+  source,
+  bySource = false,
+}: {
+  feed: Feed
+  now: number
+  source?: string | undefined
+  /** In a section of lists that do the same: where it is from (`source`, if its name doesn't say) instead. */
+  bySource?: boolean
+}) {
   const state = health(f)
   const facts =
     state === 'off' ? (
@@ -345,7 +356,15 @@ function FeedRow({ feed: f, now }: { feed: Feed; now: number }) {
       title={f.def.name}
       sub={
         <>
-          <UseWord use={feedUse(f.def)} content={f.def.content} /> · {facts}
+          {bySource ? (
+            source !== undefined && `${source} · `
+          ) : (
+            <>
+              <UseWord use={feedUse(f.def)} content={f.def.content} />
+              {' · '}
+            </>
+          )}
+          {facts}
           {f.coveredBy !== null && (
             <span style={{ display: 'block', color: 'var(--status-warn)' }}>
               {f.coveredAll ? 'All' : 'Almost all'} of it is in “{f.coveredBy}” too
@@ -655,24 +674,26 @@ const FILTER_LABELS: Record<Filter, string> = {
   redundant: 'Redundant',
 }
 
-/** The feeds, or one feed's page (`feed`, its id). */
+/** Where a list is from, unless its name says it already. */
+function sourceOf(f: Feed, catalog: Source[]): string | undefined {
+  const name = catalogOf(f.def, catalog)?.source.name
+  if (name === undefined) return 'Added by URL'
+  return f.def.name.toLowerCase().startsWith(name.toLowerCase()) ? undefined : name
+}
+
+/** Wider than a phone, the lists in use are in a section for each thing they do, as the allow and deny lists
+ * are. */
+const USE_SECTIONS: { use: Use; title: string }[] = [
+  { use: 'block', title: 'Blocking' },
+  { use: 'allow', title: 'Allowing' },
+  { use: 'data', title: 'Data' },
+  { use: 'off', title: 'Off' },
+]
+
 const OWN_EMPTY =
   'Any URL of addresses, networks or user agents, with HTTP basic authentication if it needs it: CrowdSec’s blocklists, for one, through a “blocklist integration” of a CrowdSec console account (its URL, user and password).'
 
-/** A section's button at the right of its name (wider than a phone, where it is the card's last row). */
-function HeadButton({ onClick, children }: { onClick: () => void; children: ReactNode }) {
-  return (
-    <Button
-      size="compact-sm"
-      variant="subtle"
-      leftSection={<IconPlus size={14} />}
-      onClick={onClick}
-    >
-      {children}
-    </Button>
-  )
-}
-
+/** The feeds, or one feed's page (`feed`, its id). */
 export function FeedsTab({ feed }: { feed: number | null }) {
   return feed === null ? <FeedList /> : <FeedPage id={feed} />
 }
@@ -735,22 +756,35 @@ function FeedList() {
         before and is tried again after 5 minutes, then 10, 20, and so on up to the list’s schedule.
       </Explain>
 
-      <SegmentedControl
-        fullWidth={phone}
-        style={{ alignSelf: phone ? 'stretch' : 'flex-start' }}
-        value={view}
-        onChange={(v) => {
-          setView(v)
-        }}
-        data={[
-          { value: 'used', label: `In use (${String(list.length)})` },
-          { value: 'catalog', label: `Catalog (${String(catalog.length)})` },
-        ]}
-      />
+      <Group justify="space-between" gap="sm">
+        <SegmentedControl
+          fullWidth={phone}
+          style={{ alignSelf: phone ? 'stretch' : 'flex-start' }}
+          value={view}
+          onChange={(v) => {
+            setView(v)
+          }}
+          data={[
+            { value: 'used', label: `In use (${String(list.length)})` },
+            { value: 'catalog', label: `Catalog (${String(catalog.length)})` },
+          ]}
+        />
+        {!phone && (
+          <Button
+            variant="default"
+            leftSection={<IconPlus size={16} />}
+            onClick={() => {
+              setAdding(true)
+            }}
+          >
+            Add a list by URL
+          </Button>
+        )}
+      </Group>
 
       {view === 'used' && (
         <>
-          {list.length > 0 && (
+          {phone && list.length > 0 && (
             <Stack gap={6}>
               <Chip.Group
                 multiple={false}
@@ -780,64 +814,90 @@ function FeedList() {
             </Stack>
           )}
 
-          {(() => {
-            // Each source's lists, then the ones added by hand: on a phone a section each, with the button that
-            // adds more as its last row; wider, groups of one table, the button in each group's head.
-            const groups = used.flatMap((source) => {
-              const shown = (bySource.get(source.id) ?? []).filter(matches)
-              if (shown.length === 0) return []
-              return [
-                {
-                  key: source.id,
-                  title: (
-                    <Group gap={4} wrap="nowrap" component="span">
-                      {source.name}
-                      <ActionIcon
-                        component="a"
-                        href={source.homepage}
-                        target="_blank"
-                        rel="noreferrer"
-                        size="sm"
-                        color="gray"
-                        aria-label={`About ${source.name}`}
-                      >
-                        <IconExternalLink size={13} />
-                      </ActionIcon>
-                    </Group>
-                  ),
-                  shown,
+          {!phone &&
+            USE_SECTIONS.map(({ use, title }) => {
+              const of = list.filter((f) => feedUse(f.def) === use)
+              if (of.length === 0) return null
+              return (
+                <Section
+                  key={use}
+                  title={title}
+                  description={USE_EFFECTS[use]}
+                  footer={
+                    use === 'block'
+                      ? `They hold ${count(blocked)} prefixes, here and on the edges.`
+                      : undefined
+                  }
+                >
+                  {of.map((f) => (
+                    <FeedRow
+                      key={f.def.id}
+                      feed={f}
+                      now={now}
+                      source={sourceOf(f, catalog)}
+                      bySource
+                    />
+                  ))}
+                </Section>
+              )
+            })}
+
+          {phone &&
+            (() => {
+              // Each source's lists, then the ones added by hand: on a phone a section each, with the button that
+              // adds more as its last row; wider, groups of one table, the button in each group's head.
+              const groups = used.flatMap((source) => {
+                const shown = (bySource.get(source.id) ?? []).filter(matches)
+                if (shown.length === 0) return []
+                return [
+                  {
+                    key: source.id,
+                    title: (
+                      <Group gap={4} wrap="nowrap" component="span">
+                        {source.name}
+                        <ActionIcon
+                          component="a"
+                          href={source.homepage}
+                          target="_blank"
+                          rel="noreferrer"
+                          size="sm"
+                          color="gray"
+                          aria-label={`About ${source.name}`}
+                        >
+                          <IconExternalLink size={13} />
+                        </ActionIcon>
+                      </Group>
+                    ),
+                    shown,
+                    add:
+                      filter === 'all' && canAdd(source, current(source, list, catalog))
+                        ? {
+                            label: 'Add more from this source',
+                            onClick: () => {
+                              setOpened(source)
+                            },
+                          }
+                        : null,
+                    empty: null as string | null,
+                  },
+                ]
+              })
+              if (filter === 'all' || own.some(matches))
+                groups.push({
+                  key: 'own',
+                  title: <>Your own lists</>,
+                  shown: own.filter(matches),
                   add:
-                    filter === 'all' && canAdd(source, current(source, list, catalog))
+                    filter === 'all'
                       ? {
-                          short: 'Add more',
-                          label: 'Add more from this source',
+                          label: 'Add a list by URL',
                           onClick: () => {
-                            setOpened(source)
+                            setAdding(true)
                           },
                         }
                       : null,
-                  empty: null as string | null,
-                },
-              ]
-            })
-            if (filter === 'all' || own.some(matches))
-              groups.push({
-                key: 'own',
-                title: <>Your own lists</>,
-                shown: own.filter(matches),
-                add:
-                  filter === 'all'
-                    ? {
-                        short: 'Add a list by URL',
-                        label: 'Add a list by URL',
-                        onClick: () => {
-                          setAdding(true)
-                        },
-                      }
-                    : null,
-                empty: own.length === 0 ? OWN_EMPTY : null,
-              })
-            if (phone)
+                  empty: own.length === 0 ? OWN_EMPTY : null,
+                })
               return groups.map((g) => (
                 <Section key={g.key} title={g.title}>
                   {g.empty !== null && <Empty>{g.empty}</Empty>}
@@ -847,28 +907,7 @@ function FeedList() {
                   {g.add !== null && <AddRow label={g.add.label} onClick={g.add.onClick} />}
                 </Section>
               ))
-            if (groups.length === 0) return null
-            return (
-              <Card>
-                {groups.map((g) => (
-                  <Fragment key={g.key}>
-                    <GroupHead
-                      title={g.title}
-                      action={
-                        g.add === null ? undefined : (
-                          <HeadButton onClick={g.add.onClick}>{g.add.short}</HeadButton>
-                        )
-                      }
-                    />
-                    {g.empty !== null && <Empty>{g.empty}</Empty>}
-                    {g.shown.map((f) => (
-                      <FeedRow key={f.def.id} feed={f} now={now} />
-                    ))}
-                  </Fragment>
-                ))}
-              </Card>
-            )
-          })()}
+            })()}
 
           {list.length === 0 && feeds.data !== undefined && (
             <Text fz={13} c="var(--ink-dim)">

@@ -10,50 +10,25 @@ import classes from './List.module.css'
 // title, and a line under it that starts with what it does), its value at the right and its button; the last row
 // adds to the list; a note under the card.
 
-/** A section: its name, what it is for (shown, in a sentence or two, when that isn't plain), its card and a note.
- * `action`, a button, goes at the right of its name. */
+/** A section: its name, what it is for (shown, in a sentence or two, when that isn't plain), its card and a note. */
 export function Section({
   title,
   description,
   footer,
-  action,
   children,
 }: {
   title: ReactNode
   description?: ReactNode
   footer?: ReactNode
-  action?: ReactNode
   children: ReactNode
 }) {
   return (
     <section className={classes.section}>
-      {action === undefined ? (
-        <h2 className={classes.title}>{title}</h2>
-      ) : (
-        <div className={classes.head}>
-          <h2 className={classes.title}>{title}</h2>
-          <span className={classes.action}>{action}</span>
-        </div>
-      )}
+      <h2 className={classes.title}>{title}</h2>
       {description !== undefined && <div className={classes.description}>{description}</div>}
       <div className={classes.card}>{children}</div>
       {footer !== undefined && <div className={classes.footer}>{footer}</div>}
     </section>
-  )
-}
-
-/** A card of rows without a section around it. */
-export function Card({ children }: { children: ReactNode }) {
-  return <div className={classes.card}>{children}</div>
-}
-
-/** The head of a group of rows in a card: its name, and a button at the right. */
-export function GroupHead({ title, action }: { title: ReactNode; action?: ReactNode }) {
-  return (
-    <div className={classes.groupHead}>
-      <span className={classes.groupTitle}>{title}</span>
-      {action}
-    </div>
   )
 }
 
@@ -84,10 +59,13 @@ export function Row({
         {sub !== undefined && sub !== null && <span className={classes.sub}>{sub}</span>}
       </span>
       {value !== undefined && <span className={classes.value}>{value}</span>}
-      {action}
-      {(href !== undefined || onClick !== undefined) && (
-        <IconChevronRight size={18} className={classes.chevron} aria-hidden="true" />
-      )}
+      {/* In a wide card, a column as wide in every row, empty or not, so the values line up. */}
+      <span className={classes.slot}>
+        {action}
+        {(href !== undefined || onClick !== undefined) && (
+          <IconChevronRight size={18} className={classes.chevron} aria-hidden="true" />
+        )}
+      </span>
     </>
   )
   const controls = value !== undefined || undefined
@@ -194,14 +172,10 @@ function codeOf(value: string): string {
   return value.slice(value.indexOf(':') + 1)
 }
 
-/** The add row of a wide card: the form or the fields that add to the list, in the row. */
+/** The add row of a wide card: the form or the fields that add to the list, in the row, in the columns of the rows
+ * above (`addTitle`, `addSub`, `addValue`, `addSlot`). */
 export function AddInline({ children }: { children: ReactNode }) {
-  return (
-    <div className={classes.addInline}>
-      <IconPlus size={16} className={classes.addIcon} aria-hidden="true" />
-      {children}
-    </div>
-  )
+  return <div className={classes.addInline}>{children}</div>
 }
 
 /** The add row: what is picked is added at once. `extra` adds options for what was typed (an AS number, say).
@@ -213,8 +187,11 @@ export function AddPicker({
   onAdd,
   extra,
   empty = 'Nothing found',
+  placeholder = `${label}…`,
 }: {
   label: string
+  /** The field's, wider than a phone, if the label doesn't fit in it. */
+  placeholder?: string
   data: { group: string; items: PickerOption[] }[]
   onAdd: (value: string) => void
   extra?: (search: string) => PickerOption[]
@@ -241,8 +218,9 @@ export function AddPicker({
     return (
       <AddInline>
         <Select
-          className={classes.addSearch}
-          placeholder={`${label}…`}
+          className={classes.addTitle}
+          comboboxProps={{ width: 360, position: 'bottom-start' }}
+          placeholder={placeholder}
           aria-label={label}
           searchable
           value={null}

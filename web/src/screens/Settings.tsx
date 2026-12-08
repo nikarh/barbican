@@ -1,4 +1,5 @@
 import {
+  ActionIcon,
   Alert,
   Anchor,
   Button,
@@ -20,6 +21,7 @@ import {
   IconHourglass,
   IconInfoCircle,
   IconMapPin,
+  IconPlus,
   IconRouter,
   IconShieldCheck,
   IconWorldOff,
@@ -51,6 +53,7 @@ import {
   Row,
   Section,
 } from '../components/List'
+import { addColumns, valueControl } from '../components/listColumns'
 import { Explain, LengthSelect } from '../components/ui'
 import { goBack, usePageHeader } from '../lib/back'
 import { savedWithUndo } from '../lib/saved'
@@ -173,7 +176,7 @@ function DurationsPage() {
                       )
                     }}
                     allowDeselect={false}
-                    w={132}
+                    className={valueControl}
                   />
                 }
               />
@@ -303,6 +306,7 @@ function DurationsPage() {
               ))}
               <AddPicker
                 label="Add a country, network or data list"
+                placeholder="Add a country, network or list…"
                 empty="Nothing found. A network: type its AS number."
                 data={[
                   ...(dataLists.length > 0
@@ -438,48 +442,58 @@ function PlaceExtentLine({
 
 const BOLD = { color: 'var(--ink)', fontWeight: 620 }
 
-/** All of the blocked countries and continents together. */
+/** All of the blocked countries and continents together. On a phone one fact a line: the line is long, and wrapped
+ * it reads worse than three short ones; wider, in one line. */
 function CoverageTotal({ coverage, stale }: { coverage: BlockCoverage; stale: boolean }) {
+  const phone = useTier() === 'phone'
   const t = coverage.total
-  return (
-    <div style={{ opacity: stale ? 0.55 : 1, transition: 'opacity 150ms' }}>
-      <Text fz={13} fw={620} c="var(--ink)">
-        Blocked in all
-      </Text>
-      {/* One fact a line: the line is long, and wrapped it reads worse than three short ones. */}
-      <Stack gap={1} mt={2} fz={13} c="var(--ink-dim)" className="num">
-        <div>
-          <b style={BOLD}>{count(t.prefixes)}</b> {t.prefixes === 1 ? 'prefix' : 'prefixes'} in the
-          firewall
-        </div>
-        <div>
-          <b style={BOLD}>{compact(t.v4Addresses)}</b> IPv4 addresses (
-          {share(t.v4Addresses, coverage.known.v4Addresses)} of those located)
-        </div>
-        {coverage.ipv6 ? (
-          t.v6Networks > 0 && (
-            <div>
+  const facts = [
+    <span key="p">
+      <b style={BOLD}>{count(t.prefixes)}</b> {t.prefixes === 1 ? 'prefix' : 'prefixes'} in the
+      firewall
+    </span>,
+    <span key="v4">
+      <b style={BOLD}>{compact(t.v4Addresses)}</b> IPv4 addresses (
+      {share(t.v4Addresses, coverage.known.v4Addresses)} of those located)
+    </span>,
+    ...(coverage.ipv6
+      ? t.v6Networks > 0
+        ? [
+            <span key="v6">
               <b style={BOLD}>{compact(t.v6Networks)}</b>{' '}
               <Tooltip label={V6_HINT} openDelay={300}>
                 <span style={{ textDecoration: 'underline dotted', textUnderlineOffset: 3 }}>
                   IPv6 /48s
                 </span>
               </Tooltip>
-            </div>
-          )
-        ) : (
-          <Tooltip label={V4_ONLY_HINT} openDelay={300}>
-            <div
-              style={{
-                textDecoration: 'underline dotted',
-                textUnderlineOffset: 3,
-                width: 'fit-content',
-              }}
-            >
+            </span>,
+          ]
+        : []
+      : [
+          <Tooltip key="v4only" label={V4_ONLY_HINT} openDelay={300}>
+            <span style={{ textDecoration: 'underline dotted', textUnderlineOffset: 3 }}>
               IPv4 only
-            </div>
-          </Tooltip>
-        )}
+            </span>
+          </Tooltip>,
+        ]),
+  ]
+  const style = { opacity: stale ? 0.55 : 1, transition: 'opacity 150ms' }
+  if (!phone)
+    return (
+      <Text fz={13} c="var(--ink-dim)" className="num" style={style}>
+        <b style={BOLD}>Blocked in all:</b>{' '}
+        {facts.flatMap((f, i) => (i === 0 ? [f] : [<span key={`d${String(i)}`}> · </span>, f]))}
+      </Text>
+    )
+  return (
+    <div style={style}>
+      <Text fz={13} fw={620} c="var(--ink)">
+        Blocked in all
+      </Text>
+      <Stack gap={1} mt={2} fz={13} c="var(--ink-dim)" className="num">
+        {facts.map((f) => (
+          <div key={f.key}>{f}</div>
+        ))}
       </Stack>
     </div>
   )
@@ -635,7 +649,7 @@ function EventsPage() {
                   )
                 }}
                 allowDeselect={false}
-                w={132}
+                className={valueControl}
               />
             }
           />
@@ -702,7 +716,6 @@ function EntryInline({ allow }: { allow: boolean }) {
   return (
     <AddInline>
       <form
-        className={classes.entryForm}
         onSubmit={(e) => {
           e.preventDefault()
           save.mutate(
@@ -725,7 +738,7 @@ function EntryInline({ allow }: { allow: boolean }) {
           }}
           required
           classNames={{ input: 'mono' }}
-          className={classes.entryNet}
+          className={addColumns.title}
         />
         <TextInput
           aria-label="Note"
@@ -734,14 +747,24 @@ function EntryInline({ allow }: { allow: boolean }) {
           onChange={(e) => {
             setNote(e.currentTarget.value)
           }}
-          className={classes.entryNote}
+          className={addColumns.sub}
         />
-        <div className={classes.entryFor}>
+        <div className={addColumns.value}>
           <LengthSelect label="For" hideLabel value={secs} onChange={setSecs} />
         </div>
-        <Button type="submit" variant="default" loading={save.isPending}>
-          {allow ? 'Allow' : 'Deny'}
-        </Button>
+        <span className={addColumns.slot}>
+          <Tooltip label={allow ? 'Allow' : 'Deny'} openDelay={300}>
+            <ActionIcon
+              type="submit"
+              size={32}
+              variant="default"
+              loading={save.isPending}
+              aria-label={allow ? 'Allow' : 'Deny'}
+            >
+              <IconPlus size={16} />
+            </ActionIcon>
+          </Tooltip>
+        </span>
       </form>
     </AddInline>
   )
@@ -764,6 +787,7 @@ function EntriesPage() {
   const remove = useAction('entry.delete')
   const restore = useAction('entry.save')
   const list = entries.data ?? []
+  const left = (e: Entry) => (e.until === null ? 'no end' : remaining(e.until, now))
   const section = (allow: boolean) => {
     const of = list.filter((e) => e.allow === allow)
     const rows = (e: Entry) => (
@@ -774,9 +798,9 @@ function EntriesPage() {
             {e.net}
           </span>
         }
-        sub={[e.note, e.until === null ? 'no end' : remaining(e.until, now)]
-          .filter((x) => x !== '')
-          .join(' · ')}
+        // Wider than a phone, how long it lasts is in the column of the values.
+        sub={(phone ? [e.note, left(e)] : [e.note]).filter((x) => x !== '').join(' · ')}
+        value={phone ? undefined : left(e)}
         action={
           <RemoveButton
             label={`Remove ${e.net}`}
@@ -803,11 +827,7 @@ function EntriesPage() {
     )
     return (
       <Section
-        title={
-          <span style={{ color: allow ? 'var(--status-good)' : 'var(--status-bad)' }}>
-            {allow ? 'Allowed' : 'Denied'}
-          </span>
-        }
+        title={allow ? 'Allowed' : 'Denied'}
         description={
           allow
             ? 'Never banned or blocked, whatever the rules or the blocked countries say.'
@@ -937,7 +957,7 @@ const PAGES = [
   { tab: 'lists', label: 'Allow and deny', icon: IconShieldCheck },
   { tab: 'geoip', label: 'Geolocation', icon: IconMapPin },
   { tab: 'edges', label: 'Edges', icon: IconRouter },
-  { tab: 'events', label: 'Events', icon: IconDatabase },
+  { tab: 'retention', label: 'Retention', icon: IconDatabase },
   { tab: 'about', label: 'About', icon: IconInfoCircle },
 ] as const
 
@@ -948,7 +968,11 @@ type Tab = Page['tab']
 const FIRST_OF_HUB: Tab = 'geoip'
 
 /** Tabs of earlier versions, as links and bookmarks may still have them. */
-const RENAMED: Record<string, Tab> = { policy: 'durations', places: 'blocked' }
+const RENAMED: Record<string, Tab> = {
+  policy: 'durations',
+  places: 'blocked',
+  events: 'retention',
+}
 
 function PageContent({ tab, feed }: { tab: Tab; feed: number | null }) {
   switch (tab) {
@@ -964,7 +988,7 @@ function PageContent({ tab, feed }: { tab: Tab; feed: number | null }) {
       return <GeoDatabases />
     case 'edges':
       return <EdgesTab />
-    case 'events':
+    case 'retention':
       return <EventsPage />
     case 'about':
       return <AboutPage />
@@ -992,7 +1016,7 @@ function useSummaries(edgeApi: boolean): Partial<Record<Tab, ReactNode>> {
       .join(' · ')
     const blocked = policy.blockedCountries.length + policy.blockedContinents.length
     s.blocked = blocked === 0 ? 'None blocked' : `${String(blocked)} blocked`
-    s.events = `Kept for ${count(policy.retentionDays)} days`
+    s.retention = `Events kept for ${count(policy.retentionDays)} days`
   }
   if (feeds !== undefined) {
     const used = feeds.filter((f) => feedUse(f.def) !== 'off').length

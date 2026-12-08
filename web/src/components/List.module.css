@@ -1,24 +1,7 @@
-/* A section of a settings page: its name (with, wider than a phone, its button at the right), its card of rows, a
- * note under it. As wide as the page: in a wide card the rows are a table (see below). */
+/* A section of a settings page: its name, its card of rows, a note under it. As wide as the page: in a wide card the
+ * rows are a table (see below). */
 .section {
   min-width: 0;
-}
-
-.head {
-  display: flex;
-  align-items: flex-end;
-  gap: 12px;
-  margin-bottom: 6px;
-}
-
-.head .title {
-  flex: 1;
-  min-width: 0;
-  margin-bottom: 0;
-}
-
-.head .action {
-  flex: none;
 }
 
 .section + .section {
@@ -36,7 +19,6 @@
 
 .description {
   margin: 0 4px 8px;
-  max-width: 720px;
   font-size: 13px;
   line-height: 1.45;
   color: var(--ink-dim);
@@ -56,30 +38,9 @@
 
 .footer {
   margin: 6px 4px 0;
-  max-width: 720px;
   font-size: 12.5px;
   line-height: 1.45;
   color: var(--ink-dim);
-}
-
-/* The head of a group of rows in a card. */
-.groupHead {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  min-height: 38px;
-  padding: 3px 10px 3px 14px;
-  background: var(--bg);
-}
-
-.groupTitle {
-  flex: 1;
-  min-width: 0;
-  font-size: 12px;
-  font-weight: 650;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
-  color: var(--ink-faint);
 }
 
 /* What it is, then its value and its button at the right. */
@@ -246,7 +207,30 @@
   .text {
     flex-direction: row;
     align-items: baseline;
-    gap: 16px;
+    gap: 14px;
+  }
+
+  /* A row with a lead (a state's dot): the lead is in the first column, so the second starts where it does in rows
+   * without one. */
+  .lead + .text .rowTitle {
+    flex-basis: calc(var(--title-column, 280px) - 40px);
+  }
+
+  .value {
+    flex: 0 0 var(--value-column, 150px);
+    justify-content: flex-end;
+  }
+
+  .value .duration {
+    width: 100%;
+  }
+
+  .row .slot,
+  .addInline .slot {
+    flex: 0 0 32px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
   }
 
   .rowTitle {
@@ -273,28 +257,50 @@
 
 /* Not much wider (a tablet): a narrower first column. */
 @container (min-width: 720px) and (max-width: 960px) {
-  .rowTitle {
+  .rowTitle,
+  .addTitle {
     flex-basis: 200px;
+  }
+
+  .lead + .text .rowTitle {
+    flex-basis: 160px;
   }
 }
 
-/* The add row of a wide card: a field to search what to add, or a form, in the row. */
+/* A row's button or chevron. Narrow, as if it weren't there; wide, a column of its own (above). */
+.slot {
+  display: contents;
+}
+
+/* The add row of a wide card: a field to search what to add, or a form, in the columns of the rows. */
 .addInline {
   display: flex;
   align-items: center;
-  flex-wrap: wrap;
-  gap: 8px;
+  gap: 14px;
+  min-height: 48px;
   padding: 7px 10px 7px 14px;
 }
 
-.addIcon {
-  flex: none;
-  color: var(--accent);
+.addInline > form {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 14px;
 }
 
-.addSearch {
-  width: 360px;
-  max-width: 100%;
+.addTitle {
+  flex: 0 0 var(--title-column, 280px);
+  min-width: 0;
+}
+
+.addSub {
+  flex: 1;
+  min-width: 0;
+}
+
+.addValue {
+  flex: 0 0 var(--value-column, 150px);
 }
 
 /* The list to pick from, in its dialog. */
