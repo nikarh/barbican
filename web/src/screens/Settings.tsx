@@ -225,16 +225,14 @@ function DurationsPage() {
                           `${countryName(l.country)}: bans last at most ${lengthInWords(secs)}`,
                         )
                       }}
-                    />
-                  }
-                  action={
-                    <RemoveButton
-                      label={`Remove ${countryName(l.country)}`}
-                      onClick={() => {
-                        edit(
-                          { countryLengths: p.countryLengths.filter((x) => x !== l) },
-                          `${countryName(l.country)} removed from shared addresses`,
-                        )
+                      remove={{
+                        label: `Remove ${countryName(l.country)}`,
+                        onClick: () => {
+                          edit(
+                            { countryLengths: p.countryLengths.filter((x) => x !== l) },
+                            `${countryName(l.country)} removed from shared addresses`,
+                          )
+                        },
                       }}
                     />
                   }
@@ -257,16 +255,14 @@ function DurationsPage() {
                           `AS${String(l.asn)}: bans last at most ${lengthInWords(secs)}`,
                         )
                       }}
-                    />
-                  }
-                  action={
-                    <RemoveButton
-                      label={`Remove AS${String(l.asn)}`}
-                      onClick={() => {
-                        edit(
-                          { asnLengths: p.asnLengths.filter((x) => x !== l) },
-                          `AS${String(l.asn)} removed from shared addresses`,
-                        )
+                      remove={{
+                        label: `Remove AS${String(l.asn)}`,
+                        onClick: () => {
+                          edit(
+                            { asnLengths: p.asnLengths.filter((x) => x !== l) },
+                            `AS${String(l.asn)} removed from shared addresses`,
+                          )
+                        },
                       }}
                     />
                   }
@@ -289,16 +285,14 @@ function DurationsPage() {
                           `${l.list}: bans last at most ${lengthInWords(secs)}`,
                         )
                       }}
-                    />
-                  }
-                  action={
-                    <RemoveButton
-                      label={`Remove ${l.list}`}
-                      onClick={() => {
-                        edit(
-                          { listLengths: p.listLengths.filter((x) => x !== l) },
-                          `${l.list} removed from shared addresses`,
-                        )
+                      remove={{
+                        label: `Remove ${l.list}`,
+                        onClick: () => {
+                          edit(
+                            { listLengths: p.listLengths.filter((x) => x !== l) },
+                            `${l.list} removed from shared addresses`,
+                          )
+                        },
                       }}
                     />
                   }

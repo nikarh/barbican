@@ -218,7 +218,7 @@ export function AddPicker({
     return (
       <AddInline>
         <Select
-          className={classes.addTitle}
+          className={classes.addSearch}
           comboboxProps={{ width: 360, position: 'bottom-start' }}
           placeholder={placeholder}
           aria-label={label}
@@ -309,17 +309,21 @@ function OptionLabel({ value, label }: PickerOption) {
 
 const OTHER = 'other'
 
-/** A duration picked from a few, or another one typed ("90d", "2 weeks") after picking "Other…". */
+/** A duration picked from a few, or another one typed ("90d", "2 weeks") after picking "Other…". With `remove`, the
+ * button that removes its row is in it, where its arrow would be: the row needs no column for it, and the picker
+ * is as wide as the others. */
 export function DurationPicker({
   value,
   onChange,
   'aria-label': ariaLabel,
   durations = DURATIONS,
+  remove,
 }: {
   value: number
   onChange: (secs: number) => void
   'aria-label': string
   durations?: readonly number[]
+  remove?: { label: string; onClick: () => void }
 }) {
   const [typing, setTyping] = useState<string | null>(null)
   if (typing !== null) {
@@ -368,6 +372,25 @@ export function DurationPicker({
       allowDeselect={false}
       className={classes.duration}
       comboboxProps={{ position: 'bottom-end', width: 160 }}
+      {...(remove === undefined
+        ? {}
+        : {
+            rightSection: (
+              <Tooltip label={remove.label} openDelay={400}>
+                <ActionIcon
+                  className={classes.remove}
+                  variant="subtle"
+                  color="gray"
+                  size={24}
+                  onClick={remove.onClick}
+                  aria-label={remove.label}
+                >
+                  <IconX size={14} />
+                </ActionIcon>
+              </Tooltip>
+            ),
+            rightSectionPointerEvents: 'all' as const,
+          })}
     />
   )
 }
