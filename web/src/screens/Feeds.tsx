@@ -15,8 +15,14 @@ import {
   TextInput,
   Title,
 } from '@mantine/core'
-import { IconExternalLink, IconInfoCircle, IconRefresh, IconTrash } from '@tabler/icons-react'
-import { useState } from 'react'
+import {
+  IconExternalLink,
+  IconInfoCircle,
+  IconPlus,
+  IconRefresh,
+  IconTrash,
+} from '@tabler/icons-react'
+import { Fragment, useState, type ReactNode } from 'react'
 
 import { useAction, useFeedCatalog, useFeedEdit, useFeeds, usePolicy, useRules } from '../api/hooks'
 import type {
@@ -29,7 +35,7 @@ import type {
   Source,
   Use,
 } from '../api/generated/model'
-import { AddRow, DurationPicker, Empty, Row, Section } from '../components/List'
+import { AddRow, Card, DurationPicker, Empty, GroupHead, Row, Section } from '../components/List'
 import { Explain, LengthInput } from '../components/ui'
 import { goBack, usePageHeader } from '../lib/back'
 import { useTier } from '../lib/columns'
@@ -650,6 +656,23 @@ const FILTER_LABELS: Record<Filter, string> = {
 }
 
 /** The feeds, or one feed's page (`feed`, its id). */
+const OWN_EMPTY =
+  'Any URL of addresses, networks or user agents, with HTTP basic authentication if it needs it: CrowdSec’s blocklists, for one, through a “blocklist integration” of a CrowdSec console account (its URL, user and password).'
+
+/** A section's button at the right of its name (wider than a phone, where it is the card's last row). */
+function HeadButton({ onClick, children }: { onClick: () => void; children: ReactNode }) {
+  return (
+    <Button
+      size="compact-sm"
+      variant="subtle"
+      leftSection={<IconPlus size={14} />}
+      onClick={onClick}
+    >
+      {children}
+    </Button>
+  )
+}
+
 export function FeedsTab({ feed }: { feed: number | null }) {
   return feed === null ? <FeedList /> : <FeedPage id={feed} />
 }
@@ -757,66 +780,95 @@ function FeedList() {
             </Stack>
           )}
 
-          {used.map((source) => {
-            const shown = (bySource.get(source.id) ?? []).filter(matches)
-            if (shown.length === 0) return null
+          {(() => {
+            // Each source's lists, then the ones added by hand: on a phone a section each, with the button that
+            // adds more as its last row; wider, groups of one table, the button in each group's head.
+            const groups = used.flatMap((source) => {
+              const shown = (bySource.get(source.id) ?? []).filter(matches)
+              if (shown.length === 0) return []
+              return [
+                {
+                  key: source.id,
+                  title: (
+                    <Group gap={4} wrap="nowrap" component="span">
+                      {source.name}
+                      <ActionIcon
+                        component="a"
+                        href={source.homepage}
+                        target="_blank"
+                        rel="noreferrer"
+                        size="sm"
+                        color="gray"
+                        aria-label={`About ${source.name}`}
+                      >
+                        <IconExternalLink size={13} />
+                      </ActionIcon>
+                    </Group>
+                  ),
+                  shown,
+                  add:
+                    filter === 'all' && canAdd(source, current(source, list, catalog))
+                      ? {
+                          short: 'Add more',
+                          label: 'Add more from this source',
+                          onClick: () => {
+                            setOpened(source)
+                          },
+                        }
+                      : null,
+                  empty: null as string | null,
+                },
+              ]
+            })
+            if (filter === 'all' || own.some(matches))
+              groups.push({
+                key: 'own',
+                title: <>Your own lists</>,
+                shown: own.filter(matches),
+                add:
+                  filter === 'all'
+                    ? {
+                        short: 'Add a list by URL',
+                        label: 'Add a list by URL',
+                        onClick: () => {
+                          setAdding(true)
+                        },
+                      }
+                    : null,
+                empty: own.length === 0 ? OWN_EMPTY : null,
+              })
+            if (phone)
+              return groups.map((g) => (
+                <Section key={g.key} title={g.title}>
+                  {g.empty !== null && <Empty>{g.empty}</Empty>}
+                  {g.shown.map((f) => (
+                    <FeedRow key={f.def.id} feed={f} now={now} />
+                  ))}
+                  {g.add !== null && <AddRow label={g.add.label} onClick={g.add.onClick} />}
+                </Section>
+              ))
+            if (groups.length === 0) return null
             return (
-              <Section
-                key={source.id}
-                title={
-                  <Group gap={4} wrap="nowrap" component="span">
-                    {source.name}
-                    <ActionIcon
-                      component="a"
-                      href={source.homepage}
-                      target="_blank"
-                      rel="noreferrer"
-                      size="sm"
-                      color="gray"
-                      aria-label={`About ${source.name}`}
-                    >
-                      <IconExternalLink size={13} />
-                    </ActionIcon>
-                  </Group>
-                }
-              >
-                {shown.map((f) => (
-                  <FeedRow key={f.def.id} feed={f} now={now} />
+              <Card>
+                {groups.map((g) => (
+                  <Fragment key={g.key}>
+                    <GroupHead
+                      title={g.title}
+                      action={
+                        g.add === null ? undefined : (
+                          <HeadButton onClick={g.add.onClick}>{g.add.short}</HeadButton>
+                        )
+                      }
+                    />
+                    {g.empty !== null && <Empty>{g.empty}</Empty>}
+                    {g.shown.map((f) => (
+                      <FeedRow key={f.def.id} feed={f} now={now} />
+                    ))}
+                  </Fragment>
                 ))}
-                {filter === 'all' && canAdd(source, current(source, list, catalog)) && (
-                  <AddRow
-                    label="Add more from this source"
-                    onClick={() => {
-                      setOpened(source)
-                    }}
-                  />
-                )}
-              </Section>
+              </Card>
             )
-          })}
-
-          {(filter === 'all' || own.some(matches)) && (
-            <Section title="Your own lists">
-              {own.length === 0 && (
-                <Empty>
-                  Any URL of addresses, networks or user agents, with HTTP basic authentication if
-                  it needs it: CrowdSec’s blocklists, for one, through a “blocklist integration” of
-                  a CrowdSec console account (its URL, user and password).
-                </Empty>
-              )}
-              {own.filter(matches).map((f) => (
-                <FeedRow key={f.def.id} feed={f} now={now} />
-              ))}
-              {filter === 'all' && (
-                <AddRow
-                  label="Add a list by URL"
-                  onClick={() => {
-                    setAdding(true)
-                  }}
-                />
-              )}
-            </Section>
-          )}
+          })()}
 
           {list.length === 0 && feeds.data !== undefined && (
             <Text fz={13} c="var(--ink-dim)">
@@ -1012,9 +1064,16 @@ function FeedPage({ id }: { id: number }) {
           </Explain>
         }
       >
-        <div style={{ padding: 6 }}>
+        {/* Wider than a phone, the choice is as wide as its words, and what the chosen one does is beside it. */}
+        <div
+          style={
+            phone
+              ? { padding: 6 }
+              : { padding: '6px 14px 6px 6px', display: 'flex', alignItems: 'center', gap: 16 }
+          }
+        >
           <SegmentedControl
-            fullWidth
+            fullWidth={phone}
             value={u}
             color={USE_COLORS[u]}
             onChange={(v) => {
@@ -1022,7 +1081,13 @@ function FeedPage({ id }: { id: number }) {
               edit(next, def, `${def.name}: ${labelOf(v, def.content).toLowerCase()}`)
             }}
             data={usesFor(def.content).map((x) => ({ value: x, label: labelOf(x, def.content) }))}
+            style={phone ? undefined : { flex: 'none' }}
           />
+          {!phone && (
+            <Text fz={13} c="var(--ink-dim)">
+              {USE_EFFECTS[u]}
+            </Text>
+          )}
         </div>
       </Section>
 

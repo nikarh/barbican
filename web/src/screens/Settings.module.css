@@ -63,3 +63,26 @@
   flex: none;
   color: var(--ink-faint);
 }
+
+/* Allowing or denying by hand in the list's last row: the address, a note, how long, the button. */
+.entryForm {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.entryNet {
+  flex: 0 1 260px;
+  min-width: 170px;
+}
+
+.entryNote {
+  flex: 1 1 140px;
+}
+
+.entryFor {
+  flex: 0 0 150px;
+}

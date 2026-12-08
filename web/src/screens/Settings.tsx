@@ -41,6 +41,7 @@ import type { BlockCoverage, Entry, Extent, Policy } from '../api/generated/mode
 import { EdgeCard } from '../components/Edges'
 import { GeoDatabases } from '../components/Geo'
 import {
+  AddInline,
   AddPicker,
   AddRow,
   DurationPicker,
@@ -692,6 +693,60 @@ function EntryDialog({ allow, onClose }: { allow: boolean; onClose: () => void }
   )
 }
 
+/** Allows or denies an address or a prefix by hand, in the list's last row (wider than a phone). */
+function EntryInline({ allow }: { allow: boolean }) {
+  const [net, setNet] = useState('')
+  const [note, setNote] = useState('')
+  const [secs, setSecs] = useState<number | null>(null)
+  const save = useAction('entry.save', allow ? 'Allowed' : 'Denied')
+  return (
+    <AddInline>
+      <form
+        className={classes.entryForm}
+        onSubmit={(e) => {
+          e.preventDefault()
+          save.mutate(
+            { net: net.trim(), allow, note, secs },
+            {
+              onSuccess: () => {
+                setNet('')
+                setNote('')
+              },
+            },
+          )
+        }}
+      >
+        <TextInput
+          aria-label="Address or prefix"
+          placeholder="198.51.100.0/24"
+          value={net}
+          onChange={(e) => {
+            setNet(e.currentTarget.value)
+          }}
+          required
+          classNames={{ input: 'mono' }}
+          className={classes.entryNet}
+        />
+        <TextInput
+          aria-label="Note"
+          placeholder={`Note: ${allow ? 'partner office' : 'abuse report'}`}
+          value={note}
+          onChange={(e) => {
+            setNote(e.currentTarget.value)
+          }}
+          className={classes.entryNote}
+        />
+        <div className={classes.entryFor}>
+          <LengthSelect label="For" hideLabel value={secs} onChange={setSecs} />
+        </div>
+        <Button type="submit" variant="default" loading={save.isPending}>
+          {allow ? 'Allow' : 'Deny'}
+        </Button>
+      </form>
+    </AddInline>
+  )
+}
+
 /** A dialog's buttons: in one row at the right, the main one last. */
 function DialogButtons({ children }: { children: ReactNode }) {
   return (
@@ -765,12 +820,16 @@ function EntriesPage() {
           </Empty>
         )}
         {of.map(rows)}
-        <AddRow
-          label={allow ? 'Allow an address' : 'Deny an address'}
-          onClick={() => {
-            setAdding(allow)
-          }}
-        />
+        {phone ? (
+          <AddRow
+            label={allow ? 'Allow an address' : 'Deny an address'}
+            onClick={() => {
+              setAdding(allow)
+            }}
+          />
+        ) : (
+          <EntryInline allow={allow} />
+        )}
       </Section>
     )
   }

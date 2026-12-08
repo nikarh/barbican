@@ -1,7 +1,24 @@
-/* A section of a settings page: its name, its card of rows, a note under it. Not wider than reads well: a value
- * at the far right of a wide screen is too far from what it is the value of. */
+/* A section of a settings page: its name (with, wider than a phone, its button at the right), its card of rows, a
+ * note under it. As wide as the page: in a wide card the rows are a table (see below). */
 .section {
-  max-width: 880px;
+  min-width: 0;
+}
+
+.head {
+  display: flex;
+  align-items: flex-end;
+  gap: 12px;
+  margin-bottom: 6px;
+}
+
+.head .title {
+  flex: 1;
+  min-width: 0;
+  margin-bottom: 0;
+}
+
+.head .action {
+  flex: none;
 }
 
 .section + .section {
@@ -43,6 +60,26 @@
   font-size: 12.5px;
   line-height: 1.45;
   color: var(--ink-dim);
+}
+
+/* The head of a group of rows in a card. */
+.groupHead {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 38px;
+  padding: 3px 10px 3px 14px;
+  background: var(--bg);
+}
+
+.groupTitle {
+  flex: 1;
+  min-width: 0;
+  font-size: 12px;
+  font-weight: 650;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--ink-faint);
 }
 
 /* What it is, then its value and its button at the right. */
@@ -197,6 +234,69 @@
   }
 }
 
+/* A wide card (a desktop or a tablet): the rows are a table. What a row is, in a column as wide in every row, its line
+ * in the next one, then its value and its button at the right; denser than on a phone, where rows are touched. */
+@container (min-width: 720px) {
+  .row {
+    min-height: 44px;
+    padding: 5px 10px 5px 14px;
+    gap: 14px;
+  }
+
+  .text {
+    flex-direction: row;
+    align-items: baseline;
+    gap: 16px;
+  }
+
+  .rowTitle {
+    flex: 0 0 var(--title-column, 280px);
+    min-width: 0;
+  }
+
+  .sub {
+    flex: 1;
+    min-width: 0;
+    margin-top: 0;
+    font-size: 13px;
+  }
+
+  .add {
+    min-height: 44px;
+    padding: 0 14px;
+  }
+
+  .card > .empty {
+    padding: 12px 14px;
+  }
+}
+
+/* Not much wider (a tablet): a narrower first column. */
+@container (min-width: 720px) and (max-width: 960px) {
+  .rowTitle {
+    flex-basis: 200px;
+  }
+}
+
+/* The add row of a wide card: a field to search what to add, or a form, in the row. */
+.addInline {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 7px 10px 7px 14px;
+}
+
+.addIcon {
+  flex: none;
+  color: var(--accent);
+}
+
+.addSearch {
+  width: 360px;
+  max-width: 100%;
+}
+
 /* The list to pick from, in its dialog. */
 .pickerGroup + .pickerGroup {
   margin-top: 14px;
@@ -221,6 +321,13 @@
 .option:hover,
 .option:active {
   background: var(--row-hover);
+}
+
+.optionInline {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
 }
 
 .optionFlag {

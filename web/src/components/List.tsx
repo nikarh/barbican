@@ -10,25 +10,50 @@ import classes from './List.module.css'
 // title, and a line under it that starts with what it does), its value at the right and its button; the last row
 // adds to the list; a note under the card.
 
-/** A section: its name, what it is for (shown, in a sentence or two, when that isn't plain), its card and a note. */
+/** A section: its name, what it is for (shown, in a sentence or two, when that isn't plain), its card and a note.
+ * `action`, a button, goes at the right of its name. */
 export function Section({
   title,
   description,
   footer,
+  action,
   children,
 }: {
   title: ReactNode
   description?: ReactNode
   footer?: ReactNode
+  action?: ReactNode
   children: ReactNode
 }) {
   return (
     <section className={classes.section}>
-      <h2 className={classes.title}>{title}</h2>
+      {action === undefined ? (
+        <h2 className={classes.title}>{title}</h2>
+      ) : (
+        <div className={classes.head}>
+          <h2 className={classes.title}>{title}</h2>
+          <span className={classes.action}>{action}</span>
+        </div>
+      )}
       {description !== undefined && <div className={classes.description}>{description}</div>}
       <div className={classes.card}>{children}</div>
       {footer !== undefined && <div className={classes.footer}>{footer}</div>}
     </section>
+  )
+}
+
+/** A card of rows without a section around it. */
+export function Card({ children }: { children: ReactNode }) {
+  return <div className={classes.card}>{children}</div>
+}
+
+/** The head of a group of rows in a card: its name, and a button at the right. */
+export function GroupHead({ title, action }: { title: ReactNode; action?: ReactNode }) {
+  return (
+    <div className={classes.groupHead}>
+      <span className={classes.groupTitle}>{title}</span>
+      {action}
+    </div>
   )
 }
 
@@ -169,9 +194,19 @@ function codeOf(value: string): string {
   return value.slice(value.indexOf(':') + 1)
 }
 
-/** The add row: a button that opens a list to pick from, with a search field over it; what is picked is added at
- * once. `extra` adds options for what was typed (an AS number, say). On a phone the list is the whole screen, and
- * the keyboard opens only when the search field is tapped. */
+/** The add row of a wide card: the form or the fields that add to the list, in the row. */
+export function AddInline({ children }: { children: ReactNode }) {
+  return (
+    <div className={classes.addInline}>
+      <IconPlus size={16} className={classes.addIcon} aria-hidden="true" />
+      {children}
+    </div>
+  )
+}
+
+/** The add row: what is picked is added at once. `extra` adds options for what was typed (an AS number, say).
+ * Wider than a phone, a field in the row that lists what matches as it is typed. On a phone, a button that opens
+ * the list, with a search field over it, as the whole screen; the keyboard opens only when the field is tapped. */
 export function AddPicker({
   label,
   data,
@@ -202,6 +237,34 @@ export function AddPicker({
     setOpen(false)
     setSearch('')
   }
+  if (!phone)
+    return (
+      <AddInline>
+        <Select
+          className={classes.addSearch}
+          placeholder={`${label}…`}
+          aria-label={label}
+          searchable
+          value={null}
+          searchValue={search}
+          onSearchChange={setSearch}
+          data={groups}
+          filter={({ options }) => options}
+          nothingFoundMessage={empty}
+          maxDropdownHeight={360}
+          leftSection={<IconSearch size={15} />}
+          renderOption={({ option }) => (
+            <span className={classes.optionInline}>
+              <OptionLabel value={option.value} label={option.label} />
+            </span>
+          )}
+          onChange={(v) => {
+            setSearch('')
+            if (v !== null) onAdd(v)
+          }}
+        />
+      </AddInline>
+    )
   return (
     <>
       <AddRow
@@ -219,7 +282,6 @@ export function AddPicker({
           onChange={(e) => {
             setSearch(e.currentTarget.value)
           }}
-          {...(phone ? {} : { 'data-autofocus': true })}
           mb="sm"
         />
         {groups.length === 0 && <div className={classes.empty}>{empty}</div>}
@@ -228,8 +290,6 @@ export function AddPicker({
             <div className={classes.title}>{g.group}</div>
             <div className={classes.card}>
               {g.items.map((o) => {
-                const code = codeOf(o.value)
-                const place = /^(country|continent):/u.test(o.value)
                 return (
                   <button
                     key={o.value}
@@ -240,17 +300,7 @@ export function AddPicker({
                       onAdd(o.value)
                     }}
                   >
-                    {place && (
-                      <span className={classes.optionFlag} aria-hidden="true">
-                        {o.value.startsWith('continent:') ? (
-                          <IconWorld size={17} stroke={1.6} />
-                        ) : (
-                          flag(code)
-                        )}
-                      </span>
-                    )}
-                    <span className={classes.optionLabel}>{o.label}</span>
-                    {place && <span className={classes.optionCode}>{code}</span>}
+                    <OptionLabel value={o.value} label={o.label} />
                   </button>
                 )
               })}
@@ -258,6 +308,23 @@ export function AddPicker({
           </div>
         ))}
       </Modal>
+    </>
+  )
+}
+
+/** An option to pick: a country's or a continent's after its flag, with its code at the right. */
+function OptionLabel({ value, label }: PickerOption) {
+  const code = codeOf(value)
+  const place = /^(country|continent):/u.test(value)
+  return (
+    <>
+      {place && (
+        <span className={classes.optionFlag} aria-hidden="true">
+          {value.startsWith('continent:') ? <IconWorld size={17} stroke={1.6} /> : flag(code)}
+        </span>
+      )}
+      <span className={classes.optionLabel}>{label}</span>
+      {place && <span className={classes.optionCode}>{code}</span>}
     </>
   )
 }
