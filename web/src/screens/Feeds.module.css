@@ -74,3 +74,23 @@
     width: 100%;
   }
 }
+
+/* How many lists a box holds, after its name. */
+.count {
+  display: inline-block;
+  min-width: 20px;
+  padding: 0 6px;
+  border-radius: 10px;
+  background: var(--hairline-strong);
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 18px;
+  text-align: center;
+  color: var(--ink-dim);
+}
+
+/* A list's page, wider than a phone: its name and its button over a hairline, as the other settings pages' headings. */
+.head {
+  padding-bottom: 10px;
+  border-bottom: 1px solid var(--hairline);
+}

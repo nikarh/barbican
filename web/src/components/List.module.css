@@ -1,5 +1,5 @@
-/* A section of a settings page: its name, its card of rows, a note under it. As wide as the page: in a wide card the
- * rows are a table (see below). */
+/* A section of a settings page on a phone: its name, its card of rows, a note under it. As wide as the page: in a wide
+ * card the rows are a table (see below). Wider than a phone, a section is a heading and a box (further below). */
 .section {
   min-width: 0;
 }
@@ -172,40 +172,40 @@
 /* A narrow card (a phone): a row with a value puts it, full width, and its button on a line under what it is, so the
  * name and its line get the whole width. */
 @container (max-width: 520px) {
-  .row[data-value] {
+  .card .row[data-value] {
     flex-wrap: wrap;
     row-gap: 8px;
   }
 
-  .row[data-value] .text {
+  .card .row[data-value] .text {
     flex: 0 0 100%;
   }
 
-  .row[data-value] .value {
+  .card .row[data-value] .value {
     flex: 1;
     min-width: 0;
   }
 
-  .row[data-value] .value > * {
+  .card .row[data-value] .value > * {
     flex: 1;
   }
 
-  .row[data-value] .duration {
+  .card .row[data-value] .duration {
     width: auto;
   }
 }
 
-/* A wide card (a desktop or a tablet): the rows are a table. What a row is, in a column as wide in every row, its line
+/* A wide card (a phone held sideways; wider than a phone, sections are boxes, below): the rows are a table. What a row is, in a column as wide in every row, its line
  * in the next one, then its value and its button at the right; denser than on a phone, where rows are touched. */
 @container (min-width: 720px) {
-  .row {
+  .card .row {
     min-height: 44px;
     padding: 5px 14px;
     gap: 14px;
   }
 
   /* Centred like the row's dot, value and button, also when the line under it takes several. */
-  .text {
+  .card .text {
     flex-direction: row;
     align-items: center;
     gap: 14px;
@@ -213,45 +213,44 @@
 
   /* A row with a lead (a state's dot): the lead is in the first column, so the second starts where it does in rows
    * without one. */
-  .lead + .text .rowTitle {
+  .card .lead + .text .rowTitle {
     flex-basis: calc(var(--title-column, 280px) - 40px);
   }
 
-  .value {
+  .card .value {
     flex: 0 0 var(--value-column, 200px);
     justify-content: flex-end;
   }
 
-  .value .duration {
+  .card .value .duration {
     width: 100%;
   }
 
   /* No column kept for a button a row doesn't have. */
-  .row .slot:empty {
+  .card .row .slot:empty {
     display: none;
   }
 
-  .row .slot,
-  .addInline .slot {
+  .card .row .slot {
     flex: 0 0 32px;
     display: flex;
     align-items: center;
     justify-content: center;
   }
 
-  .rowTitle {
+  .card .rowTitle {
     flex: 0 0 var(--title-column, 280px);
     min-width: 0;
   }
 
-  .sub {
+  .card .sub {
     flex: 1;
     min-width: 0;
     margin-top: 0;
     font-size: 13px;
   }
 
-  .add {
+  .card .add {
     min-height: 44px;
     padding: 0 14px;
   }
@@ -263,17 +262,13 @@
 
 /* Not much wider (a tablet): a narrower first column. */
 @container (min-width: 720px) and (max-width: 960px) {
-  .rowTitle,
-  .addTitle {
-    flex-basis: 200px;
-  }
-
-  .lead + .text .rowTitle {
+  .card .rowTitle,
+  .card .card .lead + .text .rowTitle {
     flex-basis: 160px;
   }
 }
 
-/* The field that searches what to add: from where the names start to where the values end. */
+/* The field that searches what to add, in a box's header. */
 .addSearch {
   flex: 1;
   min-width: 0;
@@ -282,37 +277,6 @@
 /* A row's button or chevron. Narrow, as if it weren't there; wide, a column of its own (above). */
 .slot {
   display: contents;
-}
-
-/* The add row of a wide card: a field to search what to add, or a form, in the columns of the rows. */
-.addInline {
-  display: flex;
-  align-items: center;
-  gap: 14px;
-  min-height: 48px;
-  padding: 7px 14px;
-}
-
-.addInline > form {
-  flex: 1;
-  min-width: 0;
-  display: flex;
-  align-items: center;
-  gap: 14px;
-}
-
-.addTitle {
-  flex: 0 0 var(--title-column, 280px);
-  min-width: 0;
-}
-
-.addSub {
-  flex: 1;
-  min-width: 0;
-}
-
-.addValue {
-  flex: 0 0 var(--value-column, 200px);
 }
 
 /* The list to pick from, in its dialog. */
@@ -373,4 +337,162 @@
   padding: 12px;
   font-size: 13px;
   color: var(--ink-dim);
+}
+
+/* Wider than a phone: a section is a heading with a hairline under it, what it is for, then labelled fields or a box
+ * of rows with a header row. Every box and field pads by 16px on each side, 8px above and below. */
+.wide {
+  min-width: 0;
+}
+
+/* Sections are in a stack 16px apart: a heading starts 32px under what is before it, a box of a page of boxes (lone)
+ * 16px. */
+.wide + .wide {
+  margin-top: 16px;
+}
+
+.wide[data-lone] + .wide[data-lone] {
+  margin-top: 0;
+}
+
+.subhead {
+  margin: 0 0 12px;
+  padding-bottom: 8px;
+  border-bottom: 1px solid var(--hairline);
+  font-size: 17px;
+  font-weight: 600;
+  line-height: 1.3;
+}
+
+.lede {
+  margin: -4px 0 12px;
+  font-size: 13.5px;
+  line-height: 1.5;
+  color: var(--ink-dim);
+}
+
+.note {
+  margin-top: 8px;
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: var(--ink-dim);
+}
+
+.fields {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+}
+
+.fieldLabel {
+  margin-bottom: 6px;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.fieldControl {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.fieldControl .duration {
+  width: 240px;
+}
+
+.fieldHelp {
+  margin-top: 6px;
+  font-size: 12.5px;
+  line-height: 1.45;
+  color: var(--ink-faint);
+}
+
+.box {
+  background: var(--surface);
+  border: 1px solid var(--hairline);
+  border-radius: 6px;
+  overflow: hidden;
+}
+
+.box > * + * {
+  border-top: 1px solid var(--hairline);
+}
+
+.boxHeader {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  min-height: 52px;
+  padding: 8px 16px;
+  background: var(--row-hover);
+}
+
+.boxTitle {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.boxAdd {
+  flex: 0 1 340px;
+  min-width: 0;
+  display: flex;
+  justify-content: flex-end;
+}
+
+/* A form in the header (an address, a note, a duration and its button): as wide as it needs. */
+.boxAdd:has(form) {
+  flex: 0 1 auto;
+}
+
+.boxAdd > .addSearch {
+  flex: 1;
+}
+
+.box .row {
+  min-height: 52px;
+  padding: 8px 16px;
+  gap: 12px;
+}
+
+.box .rowTitle {
+  font-size: 14px;
+  line-height: 1.4;
+}
+
+.box .sub {
+  margin-top: 1px;
+  font-size: 12.5px;
+  line-height: 1.4;
+}
+
+.box .lead {
+  width: 10px;
+}
+
+/* A row's button sits as close to the right edge as the row's text to the left one: the icon in it is 8px in. */
+.box .remove {
+  margin-right: -8px;
+}
+
+.box .value .duration {
+  width: 180px;
+}
+
+.box .add {
+  min-height: 44px;
+  padding: 0 16px;
+  font-size: 13.5px;
+}
+
+.box > .empty {
+  padding: 14px 16px;
+}
+
+.fields + .note {
+  margin-top: 20px;
 }

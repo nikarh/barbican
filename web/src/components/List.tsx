@@ -6,29 +6,88 @@ import { useTier } from '../lib/columns'
 import { DURATIONS, flag, lengthInWords, parseLength } from '../lib/format'
 import classes from './List.module.css'
 
-// Every list of the settings is built from these: a section's name over a card of rows, each row what it is (a
-// title, and a line under it that starts with what it does), its value at the right and its button; the last row
-// adds to the list; a note under the card.
+// Every list of the settings is built from these. On a phone: a section's name over a card of rows, each row what it
+// is (a title, and a line under it that starts with what it does), its value at the right and its button; the last
+// row adds to the list; a note under the card. Wider: a heading with a hairline under it, then either labelled fields
+// (a form) or a bordered box of rows whose header says how many there are and holds what adds to it.
 
-/** A section: its name, what it is for (shown, in a sentence or two, when that isn't plain), its card and a note. */
+/** A section: its name, what it is for (shown, in a sentence or two, when that isn't plain), its rows and a note.
+ * Wider than a phone: `form` puts its children (`Field`s) under the heading without a box; `header` names the box's
+ * contents in its header row (a count), and `add` is at the right of it (on a phone, the last row); `lone` leaves out
+ * the heading, for a page of one section, which the page's own heading names. */
 export function Section({
   title,
   description,
   footer,
+  header,
+  add,
+  form = false,
+  lone = false,
   children,
 }: {
   title: ReactNode
   description?: ReactNode
   footer?: ReactNode
+  header?: ReactNode
+  add?: ReactNode
+  form?: boolean
+  lone?: boolean
+  children?: ReactNode
+}) {
+  const phone = useTier() === 'phone'
+  if (phone)
+    return (
+      <section className={classes.section}>
+        <h2 className={classes.title}>{title}</h2>
+        {description !== undefined && <div className={classes.description}>{description}</div>}
+        <div className={classes.card}>
+          {children}
+          {add}
+        </div>
+        {footer !== undefined && <div className={classes.footer}>{footer}</div>}
+      </section>
+    )
+  return (
+    <section className={classes.wide} data-lone={lone || undefined}>
+      {!lone && <h2 className={classes.subhead}>{title}</h2>}
+      {description !== undefined && <div className={classes.lede}>{description}</div>}
+      {form ? (
+        <div className={classes.fields}>{children}</div>
+      ) : (
+        <div className={classes.box}>
+          {(header !== undefined || add !== undefined) && (
+            <div className={classes.boxHeader}>
+              <div className={classes.boxTitle}>{header}</div>
+              {add !== undefined && <div className={classes.boxAdd}>{add}</div>}
+            </div>
+          )}
+          {children}
+        </div>
+      )}
+      {footer !== undefined && <div className={classes.note}>{footer}</div>}
+    </section>
+  )
+}
+
+/** A single setting. On a phone, a row of its section's card, with the control at the right; wider, a labelled
+ * field: the label, the control under it, and what it does under that. */
+export function Field({
+  label,
+  help,
+  children,
+}: {
+  label: ReactNode
+  help?: ReactNode
   children: ReactNode
 }) {
+  const phone = useTier() === 'phone'
+  if (phone) return <Row title={label} sub={help} value={children} />
   return (
-    <section className={classes.section}>
-      <h2 className={classes.title}>{title}</h2>
-      {description !== undefined && <div className={classes.description}>{description}</div>}
-      <div className={classes.card}>{children}</div>
-      {footer !== undefined && <div className={classes.footer}>{footer}</div>}
-    </section>
+    <div className={classes.field}>
+      <div className={classes.fieldLabel}>{label}</div>
+      <div className={classes.fieldControl}>{children}</div>
+      {help !== undefined && <div className={classes.fieldHelp}>{help}</div>}
+    </div>
   )
 }
 
@@ -172,12 +231,6 @@ function codeOf(value: string): string {
   return value.slice(value.indexOf(':') + 1)
 }
 
-/** The add row of a wide card: the form or the fields that add to the list, in the row, in the columns of the rows
- * above (`addTitle`, `addSub`, `addValue`, `addSlot`). */
-export function AddInline({ children }: { children: ReactNode }) {
-  return <div className={classes.addInline}>{children}</div>
-}
-
 /** The add row: what is picked is added at once. `extra` adds options for what was typed (an AS number, say).
  * Wider than a phone, a field in the row that lists what matches as it is typed. On a phone, a button that opens
  * the list, with a search field over it, as the whole screen; the keyboard opens only when the field is tapped. */
@@ -216,32 +269,30 @@ export function AddPicker({
   }
   if (!phone)
     return (
-      <AddInline>
-        <Select
-          className={classes.addSearch}
-          comboboxProps={{ width: 360, position: 'bottom-start' }}
-          placeholder={placeholder}
-          aria-label={label}
-          searchable
-          value={null}
-          searchValue={search}
-          onSearchChange={setSearch}
-          data={groups}
-          filter={({ options }) => options}
-          nothingFoundMessage={empty}
-          maxDropdownHeight={360}
-          leftSection={<IconSearch size={15} />}
-          renderOption={({ option }) => (
-            <span className={classes.optionInline}>
-              <OptionLabel value={option.value} label={option.label} />
-            </span>
-          )}
-          onChange={(v) => {
-            setSearch('')
-            if (v !== null) onAdd(v)
-          }}
-        />
-      </AddInline>
+      <Select
+        className={classes.addSearch}
+        comboboxProps={{ width: 360, position: 'bottom-start' }}
+        placeholder={placeholder}
+        aria-label={label}
+        searchable
+        value={null}
+        searchValue={search}
+        onSearchChange={setSearch}
+        data={groups}
+        filter={({ options }) => options}
+        nothingFoundMessage={empty}
+        maxDropdownHeight={360}
+        leftSection={<IconSearch size={15} />}
+        renderOption={({ option }) => (
+          <span className={classes.optionInline}>
+            <OptionLabel value={option.value} label={option.label} />
+          </span>
+        )}
+        onChange={(v) => {
+          setSearch('')
+          if (v !== null) onAdd(v)
+        }}
+      />
     )
   return (
     <>
@@ -310,8 +361,8 @@ function OptionLabel({ value, label }: PickerOption) {
 const OTHER = 'other'
 
 /** A duration picked from a few, or another one typed ("90d", "2 weeks") after picking "Other…". With `remove`, the
- * button that removes its row is in it, where its arrow would be: the row needs no column for it, and the picker
- * is as wide as the others. */
+ * button that removes its row: on a phone in it, where its arrow would be, so the picker is as wide as the others;
+ * wider, beside it, at the right edge of the row like the other rows' buttons. */
 export function DurationPicker({
   value,
   onChange,
@@ -326,6 +377,19 @@ export function DurationPicker({
   remove?: { label: string; onClick: () => void }
 }) {
   const [typing, setTyping] = useState<string | null>(null)
+  const phone = useTier() === 'phone'
+  if (!phone && remove !== undefined)
+    return (
+      <>
+        <DurationPicker
+          value={value}
+          onChange={onChange}
+          aria-label={ariaLabel}
+          durations={durations}
+        />
+        <RemoveButton label={remove.label} onClick={remove.onClick} />
+      </>
+    )
   if (typing !== null) {
     const parsed = parseLength(typing)
     const done = () => {
