@@ -960,6 +960,34 @@ function FeedPage({ id }: { id: number }) {
     waiting: 'Not fetched yet',
     ok: 'Up to date',
   }[state]
+  // Red in both schemes, as the other destructive marks are; full width on a phone, like its other buttons.
+  const removeButton = (
+    <Button
+      variant="outline"
+      color="red"
+      style={{ flex: 'none', color: 'var(--status-bad)', borderColor: 'var(--status-bad)' }}
+      fullWidth={phone}
+      leftSection={<IconTrash size={16} />}
+      loading={remove.isPending}
+      onClick={() => {
+        const warn =
+          rules.length > 0
+            ? `\nIt is used by ${rules.map((r) => `rule “${r.name}”`).join(', ')}: they will find nothing in it.`
+            : ''
+        if (window.confirm(`Remove the list “${def.name}”?${warn}`))
+          remove.mutate(
+            { id: def.id },
+            {
+              onSuccess: () => {
+                goBack(back)
+              },
+            },
+          )
+      }}
+    >
+      Remove this list
+    </Button>
+  )
   const whatItDoes = (
     <Section
       title="What it does"
@@ -1019,19 +1047,23 @@ function FeedPage({ id }: { id: number }) {
   return (
     <Stack gap="md">
       {!phone && (
-        // Wider than a phone, where it is from is beside its name, as a link to the source's page.
-        <Group gap={10} align="baseline" wrap="wrap">
-          <Title order={2} fz={22}>
-            {def.name}
-          </Title>
-          {m !== null && (
-            <Text fz={13} c="var(--ink-dim)">
-              from{' '}
-              <Anchor href={m.source.homepage} target="_blank" rel="noreferrer" fz={13}>
-                {m.source.name} <IconExternalLink size={12} style={{ verticalAlign: -1 }} />
-              </Anchor>
-            </Text>
-          )}
+        // Wider than a phone, where it is from is beside its name, as a link to the source's page, and removing it
+        // is at the right of them; on a phone, at the end of the page.
+        <Group justify="space-between" align="center" wrap="nowrap">
+          <Group gap={10} align="baseline" wrap="wrap">
+            <Title order={2} fz={22}>
+              {def.name}
+            </Title>
+            {m !== null && (
+              <Text fz={13} c="var(--ink-dim)">
+                from{' '}
+                <Anchor href={m.source.homepage} target="_blank" rel="noreferrer" fz={13}>
+                  {m.source.name} <IconExternalLink size={12} style={{ verticalAlign: -1 }} />
+                </Anchor>
+              </Text>
+            )}
+          </Group>
+          {removeButton}
         </Group>
       )}
       {/* Wider than a phone, what it does comes first: changing it changes the state under it, and the choice
@@ -1180,31 +1212,7 @@ function FeedPage({ id }: { id: number }) {
         </Section>
       )}
 
-      <Group>
-        <Button
-          variant="subtle"
-          color="red"
-          leftSection={<IconTrash size={16} />}
-          loading={remove.isPending}
-          onClick={() => {
-            const warn =
-              rules.length > 0
-                ? `\nIt is used by ${rules.map((r) => `rule “${r.name}”`).join(', ')}: they will find nothing in it.`
-                : ''
-            if (window.confirm(`Remove the list “${def.name}”?${warn}`))
-              remove.mutate(
-                { id: def.id },
-                {
-                  onSuccess: () => {
-                    goBack(back)
-                  },
-                },
-              )
-          }}
-        >
-          Remove this list
-        </Button>
-      </Group>
+      {phone && removeButton}
 
       <Modal
         opened={dialog === 'networks'}
