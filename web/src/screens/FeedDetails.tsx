@@ -18,7 +18,8 @@ import type { Feed, FeedOverlap, NetworkUse, Use } from '../api/generated/model'
 import { feedUse, networksSummary, USE_LABELS, withUse } from '../lib/feeds'
 import { compact, count, share } from '../lib/format'
 import { oneOf } from '../lib/oneOf'
-import { AddRow, Empty, Row, Section } from '../components/List'
+import { AddRow, Empty, Facts, Row, Section } from '../components/List'
+import { useTier } from '../lib/columns'
 import classes from './Feeds.module.css'
 
 /** A list's size in words: IPv4 addresses, else IPv6 /48s. */
@@ -62,6 +63,7 @@ export function Overlap({
 }) {
   const overlap = useFeedOverlap(feed.def.id)
   const [all, setAll] = useState(false)
+  const phone = useTier() === 'phone'
   if (feed.def.content === 'agents' || feed.changed === null) return null
   const o = overlap.data
   if (o === undefined) {
@@ -87,7 +89,8 @@ export function Overlap({
       return { x, ofThis, ofThat }
     })
     .toSorted((a, b) => Math.max(b.ofThis, b.ofThat) - Math.max(a.ofThis, a.ofThat))
-  const shown = all ? rows : rows.slice(0, 4)
+  // Wider than a phone, all of them: there is room.
+  const shown = all || !phone ? rows : rows.slice(0, 4)
   return (
     <Section
       title="Overlap"
@@ -115,29 +118,48 @@ export function Overlap({
                 : ofThat >= ALMOST_ALL
                   ? holds(x.name)
                   : null
+        const facts = [
+          `${part(x.v4, x.v6, o.v4, o.v6)} of ${self} is in ${x.name}`,
+          `${part(x.v4, x.v6, x.otherV4, x.otherV6)} of ${x.name} is in ${self}`,
+          `${size(x.v4, x.v6)} in both`,
+        ]
         return (
           <Row
             key={x.id}
             title={x.name}
             sub={
-              <>
-                {verdict !== null && (
-                  <span style={{ display: 'block', color: 'var(--status-warn)' }}>{verdict}</span>
-                )}
-                <span style={{ display: 'block' }}>
-                  {part(x.v4, x.v6, o.v4, o.v6)} of {self} is in {x.name}
-                </span>
-                <span style={{ display: 'block' }}>
-                  {part(x.v4, x.v6, x.otherV4, x.otherV6)} of {x.name} is in {self}
-                </span>
-                <span style={{ display: 'block' }}>{size(x.v4, x.v6)} in both</span>
-              </>
+              // On a phone a fact a line; wider, in a line, so that every row is one line high.
+              phone ? (
+                <>
+                  {verdict !== null && (
+                    <span style={{ display: 'block', color: 'var(--status-warn)' }}>{verdict}</span>
+                  )}
+                  {facts.map((f) => (
+                    <span key={f} style={{ display: 'block' }}>
+                      {f}
+                    </span>
+                  ))}
+                </>
+              ) : (
+                <Facts
+                  items={[
+                    ...(verdict === null
+                      ? []
+                      : [
+                          <span key="verdict" style={{ color: 'var(--status-warn)' }}>
+                            {verdict}
+                          </span>,
+                        ]),
+                    ...facts,
+                  ]}
+                />
+              )
             }
             href={href(x.id)}
           />
         )
       })}
-      {o.others.length > 4 && (
+      {phone && o.others.length > 4 && (
         <AddRow
           label={all ? 'Fewer' : `${String(o.others.length - 4)} more`}
           onClick={() => {

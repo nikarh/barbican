@@ -203,6 +203,7 @@ export function dateTime(unix: number): string {
     day: 'numeric',
     hour: '2-digit',
     minute: '2-digit',
+    hourCycle: 'h23',
   })
 }
 
@@ -212,6 +213,7 @@ export function hourRange(unix: number): string {
   const end = new Date((unix + 3600) * 1000).toLocaleTimeString(undefined, {
     hour: '2-digit',
     minute: '2-digit',
+    hourCycle: 'h23',
   })
   return `${dateTime(unix)}–${end}`
 }

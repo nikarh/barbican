@@ -68,7 +68,7 @@ The rules in the order they are tried, each with a switch, what it looks at, its
 
 ## Settings
 
-On a desktop the settings are tabs; on a phone, a menu of the same pages, each with its state in a line (`90 days, ×2 up to 1 year`, `9 in use · 1 failing`), that opens them. A page opened from another (a settings page, a feed, an address) shows its name and a back arrow in the top bar on a phone; back returns to where it was opened from. Every list in the settings looks the same: a section's name, a card with a row for each entry (what it is, a line of what it does, its value and **×**), and a last row that adds to it. A change is saved at once, and the message that says so has **Undo**; adding what takes several fields (an address to allow, a list by URL) opens a dialog.
+On a desktop the settings are tabs; on a phone, a menu of the same pages, each with its state in a line (`90 days, ×2 up to 1 year`, `9 in use · 1 failing`), that opens them. A page opened from another (a settings page, a feed, an address) shows its name and a back arrow in the top bar on a phone; back returns to where it was opened from. Every list in the settings looks the same: a section's name, a card with a row for each entry (what it is, a line of what it does, its value and **×**), and a last row that adds to it. On a desktop the rows are a table as wide as the page, whose columns line up from section to section, and the last row adds in place: a field to search what to add (a country, a continent, a network), or the fields of an address to allow or deny. On a phone, what it is takes the row's whole width, with its value under it, and the last row opens a dialog. A change is saved at once, and the message that says so has **Undo**.
 
 <Screenshot name="settings-phone" alt="Settings on a phone: a menu of the pages, in two groups, each with an icon, its name and its state in a line." />
 
@@ -82,7 +82,7 @@ On a desktop the settings are tabs; on a phone, a menu of the same pages, each w
 - **Allow and deny**: the [allow and deny lists](/guides/feeds/#allow-and-deny-lists), allowed and denied in sections of their own.
 - **Geolocation**: the country and network databases: which ones are in use, from when, when they were downloaded, whether downloads are on and when the hub looks for new ones next, and download errors.
 - **Edges** (with the edge API on): every configured edge client and what it reports: see [Edges](/edge/overview/).
-- **Events**: how long events are kept.
+- **Retention**: how long events are kept.
 - **About**: the version, the sources, whether the edge API is on, and its certificate's fingerprint, which edges are configured with.
 
 <Screenshot name="settings-geoip" alt="Settings, Geolocation: the country and network databases in use, their state, build month and when they were downloaded, and whether downloads are on." />

@@ -59,10 +59,13 @@ export function Row({
         {sub !== undefined && sub !== null && <span className={classes.sub}>{sub}</span>}
       </span>
       {value !== undefined && <span className={classes.value}>{value}</span>}
-      {action}
-      {(href !== undefined || onClick !== undefined) && (
-        <IconChevronRight size={18} className={classes.chevron} aria-hidden="true" />
-      )}
+      {/* In a wide card, a column as wide in every row, empty or not, so the values line up. */}
+      <span className={classes.slot}>
+        {action}
+        {(href !== undefined || onClick !== undefined) && (
+          <IconChevronRight size={18} className={classes.chevron} aria-hidden="true" />
+        )}
+      </span>
     </>
   )
   const controls = value !== undefined || undefined
@@ -169,17 +172,26 @@ function codeOf(value: string): string {
   return value.slice(value.indexOf(':') + 1)
 }
 
-/** The add row: a button that opens a list to pick from, with a search field over it; what is picked is added at
- * once. `extra` adds options for what was typed (an AS number, say). On a phone the list is the whole screen, and
- * the keyboard opens only when the search field is tapped. */
+/** The add row of a wide card: the form or the fields that add to the list, in the row, in the columns of the rows
+ * above (`addTitle`, `addSub`, `addValue`, `addSlot`). */
+export function AddInline({ children }: { children: ReactNode }) {
+  return <div className={classes.addInline}>{children}</div>
+}
+
+/** The add row: what is picked is added at once. `extra` adds options for what was typed (an AS number, say).
+ * Wider than a phone, a field in the row that lists what matches as it is typed. On a phone, a button that opens
+ * the list, with a search field over it, as the whole screen; the keyboard opens only when the field is tapped. */
 export function AddPicker({
   label,
   data,
   onAdd,
   extra,
   empty = 'Nothing found',
+  placeholder = `${label}…`,
 }: {
   label: string
+  /** The field's, wider than a phone, if the label doesn't fit in it. */
+  placeholder?: string
   data: { group: string; items: PickerOption[] }[]
   onAdd: (value: string) => void
   extra?: (search: string) => PickerOption[]
@@ -202,6 +214,35 @@ export function AddPicker({
     setOpen(false)
     setSearch('')
   }
+  if (!phone)
+    return (
+      <AddInline>
+        <Select
+          className={classes.addSearch}
+          comboboxProps={{ width: 360, position: 'bottom-start' }}
+          placeholder={placeholder}
+          aria-label={label}
+          searchable
+          value={null}
+          searchValue={search}
+          onSearchChange={setSearch}
+          data={groups}
+          filter={({ options }) => options}
+          nothingFoundMessage={empty}
+          maxDropdownHeight={360}
+          leftSection={<IconSearch size={15} />}
+          renderOption={({ option }) => (
+            <span className={classes.optionInline}>
+              <OptionLabel value={option.value} label={option.label} />
+            </span>
+          )}
+          onChange={(v) => {
+            setSearch('')
+            if (v !== null) onAdd(v)
+          }}
+        />
+      </AddInline>
+    )
   return (
     <>
       <AddRow
@@ -219,7 +260,6 @@ export function AddPicker({
           onChange={(e) => {
             setSearch(e.currentTarget.value)
           }}
-          {...(phone ? {} : { 'data-autofocus': true })}
           mb="sm"
         />
         {groups.length === 0 && <div className={classes.empty}>{empty}</div>}
@@ -228,8 +268,6 @@ export function AddPicker({
             <div className={classes.title}>{g.group}</div>
             <div className={classes.card}>
               {g.items.map((o) => {
-                const code = codeOf(o.value)
-                const place = /^(country|continent):/u.test(o.value)
                 return (
                   <button
                     key={o.value}
@@ -240,17 +278,7 @@ export function AddPicker({
                       onAdd(o.value)
                     }}
                   >
-                    {place && (
-                      <span className={classes.optionFlag} aria-hidden="true">
-                        {o.value.startsWith('continent:') ? (
-                          <IconWorld size={17} stroke={1.6} />
-                        ) : (
-                          flag(code)
-                        )}
-                      </span>
-                    )}
-                    <span className={classes.optionLabel}>{o.label}</span>
-                    {place && <span className={classes.optionCode}>{code}</span>}
+                    <OptionLabel value={o.value} label={o.label} />
                   </button>
                 )
               })}
@@ -262,19 +290,40 @@ export function AddPicker({
   )
 }
 
+/** An option to pick: a country's or a continent's after its flag, with its code at the right. */
+function OptionLabel({ value, label }: PickerOption) {
+  const code = codeOf(value)
+  const place = /^(country|continent):/u.test(value)
+  return (
+    <>
+      {place && (
+        <span className={classes.optionFlag} aria-hidden="true">
+          {value.startsWith('continent:') ? <IconWorld size={17} stroke={1.6} /> : flag(code)}
+        </span>
+      )}
+      <span className={classes.optionLabel}>{label}</span>
+      {place && <span className={classes.optionCode}>{code}</span>}
+    </>
+  )
+}
+
 const OTHER = 'other'
 
-/** A duration picked from a few, or another one typed ("90d", "2 weeks") after picking "Other…". */
+/** A duration picked from a few, or another one typed ("90d", "2 weeks") after picking "Other…". With `remove`, the
+ * button that removes its row is in it, where its arrow would be: the row needs no column for it, and the picker
+ * is as wide as the others. */
 export function DurationPicker({
   value,
   onChange,
   'aria-label': ariaLabel,
   durations = DURATIONS,
+  remove,
 }: {
   value: number
   onChange: (secs: number) => void
   'aria-label': string
   durations?: readonly number[]
+  remove?: { label: string; onClick: () => void }
 }) {
   const [typing, setTyping] = useState<string | null>(null)
   if (typing !== null) {
@@ -322,7 +371,26 @@ export function DurationPicker({
       }}
       allowDeselect={false}
       className={classes.duration}
-      comboboxProps={{ position: 'bottom-end', width: 160 }}
+      comboboxProps={{ position: 'bottom-end' }}
+      {...(remove === undefined
+        ? {}
+        : {
+            rightSection: (
+              <Tooltip label={remove.label} openDelay={400}>
+                <ActionIcon
+                  className={classes.remove}
+                  variant="subtle"
+                  color="gray"
+                  size={24}
+                  onClick={remove.onClick}
+                  aria-label={remove.label}
+                >
+                  <IconX size={14} />
+                </ActionIcon>
+              </Tooltip>
+            ),
+            rightSectionPointerEvents: 'all' as const,
+          })}
     />
   )
 }

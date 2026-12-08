@@ -1,7 +1,7 @@
-/* A section of a settings page: its name, its card of rows, a note under it. Not wider than reads well: a value
- * at the far right of a wide screen is too far from what it is the value of. */
+/* A section of a settings page: its name, its card of rows, a note under it. As wide as the page: in a wide card the
+ * rows are a table (see below). */
 .section {
-  max-width: 880px;
+  min-width: 0;
 }
 
 .section + .section {
@@ -19,7 +19,6 @@
 
 .description {
   margin: 0 4px 8px;
-  max-width: 720px;
   font-size: 13px;
   line-height: 1.45;
   color: var(--ink-dim);
@@ -39,7 +38,6 @@
 
 .footer {
   margin: 6px 4px 0;
-  max-width: 720px;
   font-size: 12.5px;
   line-height: 1.45;
   color: var(--ink-dim);
@@ -122,7 +120,7 @@
 }
 
 .duration {
-  width: 132px;
+  width: 180px;
 }
 
 .add {
@@ -197,6 +195,126 @@
   }
 }
 
+/* A wide card (a desktop or a tablet): the rows are a table. What a row is, in a column as wide in every row, its line
+ * in the next one, then its value and its button at the right; denser than on a phone, where rows are touched. */
+@container (min-width: 720px) {
+  .row {
+    min-height: 44px;
+    padding: 5px 14px;
+    gap: 14px;
+  }
+
+  /* Centred like the row's dot, value and button, also when the line under it takes several. */
+  .text {
+    flex-direction: row;
+    align-items: center;
+    gap: 14px;
+  }
+
+  /* A row with a lead (a state's dot): the lead is in the first column, so the second starts where it does in rows
+   * without one. */
+  .lead + .text .rowTitle {
+    flex-basis: calc(var(--title-column, 280px) - 40px);
+  }
+
+  .value {
+    flex: 0 0 var(--value-column, 200px);
+    justify-content: flex-end;
+  }
+
+  .value .duration {
+    width: 100%;
+  }
+
+  /* No column kept for a button a row doesn't have. */
+  .row .slot:empty {
+    display: none;
+  }
+
+  .row .slot,
+  .addInline .slot {
+    flex: 0 0 32px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
+
+  .rowTitle {
+    flex: 0 0 var(--title-column, 280px);
+    min-width: 0;
+  }
+
+  .sub {
+    flex: 1;
+    min-width: 0;
+    margin-top: 0;
+    font-size: 13px;
+  }
+
+  .add {
+    min-height: 44px;
+    padding: 0 14px;
+  }
+
+  .card > .empty {
+    padding: 12px 14px;
+  }
+}
+
+/* Not much wider (a tablet): a narrower first column. */
+@container (min-width: 720px) and (max-width: 960px) {
+  .rowTitle,
+  .addTitle {
+    flex-basis: 200px;
+  }
+
+  .lead + .text .rowTitle {
+    flex-basis: 160px;
+  }
+}
+
+/* The field that searches what to add: from where the names start to where the values end. */
+.addSearch {
+  flex: 1;
+  min-width: 0;
+}
+
+/* A row's button or chevron. Narrow, as if it weren't there; wide, a column of its own (above). */
+.slot {
+  display: contents;
+}
+
+/* The add row of a wide card: a field to search what to add, or a form, in the columns of the rows. */
+.addInline {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  min-height: 48px;
+  padding: 7px 14px;
+}
+
+.addInline > form {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+
+.addTitle {
+  flex: 0 0 var(--title-column, 280px);
+  min-width: 0;
+}
+
+.addSub {
+  flex: 1;
+  min-width: 0;
+}
+
+.addValue {
+  flex: 0 0 var(--value-column, 200px);
+}
+
 /* The list to pick from, in its dialog. */
 .pickerGroup + .pickerGroup {
   margin-top: 14px;
@@ -221,6 +339,13 @@
 .option:hover,
 .option:active {
   background: var(--row-hover);
+}
+
+.optionInline {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
 }
 
 .optionFlag {
