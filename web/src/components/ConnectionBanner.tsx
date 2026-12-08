@@ -75,7 +75,11 @@ function describe({ problem, failures, lostAt }: Connection): Description {
 }
 
 function clock(ms: number): string {
-  return new Date(ms).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' })
+  return new Date(ms).toLocaleTimeString(undefined, {
+    hour: '2-digit',
+    minute: '2-digit',
+    hourCycle: 'h23',
+  })
 }
 
 /** While the UI isn't connected to the hub: why, as far as is known, and that it keeps trying. */

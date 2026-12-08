@@ -79,10 +79,9 @@ export function EventsScreen() {
       {
         headerName: 'Times',
         field: 'count',
-        width: 80,
+        fits: WIDEST.count,
         type: 'rightAligned',
         valueFormatter: (p) => count(Number(p.value ?? 0)),
-        phone: { width: 72 },
       },
     ]
     return columnsFor(all, tier)
