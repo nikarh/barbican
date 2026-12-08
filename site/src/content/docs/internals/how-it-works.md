@@ -27,7 +27,7 @@ The engine handles those events in order of their time, in batches written to th
 3. An event an allow rule matched counts towards no other rule. A successful login, or a request of a signed-in Authelia user, that a trust rule matched makes the address trusted for the policy's trust time.
 4. Unless the address is trusted or already banned, every banning rule it matched counts the event in that rule's time window for the address. A rule that reaches its threshold bans.
 
-A ban's duration is decided when it starts: the rule's duration or the default, then the shortest duration that applies for the address's country, network or the feeds that list it, multiplied for each earlier ban of the address (repeat offenders), up to the policy's maximum. Lifting a ban by hand or letting it expire keeps it in the history, where it counts as an earlier ban next time.
+A ban's duration is decided when it starts: the rule's duration or the default, multiplied for each earlier ban of the address (repeat offenders) up to the policy's maximum, then capped by the shortest duration that applies for the address's country, network or the data feeds that list it. Lifting a ban by hand or letting it expire keeps it in the history, where it counts as an earlier ban next time.
 
 Counting per hour keeps the database small: a scanner that sends the same request a thousand times in an hour is one row with a count of a thousand.
 

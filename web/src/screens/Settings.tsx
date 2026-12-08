@@ -1,12 +1,9 @@
 import {
-  ActionIcon,
   Alert,
   Anchor,
-  Badge,
-  Box,
   Button,
   Group,
-  NumberInput,
+  Modal,
   Select,
   SimpleGrid,
   Stack,
@@ -16,18 +13,16 @@ import {
   Tooltip,
 } from '@mantine/core'
 import {
-  IconChevronLeft,
+  IconArrowLeft,
   IconChevronRight,
   IconCloudDownload,
   IconDatabase,
   IconHourglass,
   IconInfoCircle,
   IconMapPin,
-  IconPlus,
   IconRouter,
   IconShieldCheck,
-  IconWorld,
-  IconX,
+  IconWorldOff,
 } from '@tabler/icons-react'
 import { useEffect, useState, type ReactNode } from 'react'
 
@@ -40,13 +35,24 @@ import {
   useGeoStatus,
   useMeta,
   usePolicy,
+  usePolicyEdit,
 } from '../api/hooks'
-import type { BlockCoverage, Extent, Policy } from '../api/generated/model'
+import type { BlockCoverage, Entry, Extent, Policy } from '../api/generated/model'
 import { EdgeCard } from '../components/Edges'
-import { AddPicker, EditableList } from '../components/EditableList'
-import { COUNTRY_SELECT } from '../components/countrySelect'
 import { GeoDatabases } from '../components/Geo'
-import { CountryLabel, Explain, LengthInput, LengthSelect, Panel } from '../components/ui'
+import {
+  AddPicker,
+  AddRow,
+  DurationPicker,
+  Empty,
+  Facts,
+  RemoveButton,
+  Row,
+  Section,
+} from '../components/List'
+import { Explain, LengthSelect } from '../components/ui'
+import { goBack, usePageHeader } from '../lib/back'
+import { savedWithUndo } from '../lib/saved'
 import { useTier } from '../lib/columns'
 import { feedUse, health } from '../lib/feeds'
 import { geoSummary } from '../lib/geo'
@@ -56,6 +62,7 @@ import {
   count,
   COUNTRIES,
   countryName,
+  flag,
   lengthInWords,
   remaining,
   share,
@@ -65,85 +72,8 @@ import { useNow } from '../lib/useNow'
 import { FeedsTab } from './Feeds'
 import classes from './Settings.module.css'
 
-const COUNTRY_OPTIONS = COUNTRIES.map((c) => ({ value: c.code, label: c.name }))
-
-/** A new ban duration of a country or network starts at this: shared addresses are better banned briefly. */
-const NEW_DURATION = 3_600
-
-/** The policy's settings a page edits: a page saves its own, and keeps the others as they are. */
-type PolicyKey = keyof Policy
-
-function pick(p: Policy, keys: PolicyKey[]): Partial<Policy> {
-  return Object.fromEntries(keys.map((k) => [k, p[k]])) as Partial<Policy>
-}
-
-/** A page of the policy's settings, with its Revert and Save. */
-function PolicyPage({
-  keys,
-  children,
-}: {
-  keys: PolicyKey[]
-  children: (p: Policy, set: (patch: Partial<Policy>) => void, saved: Policy) => ReactNode
-}) {
-  const policy = usePolicy()
-  if (policy.error) return <Alert color="red">{policy.error.message}</Alert>
-  if (!policy.data) return null
-  return (
-    <PolicyForm policy={policy.data} keys={keys}>
-      {children}
-    </PolicyForm>
-  )
-}
-
-function PolicyForm({
-  policy,
-  keys,
-  children,
-}: {
-  policy: Policy
-  keys: PolicyKey[]
-  children: (p: Policy, set: (patch: Partial<Policy>) => void, saved: Policy) => ReactNode
-}) {
-  const [p, setP] = useState(policy)
-  const mine = (x: Policy) => JSON.stringify(keys.map((k) => x[k]))
-  // A newer saved policy (refetched, or saved elsewhere) replaces what the page shows, unless it was edited: then
-  // only the settings of other pages are taken from it.
-  const [base, setBase] = useState(policy)
-  if (policy !== base) {
-    setBase(policy)
-    setP(mine(p) === mine(base) ? policy : { ...policy, ...pick(p, keys) })
-  }
-  const save = useAction('policy.update', 'Saved')
-  const set = (patch: Partial<Policy>) => {
-    setP((x) => ({ ...x, ...patch }))
-  }
-  const changed = mine(p) !== mine(policy)
-  return (
-    <Stack gap="md">
-      {children(p, set, policy)}
-      <Group justify="flex-end">
-        <Button
-          variant="default"
-          disabled={!changed}
-          onClick={() => {
-            setP(policy)
-          }}
-        >
-          Revert
-        </Button>
-        <Button
-          disabled={!changed}
-          loading={save.isPending}
-          onClick={() => {
-            save.mutate({ ...policy, ...pick(p, keys) })
-          }}
-        >
-          Save
-        </Button>
-      </Group>
-    </Stack>
-  )
-}
+/** A new cap starts at this: shared addresses are better banned briefly. */
+const NEW_CAP = 3_600
 
 const ORDINALS = ['1st', '2nd', '3rd', '4th', '5th', '6th']
 
@@ -169,210 +99,276 @@ function escalation(p: Policy): string {
   return `An address’s bans by the default: ${parts.join('; ')}.`
 }
 
-/** A duration of its own (a country's, a network's, a feed's), as the durations page lists them. */
-function OwnDuration({
-  what,
-  kind,
-  secs,
-  tab,
-  warning,
-  onRemove,
-}: {
-  what: ReactNode
-  kind: string
-  secs: number
-  tab: string
-  warning?: string
-  onRemove?: () => void
-}) {
+/** The policy, or what stands in for it while it loads or when it can't. */
+function WithPolicy({ children }: { children: (p: Policy) => ReactNode }) {
+  const policy = usePolicy()
+  if (policy.error) return <Alert color="red">{policy.error.message}</Alert>
+  if (!policy.data) return null
+  return <Stack gap="md">{children(policy.data)}</Stack>
+}
+
+/** A country's name after its flag. */
+function CountryTitle({ code }: { code: string }) {
   return (
-    <div className={classes.own}>
-      <div style={{ minWidth: 0, flex: 1 }}>
-        <div>{what}</div>
-        <Text fz={12} c={warning === undefined ? 'var(--ink-faint)' : 'var(--status-warn)'}>
-          {warning ?? kind}
-        </Text>
-      </div>
-      <Text fz={13} c="var(--ink-dim)" style={{ flexShrink: 0 }}>
-        {lengthInWords(secs)}
-      </Text>
-      {onRemove === undefined ? (
-        <ActionIcon component="a" href={href('settings', { tab })} aria-label={`Change in ${kind}`}>
-          <IconChevronRight size={16} />
-        </ActionIcon>
-      ) : (
-        <ActionIcon onClick={onRemove} aria-label="Remove">
-          <IconX size={16} />
-        </ActionIcon>
-      )}
-    </div>
+    <>
+      <span aria-hidden="true">{flag(code)}</span> {countryName(code)}
+    </>
   )
 }
+
+const REPEATS = [1, 2, 3, 4, 5, 10]
 
 function DurationsPage() {
   const feeds = useFeeds()
-  const feedNames = new Set((feeds.data ?? []).map((f) => f.def.name))
+  const edit = usePolicyEdit()
   return (
-    <PolicyPage keys={['banSecs', 'repeatMultiplier', 'maxBanSecs', 'trustSecs', 'listLengths']}>
-      {(p, set) => {
-        const own = p.countryLengths.length + p.asnLengths.length + p.listLengths.length
+    <WithPolicy>
+      {(p) => {
+        const caps = p.countryLengths.length + p.asnLengths.length + p.listLengths.length
+        const capped = new Set(p.listLengths.map((l) => l.list))
+        const dataLists = (feeds.data ?? []).filter(
+          (f) => feedUse(f.def) === 'data' && f.def.content !== 'agents' && !capped.has(f.def.name),
+        )
+        const countries = COUNTRIES.filter(
+          (c) => !p.countryLengths.some((l) => l.country === c.code),
+        )
         return (
           <>
-            <Explain label="How ban durations work">
-              A rule bans for a duration of its own, or for the default. A country, a network or a
-              feed with a ban duration of its own replaces it: the shortest of those that apply
-              counts. Each earlier ban of the address multiplies the duration, up to the longest (a
-              rule’s own longer duration is kept).
-            </Explain>
-            <Panel title="Ban durations">
-              <Stack gap="sm">
-                <Group align="flex-end" wrap="wrap">
-                  <LengthInput
-                    label="Default"
-                    description="Rules without a duration of their own"
+            <Section title="Ban duration" footer={escalation(p)}>
+              <Row
+                title="Default"
+                sub="Rules without a duration of their own"
+                value={
+                  <DurationPicker
+                    aria-label="Default ban duration"
                     value={p.banSecs}
                     onChange={(banSecs) => {
-                      set({ banSecs })
+                      edit({ banSecs }, `Default ban duration: ${lengthInWords(banSecs)}`)
                     }}
                   />
-                  <NumberInput
-                    label="Repeat offenders"
-                    description="Each earlier ban multiplies by"
-                    min={1}
-                    max={10}
-                    value={p.repeatMultiplier}
+                }
+              />
+              <Row
+                title="Repeat offenders"
+                sub="Each earlier ban of the address multiplies it"
+                value={
+                  <Select
+                    aria-label="Repeat offenders"
+                    data={[...new Set([...REPEATS, p.repeatMultiplier])]
+                      .toSorted((a, b) => a - b)
+                      .map((n) => ({
+                        value: String(n),
+                        label: n === 1 ? 'Not longer' : `× ${String(n)}`,
+                      }))}
+                    value={String(p.repeatMultiplier)}
                     onChange={(v) => {
-                      set({ repeatMultiplier: Math.max(1, Number(v) || 1) })
+                      if (v === null) return
+                      const repeatMultiplier = Number(v)
+                      edit(
+                        { repeatMultiplier },
+                        repeatMultiplier === 1
+                          ? 'Repeat bans no longer last longer'
+                          : `Repeat bans: × ${v}`,
+                      )
                     }}
-                    w={{ base: '100%', sm: 180 }}
+                    allowDeselect={false}
+                    w={132}
                   />
-                  <LengthInput
-                    label="At most"
-                    description="Escalation stops here"
+                }
+              />
+              <Row
+                title="At most"
+                sub="Repeat bans stop growing here"
+                value={
+                  <DurationPicker
+                    aria-label="Longest ban"
                     value={p.maxBanSecs}
                     onChange={(maxBanSecs) => {
-                      set({ maxBanSecs })
+                      edit({ maxBanSecs }, `Bans grow to at most ${lengthInWords(maxBanSecs)}`)
                     }}
                   />
-                </Group>
-                <Text fz={12.5} c="var(--ink-dim)">
-                  {escalation(p)}
-                </Text>
-              </Stack>
-            </Panel>
+                }
+              />
+            </Section>
 
-            <Panel title="Durations of their own">
-              {own === 0 ? (
-                <Text fz={13} c="var(--ink-dim)">
-                  No country, network or feed has a ban duration of its own. Give one in{' '}
-                  <Anchor href={href('settings', { tab: 'places' })} fz="inherit">
-                    Countries and networks
-                  </Anchor>{' '}
-                  or{' '}
-                  <Anchor href={href('settings', { tab: 'feeds' })} fz="inherit">
-                    Feeds
-                  </Anchor>
-                  .
-                </Text>
-              ) : (
-                <div className={classes.owns}>
-                  {p.countryLengths.map((l) => (
-                    <OwnDuration
-                      key={`c${l.country}`}
-                      what={<CountryLabel code={l.country} />}
-                      kind="Countries and networks"
-                      secs={l.secs}
-                      tab="places"
-                    />
-                  ))}
-                  {p.asnLengths.map((l) => (
-                    <OwnDuration
-                      key={`a${String(l.asn)}`}
-                      what={<span className="mono">AS{l.asn}</span>}
-                      kind="Countries and networks"
-                      secs={l.secs}
-                      tab="places"
-                    />
-                  ))}
-                  {p.listLengths.map((l) => {
-                    const gone = feeds.data !== undefined && !feedNames.has(l.list)
-                    return (
-                      <OwnDuration
-                        key={`l${l.list}`}
-                        what={l.list}
-                        kind="Feeds"
-                        secs={l.secs}
-                        tab="feeds"
-                        {...(gone
-                          ? {
-                              warning: 'No feed has this name any more',
-                              onRemove: () => {
-                                set({ listLengths: p.listLengths.filter((x) => x !== l) })
-                              },
-                            }
-                          : {})}
-                      />
-                    )
-                  })}
-                </div>
+            <Section
+              title="Shared addresses"
+              description="Bans of these addresses never last longer than this, whatever the rule or the number of earlier bans. For addresses many people share, so one bad request doesn’t lock the others out for months."
+              footer={caps > 1 ? 'If several apply to an address, the shortest counts.' : undefined}
+            >
+              {caps === 0 && (
+                <Empty>
+                  None: bans last as long as the rule says. Add your own country, a VPN’s network or
+                  a data list of relay addresses.
+                </Empty>
               )}
-            </Panel>
-
-            <Panel title="Trust">
-              <LengthInput
-                label="After a login"
-                description="No rule acts on the address meanwhile"
-                value={p.trustSecs}
-                onChange={(trustSecs) => {
-                  set({ trustSecs })
+              {p.countryLengths.map((l) => (
+                <Row
+                  key={`c${l.country}`}
+                  title={<CountryTitle code={l.country} />}
+                  sub="Addresses in this country"
+                  value={
+                    <DurationPicker
+                      aria-label={`Longest ban in ${countryName(l.country)}`}
+                      value={l.secs}
+                      onChange={(secs) => {
+                        edit(
+                          {
+                            countryLengths: p.countryLengths.map((x) =>
+                              x === l ? { ...x, secs } : x,
+                            ),
+                          },
+                          `${countryName(l.country)}: bans last at most ${lengthInWords(secs)}`,
+                        )
+                      }}
+                    />
+                  }
+                  action={
+                    <RemoveButton
+                      label={`Remove ${countryName(l.country)}`}
+                      onClick={() => {
+                        edit(
+                          { countryLengths: p.countryLengths.filter((x) => x !== l) },
+                          `${countryName(l.country)} removed from shared addresses`,
+                        )
+                      }}
+                    />
+                  }
+                />
+              ))}
+              {p.asnLengths.map((l) => (
+                <Row
+                  key={`a${String(l.asn)}`}
+                  title={<span className="mono">AS{l.asn}</span>}
+                  sub="Addresses in this network"
+                  value={
+                    <DurationPicker
+                      aria-label={`Longest ban in AS${String(l.asn)}`}
+                      value={l.secs}
+                      onChange={(secs) => {
+                        edit(
+                          {
+                            asnLengths: p.asnLengths.map((x) => (x === l ? { ...x, secs } : x)),
+                          },
+                          `AS${String(l.asn)}: bans last at most ${lengthInWords(secs)}`,
+                        )
+                      }}
+                    />
+                  }
+                  action={
+                    <RemoveButton
+                      label={`Remove AS${String(l.asn)}`}
+                      onClick={() => {
+                        edit(
+                          { asnLengths: p.asnLengths.filter((x) => x !== l) },
+                          `AS${String(l.asn)} removed from shared addresses`,
+                        )
+                      }}
+                    />
+                  }
+                />
+              ))}
+              {p.listLengths.map((l) => (
+                <Row
+                  key={`l${l.list}`}
+                  title={l.list}
+                  sub="Addresses on this data list"
+                  value={
+                    <DurationPicker
+                      aria-label={`Longest ban of ${l.list}`}
+                      value={l.secs}
+                      onChange={(secs) => {
+                        edit(
+                          {
+                            listLengths: p.listLengths.map((x) => (x === l ? { ...x, secs } : x)),
+                          },
+                          `${l.list}: bans last at most ${lengthInWords(secs)}`,
+                        )
+                      }}
+                    />
+                  }
+                  action={
+                    <RemoveButton
+                      label={`Remove ${l.list}`}
+                      onClick={() => {
+                        edit(
+                          { listLengths: p.listLengths.filter((x) => x !== l) },
+                          `${l.list} removed from shared addresses`,
+                        )
+                      }}
+                    />
+                  }
+                />
+              ))}
+              <AddPicker
+                label="Add a country, network or data list"
+                empty="Nothing found. A network: type its AS number."
+                data={[
+                  ...(dataLists.length > 0
+                    ? [
+                        {
+                          group: 'Data lists',
+                          items: dataLists.map((f) => ({
+                            value: `list:${f.def.name}`,
+                            label: f.def.name,
+                          })),
+                        },
+                      ]
+                    : []),
+                  {
+                    group: 'Countries',
+                    items: countries.map((c) => ({ value: `country:${c.code}`, label: c.name })),
+                  },
+                ]}
+                extra={(search) => {
+                  const m = /^\s*(?:as)?\s*(\d{1,10})\s*$/iu.exec(search)
+                  const asn = Number(m?.[1])
+                  if (m === null || asn <= 0 || p.asnLengths.some((l) => l.asn === asn)) return []
+                  return [{ value: `asn:${String(asn)}`, label: `Network AS${String(asn)}` }]
+                }}
+                onAdd={(v) => {
+                  const [what = '', name = ''] = v.split(/:(.*)/su)
+                  const cap = lengthInWords(NEW_CAP)
+                  if (what === 'country')
+                    edit(
+                      {
+                        countryLengths: [...p.countryLengths, { country: name, secs: NEW_CAP }],
+                      },
+                      `${countryName(name)}: bans last at most ${cap}`,
+                    )
+                  else if (what === 'asn')
+                    edit(
+                      { asnLengths: [...p.asnLengths, { asn: Number(name), secs: NEW_CAP }] },
+                      `AS${name}: bans last at most ${cap}`,
+                    )
+                  else
+                    edit(
+                      { listLengths: [...p.listLengths, { list: name, secs: NEW_CAP }] },
+                      `${name}: bans last at most ${cap}`,
+                    )
                 }}
               />
-            </Panel>
+            </Section>
+
+            <Section title="Trust">
+              <Row
+                title="After a login"
+                sub="No rule acts on the address meanwhile"
+                value={
+                  <DurationPicker
+                    aria-label="Trust after a login"
+                    value={p.trustSecs}
+                    onChange={(trustSecs) => {
+                      edit({ trustSecs }, `Trusted for ${lengthInWords(trustSecs)} after a login`)
+                    }}
+                  />
+                }
+              />
+            </Section>
           </>
         )
       }}
-    </PolicyPage>
-  )
-}
-
-/** The add row of the networks' durations: an AS number, added with the button or Enter. */
-function AsnAdder({ taken, onAdd }: { taken: number[]; onAdd: (asn: number) => void }) {
-  const [asn, setAsn] = useState<string | number>('')
-  const n = Number(asn)
-  const valid = Number.isInteger(n) && n > 0 && !taken.includes(n)
-  const add = () => {
-    if (!valid) return
-    onAdd(n)
-    setAsn('')
-  }
-  return (
-    <Group gap={8} wrap="nowrap">
-      <NumberInput
-        placeholder="AS number"
-        prefix="AS"
-        min={1}
-        allowDecimal={false}
-        allowNegative={false}
-        hideControls
-        value={asn}
-        onChange={setAsn}
-        onKeyDown={(e) => {
-          if (e.key === 'Enter') add()
-        }}
-        aria-label="AS number to add"
-        error={taken.includes(n) ? true : undefined}
-        style={{ flex: 1 }}
-        classNames={{ input: 'mono' }}
-      />
-      <Button
-        variant="default"
-        leftSection={<IconPlus size={16} />}
-        disabled={!valid}
-        onClick={add}
-      >
-        Add
-      </Button>
-    </Group>
+    </WithPolicy>
   )
 }
 
@@ -390,45 +386,25 @@ function placeName(place: Place): string {
     : countryName(place.code)
 }
 
-function PlaceLabel({ place, sub }: { place: Place; sub?: ReactNode }) {
-  if (place.kind === 'country') return <CountryLabel code={place.code} sub={sub} />
-  return (
-    <div className="place">
-      <span className="place-flag" aria-hidden="true">
-        <IconWorld size={19} stroke={1.6} />
-      </span>
-      <div className="place-text">
-        <div className="place-name">
-          <span className="place-title">{placeName(place)}</span>
-          <span className="place-code mono">{place.code}</span>
-        </div>
-        {sub !== undefined && <div className="place-sub">{sub}</div>}
-      </div>
-    </div>
-  )
-}
-
 const V6_HINT = 'IPv6 space counted in /48 networks, the usual allocation of one site'
 const V4_ONLY_HINT = 'No edge that blocks IPv6 has connected, so only IPv4 is counted'
 
 /** "1,234 prefixes · 343M IPv4 addresses (9.2%) · 12K IPv6 /48s" */
-function ExtentLine({ extent, known }: { extent: Extent; known: Extent }) {
-  return (
-    <span className="num">
-      {count(extent.prefixes)} {extent.prefixes === 1 ? 'prefix' : 'prefixes'} ·{' '}
-      {compact(extent.v4Addresses)} IPv4 addresses ({share(extent.v4Addresses, known.v4Addresses)})
-      {extent.v6Networks > 0 && (
-        <>
-          {' · '}
-          <Tooltip label={V6_HINT} openDelay={300}>
+/** The parts of what a place amounts to; each is kept whole, and a part that doesn't fit goes on a line of its own. */
+function extentFacts(extent: Extent, known: Extent): ReactNode[] {
+  return [
+    `${count(extent.prefixes)} ${extent.prefixes === 1 ? 'prefix' : 'prefixes'}`,
+    `${compact(extent.v4Addresses)} IPv4 addresses (${share(extent.v4Addresses, known.v4Addresses)})`,
+    ...(extent.v6Networks > 0
+      ? [
+          <Tooltip key="v6" label={V6_HINT} openDelay={300}>
             <span style={{ textDecoration: 'underline dotted', textUnderlineOffset: 3 }}>
               {compact(extent.v6Networks)} IPv6 /48s
             </span>
-          </Tooltip>
-        </>
-      )}
-    </span>
-  )
+          </Tooltip>,
+        ]
+      : []),
+  ]
 }
 
 /** What a blocked country or continent amounts to, under its name. */
@@ -448,428 +424,381 @@ function PlaceExtentLine({
       coverage.continents.some((c) => c.code === area),
     ) ?? null
   return (
-    <>
-      {within !== null && (
-        <span style={{ color: 'var(--ink-faint)' }}>
-          In {CONTINENT_NAMES.get(within) ?? within}, blocked already ·{' '}
-        </span>
-      )}
-      <ExtentLine extent={found.extent} known={coverage.known} />
-    </>
+    <Facts
+      items={[
+        ...(within === null
+          ? []
+          : [`In ${CONTINENT_NAMES.get(within) ?? within}, blocked already`]),
+        ...extentFacts(found.extent, coverage.known),
+      ]}
+    />
   )
 }
 
+const BOLD = { color: 'var(--ink)', fontWeight: 620 }
+
 /** All of the blocked countries and continents together. */
-function CoverageTotal({
-  coverage,
-  stale,
-  unsaved,
-}: {
-  coverage: BlockCoverage
-  stale: boolean
-  unsaved: boolean
-}) {
+function CoverageTotal({ coverage, stale }: { coverage: BlockCoverage; stale: boolean }) {
   const t = coverage.total
   return (
     <div style={{ opacity: stale ? 0.55 : 1, transition: 'opacity 150ms' }}>
-      <Group gap={8} wrap="wrap" align="baseline">
-        <Text fz={13} fw={620} c="var(--ink)">
-          Blocked in all
-        </Text>
-        {unsaved && (
-          <Badge color="yellow" size="sm">
-            Not saved yet
-          </Badge>
-        )}
-      </Group>
-      <Text fz={13} c="var(--ink-dim)" className="num" mt={2}>
-        <b style={{ color: 'var(--ink)', fontWeight: 620 }}>{count(t.prefixes)}</b>{' '}
-        {t.prefixes === 1 ? 'prefix' : 'prefixes'} in the firewall ·{' '}
-        <b style={{ color: 'var(--ink)', fontWeight: 620 }}>{compact(t.v4Addresses)}</b> IPv4
-        addresses ({share(t.v4Addresses, coverage.known.v4Addresses)} of all the country database
-        locates)
-        {t.v6Networks > 0 && (
-          <>
-            {' · '}
-            <b style={{ color: 'var(--ink)', fontWeight: 620 }}>{compact(t.v6Networks)}</b>{' '}
-            <Tooltip label={V6_HINT} openDelay={300}>
-              <span style={{ textDecoration: 'underline dotted', textUnderlineOffset: 3 }}>
-                IPv6 /48s
-              </span>
-            </Tooltip>
-          </>
-        )}
-        {!coverage.ipv6 && (
-          <>
-            {' · '}
-            <Tooltip label={V4_ONLY_HINT} openDelay={300}>
-              <span style={{ textDecoration: 'underline dotted', textUnderlineOffset: 3 }}>
-                IPv4 only
-              </span>
-            </Tooltip>
-          </>
-        )}
+      <Text fz={13} fw={620} c="var(--ink)">
+        Blocked in all
       </Text>
+      {/* One fact a line: the line is long, and wrapped it reads worse than three short ones. */}
+      <Stack gap={1} mt={2} fz={13} c="var(--ink-dim)" className="num">
+        <div>
+          <b style={BOLD}>{count(t.prefixes)}</b> {t.prefixes === 1 ? 'prefix' : 'prefixes'} in the
+          firewall
+        </div>
+        <div>
+          <b style={BOLD}>{compact(t.v4Addresses)}</b> IPv4 addresses (
+          {share(t.v4Addresses, coverage.known.v4Addresses)} of those located)
+        </div>
+        {coverage.ipv6 ? (
+          t.v6Networks > 0 && (
+            <div>
+              <b style={BOLD}>{compact(t.v6Networks)}</b>{' '}
+              <Tooltip label={V6_HINT} openDelay={300}>
+                <span style={{ textDecoration: 'underline dotted', textUnderlineOffset: 3 }}>
+                  IPv6 /48s
+                </span>
+              </Tooltip>
+            </div>
+          )
+        ) : (
+          <Tooltip label={V4_ONLY_HINT} openDelay={300}>
+            <div
+              style={{
+                textDecoration: 'underline dotted',
+                textUnderlineOffset: 3,
+                width: 'fit-content',
+              }}
+            >
+              IPv4 only
+            </div>
+          </Tooltip>
+        )}
+      </Stack>
     </div>
   )
 }
 
-/** What a country is set to: blocked as a whole, or banned for a duration of its own. */
-type Mode = 'blocked' | 'own'
-
-function PlacesPage() {
+function BlockedPage() {
+  const meta = useMeta()
+  const edit = usePolicyEdit()
   return (
-    <PolicyPage keys={['blockedCountries', 'blockedContinents', 'countryLengths', 'asnLengths']}>
-      {(p, set, saved) => <Places p={p} set={set} saved={saved} />}
-    </PolicyPage>
+    <WithPolicy>
+      {(p) => <Blocked p={p} hasCountries={meta.data?.hasCountries !== false} edit={edit} />}
+    </WithPolicy>
   )
 }
 
-function Places({
+function Blocked({
   p,
-  set,
-  saved,
+  hasCountries,
+  edit,
 }: {
   p: Policy
-  set: (patch: Partial<Policy>) => void
-  /** The policy as saved, to say whether the counts are of what is in force. */
-  saved: Policy
+  hasCountries: boolean
+  edit: (patch: Partial<Policy>, message: string) => void
 }) {
-  const meta = useMeta()
   const coverage = useCoverage(p.blockedCountries, p.blockedContinents)
-  // Countries in one list, by name, whichever they are set to: a country changed from one to the other stays put.
-  const countries = [
-    ...new Set([...p.blockedCountries, ...p.countryLengths.map((l) => l.country)]),
-  ].toSorted((a, b) => countryName(a).localeCompare(countryName(b)))
   const places: Place[] = [
     ...p.blockedContinents.map((code) => ({ kind: 'continent' as const, code })),
-    ...countries.map((code) => ({ kind: 'country' as const, code })),
+    ...p.blockedCountries
+      .toSorted((a, b) => countryName(a).localeCompare(countryName(b)))
+      .map((code) => ({ kind: 'country' as const, code })),
   ]
-  const unsaved =
-    JSON.stringify([p.blockedCountries, p.blockedContinents]) !==
-    JSON.stringify([saved.blockedCountries, saved.blockedContinents])
-  const free = COUNTRY_OPTIONS.filter((c) => !countries.includes(c.value))
-  const options = [
-    {
-      group: 'Block a continent',
-      items: CONTINENTS.filter((c) => !p.blockedContinents.includes(c.code)).map((c) => ({
-        value: `continent:${c.code}`,
-        label: c.name,
-      })),
-    },
-    {
-      group: 'Block a country',
-      items: free.map((c) => ({ value: `blocked:${c.value}`, label: c.label })),
-    },
-    {
-      group: 'Give a country a ban duration',
-      items: free.map((c) => ({ value: `own:${c.value}`, label: c.label })),
-    },
-  ]
-  const setMode = (code: string, mode: Mode) => {
-    const others = p.blockedCountries.filter((c) => c !== code)
-    if (mode === 'blocked') {
-      set({
-        blockedCountries: [...others, code].toSorted(),
-        countryLengths: p.countryLengths.filter((l) => l.country !== code),
-      })
-    } else if (p.countryLengths.some((l) => l.country === code)) {
-      set({ blockedCountries: others })
-    } else {
-      set({
-        blockedCountries: others,
-        countryLengths: [...p.countryLengths, { country: code, secs: NEW_DURATION }],
-      })
-    }
-  }
   const remove = (place: Place) => {
     if (place.kind === 'continent')
-      set({ blockedContinents: p.blockedContinents.filter((c) => c !== place.code) })
+      edit(
+        { blockedContinents: p.blockedContinents.filter((c) => c !== place.code) },
+        `${placeName(place)} no longer blocked`,
+      )
     else
-      set({
-        blockedCountries: p.blockedCountries.filter((c) => c !== place.code),
-        countryLengths: p.countryLengths.filter((l) => l.country !== place.code),
-      })
+      edit(
+        { blockedCountries: p.blockedCountries.filter((c) => c !== place.code) },
+        `${placeName(place)} no longer blocked`,
+      )
   }
-  const blocked = (place: Place) =>
-    place.kind === 'continent' || p.blockedCountries.includes(place.code)
   return (
     <>
-      <Explain label="How blocking and durations work">
-        Nothing from a blocked country or continent reaches the services behind the edges; replies
-        to connections made from behind them still pass. Addresses of a country or a network with a
-        ban duration of its own are banned for that long instead of the rule’s duration (escalation
-        still applies): shorter for your own country, where people you know share addresses, or for
-        networks many people share (a VPN, Cloudflare WARP on AS13335).
-      </Explain>
-      <Panel title="Countries and continents">
-        <Stack gap="sm">
-          {meta.data?.hasCountries === false && (
-            <Alert color="yellow" variant="light">
-              There is no country database: no address has a country, and none of these applies.
-            </Alert>
-          )}
-          {coverage.error && (
-            <Alert color="red" variant="light">
-              Couldn’t count what these block: {coverage.error.message}
-            </Alert>
-          )}
-          <EditableList
-            items={places}
-            itemKey={(x) => `${x.kind}:${x.code}`}
-            wide
-            label={(x) => (
-              <PlaceLabel
-                place={x}
-                {...(blocked(x)
-                  ? {
-                      sub: (
-                        <>
-                          {x.kind === 'continent' && (
-                            <span style={{ color: 'var(--status-bad)' }}>Blocked · </span>
-                          )}
-                          <PlaceExtentLine place={x} coverage={coverage.data} />
-                        </>
-                      ),
-                    }
-                  : {})}
-              />
-            )}
-            value={(x) =>
-              x.kind === 'continent' ? null : (
-                <Group gap={8} wrap="nowrap" className={classes.mode}>
-                  <Select
-                    aria-label={`What ${countryName(x.code)} is set to`}
-                    data={[
-                      { value: 'blocked', label: 'Blocked' },
-                      { value: 'own', label: 'Banned for' },
-                    ]}
-                    value={blocked(x) ? 'blocked' : 'own'}
-                    onChange={(v) => {
-                      setMode(x.code, v === 'blocked' ? 'blocked' : 'own')
-                    }}
-                    allowDeselect={false}
-                    w={130}
-                    style={{ flexShrink: 0 }}
-                  />
-                  {!blocked(x) && (
-                    <LengthInput
-                      aria-label={`Ban duration for ${countryName(x.code)}`}
-                      value={p.countryLengths.find((l) => l.country === x.code)?.secs ?? 0}
-                      onChange={(secs) => {
-                        set({
-                          countryLengths: p.countryLengths.map((l) =>
-                            l.country === x.code ? { ...l, secs } : l,
-                          ),
-                        })
-                      }}
-                      w={{ base: '100%', sm: 150 }}
-                    />
-                  )}
-                </Group>
-              )
+      {!hasCountries && (
+        <Alert color="yellow" variant="light">
+          There is no country database: no address has a country, and none of these applies.
+        </Alert>
+      )}
+      {coverage.error && (
+        <Alert color="red" variant="light">
+          Couldn’t count what these block: {coverage.error.message}
+        </Alert>
+      )}
+      <Section
+        title="Blocked"
+        description="Nothing from these reaches the services behind the edges, whatever it does; replies to connections made from behind them still pass."
+        footer={
+          places.length > 0 && coverage.data?.available === true ? (
+            <CoverageTotal coverage={coverage.data} stale={coverage.isPlaceholderData} />
+          ) : undefined
+        }
+      >
+        {places.length === 0 && <Empty>No country or continent is blocked.</Empty>}
+        {places.map((place) => (
+          <Row
+            key={`${place.kind}:${place.code}`}
+            title={
+              <>
+                {place.kind === 'country' ? <CountryTitle code={place.code} /> : placeName(place)}{' '}
+                <span
+                  className="mono"
+                  style={{ fontSize: 11.5, fontWeight: 400, color: 'var(--ink-faint)' }}
+                >
+                  {place.code}
+                </span>
+              </>
             }
-            onRemove={(i) => {
-              const place = places[i]
-              if (place !== undefined) remove(place)
-            }}
-            removeLabel={(x) => `Remove ${placeName(x)}`}
-            empty="No country or continent is blocked or has a ban duration of its own."
-            add={
-              <AddPicker
-                placeholder="Add a country or a continent…"
-                aria-label="Add a country or a continent"
-                data={options}
-                {...COUNTRY_SELECT}
-                onAdd={(v) => {
-                  const [what = '', code = ''] = v.split(':', 2)
-                  if (what === 'continent')
-                    set({ blockedContinents: [...p.blockedContinents, code].toSorted() })
-                  else setMode(code, what === 'blocked' ? 'blocked' : 'own')
+            sub={<PlaceExtentLine place={place} coverage={coverage.data} />}
+            action={
+              <RemoveButton
+                label={`Stop blocking ${placeName(place)}`}
+                onClick={() => {
+                  remove(place)
                 }}
               />
             }
-            {...(places.some(blocked) && coverage.data?.available === true
-              ? {
-                  footer: (
-                    <CoverageTotal
-                      coverage={coverage.data}
-                      stale={coverage.isPlaceholderData}
-                      unsaved={unsaved}
-                    />
-                  ),
-                }
-              : {})}
           />
-        </Stack>
-      </Panel>
-
-      <Panel title="Networks">
-        <EditableList
-          items={p.asnLengths}
-          itemKey={(l) => String(l.asn)}
-          headers={['Network', 'Ban duration']}
-          label={(l) => <span className="mono">AS{l.asn}</span>}
-          value={(l, i) => (
-            <LengthInput
-              aria-label={`Ban duration for AS${String(l.asn)}`}
-              value={l.secs}
-              onChange={(secs) => {
-                set({ asnLengths: p.asnLengths.map((x, j) => (j === i ? { ...x, secs } : x)) })
-              }}
-            />
-          )}
-          onRemove={(i) => {
-            set({ asnLengths: p.asnLengths.filter((_, j) => j !== i) })
+        ))}
+        <AddPicker
+          label="Block a country or a continent"
+          empty="No such country or continent"
+          data={[
+            {
+              group: 'Continents',
+              items: CONTINENTS.filter((c) => !p.blockedContinents.includes(c.code)).map((c) => ({
+                value: `continent:${c.code}`,
+                label: c.name,
+              })),
+            },
+            {
+              group: 'Countries',
+              items: COUNTRIES.filter((c) => !p.blockedCountries.includes(c.code)).map((c) => ({
+                value: `country:${c.code}`,
+                label: c.name,
+              })),
+            },
+          ]}
+          onAdd={(v) => {
+            const [what = '', code = ''] = v.split(':', 2)
+            const place: Place = { kind: what === 'continent' ? 'continent' : 'country', code }
+            if (place.kind === 'continent')
+              edit(
+                { blockedContinents: [...p.blockedContinents, code].toSorted() },
+                `${placeName(place)} blocked`,
+              )
+            else
+              edit(
+                { blockedCountries: [...p.blockedCountries, code].toSorted() },
+                `${placeName(place)} blocked`,
+              )
           }}
-          removeLabel={(l) => `Remove AS${String(l.asn)}`}
-          empty="No network has a ban duration of its own."
-          add={
-            <AsnAdder
-              taken={p.asnLengths.map((l) => l.asn)}
-              onAdd={(asn) => {
-                set({ asnLengths: [...p.asnLengths, { asn, secs: NEW_DURATION }] })
-              }}
-            />
-          }
         />
-      </Panel>
+      </Section>
     </>
   )
 }
 
+const RETENTION = [7, 30, 90, 180, 365, 730]
+
 function EventsPage() {
+  const edit = usePolicyEdit()
   return (
-    <PolicyPage keys={['retentionDays']}>
-      {(p, set) => (
-        <Panel title="Events">
-          <NumberInput
-            label="Keep events"
-            description="Days. Older events are deleted; bans and their addresses stay."
-            min={1}
-            value={p.retentionDays}
-            onChange={(v) => {
-              set({ retentionDays: Math.max(1, Number(v) || 1) })
-            }}
-            w={{ base: '100%', sm: 240 }}
+    <WithPolicy>
+      {(p) => (
+        <Section title="Events">
+          <Row
+            title="Keep events"
+            sub="Older events are deleted; bans and their addresses stay"
+            value={
+              <Select
+                aria-label="Keep events"
+                data={[...new Set([...RETENTION, p.retentionDays])]
+                  .toSorted((a, b) => a - b)
+                  .map((d) => ({ value: String(d), label: lengthInWords(d * 86_400) }))}
+                value={String(p.retentionDays)}
+                onChange={(v) => {
+                  if (v === null) return
+                  edit(
+                    { retentionDays: Number(v) },
+                    `Events kept for ${lengthInWords(Number(v) * 86_400)}`,
+                  )
+                }}
+                allowDeselect={false}
+                w={132}
+              />
+            }
           />
-        </Panel>
+        </Section>
       )}
-    </PolicyPage>
+    </WithPolicy>
   )
 }
 
-function EntriesTab() {
-  const entries = useEntries()
-  const now = useNow(60_000)
+/** Allows or denies an address or a prefix by hand. */
+function EntryDialog({ allow, onClose }: { allow: boolean; onClose: () => void }) {
   const [net, setNet] = useState('')
-  const [allow, setAllow] = useState(true)
   const [note, setNote] = useState('')
   const [secs, setSecs] = useState<number | null>(null)
-  const save = useAction('entry.save', 'Saved')
-  const remove = useAction('entry.delete', 'Removed')
-  const list = entries.data ?? []
+  const save = useAction('entry.save', allow ? 'Allowed' : 'Denied')
   return (
-    <Stack gap="md">
-      <Explain label="How allowing and denying work">
-        These win over every decision: no rule acts on an allowed address, and it is let through
-        even when banned or in a blocked country. A denied one is blocked whatever the rules say.
-        Private networks are always allowed.
-      </Explain>
-      {entries.error && <Alert color="red">{entries.error.message}</Alert>}
-      <EditableList
-        items={list}
-        itemKey={(e) => String(e.id)}
-        headers={['Address or prefix', 'List']}
-        wide
-        label={(e) => (
-          <div className="place-text">
-            <div className="mono" style={{ overflowWrap: 'anywhere' }}>
-              {e.net}
-            </div>
-            {e.note !== '' && <div className="place-sub">{e.note}</div>}
-          </div>
-        )}
-        value={(e) => (
-          <Group gap={10} wrap="nowrap">
-            <Badge color={e.allow ? 'green' : 'red'} w={64}>
-              {e.allow ? 'Allow' : 'Deny'}
-            </Badge>
-            <Text fz={12} c="var(--ink-faint)" w={72}>
-              {e.until === null ? 'no end' : remaining(e.until, now)}
-            </Text>
-          </Group>
-        )}
-        onRemove={(i) => {
-          const e = list[i]
-          if (e !== undefined) remove.mutate({ id: e.id })
-        }}
-        removeLabel={(e) => `Remove ${e.net}`}
-        empty={entries.isPending ? 'Loading…' : 'Nothing is allowed or denied by hand.'}
-        add={
-          <form
-            onSubmit={(e) => {
-              e.preventDefault()
-              save.mutate(
-                { net: net.trim(), allow, note, secs },
+    <form
+      onSubmit={(e) => {
+        e.preventDefault()
+        save.mutate({ net: net.trim(), allow, note, secs }, { onSuccess: onClose })
+      }}
+    >
+      <Stack gap="sm">
+        <TextInput
+          label="Address or prefix"
+          placeholder="198.51.100.0/24"
+          value={net}
+          onChange={(e) => {
+            setNet(e.currentTarget.value)
+          }}
+          required
+          data-autofocus
+          classNames={{ input: 'mono' }}
+        />
+        <TextInput
+          label="Note"
+          description="Shown in the list"
+          placeholder={allow ? 'Partner office' : 'Abuse report'}
+          value={note}
+          onChange={(e) => {
+            setNote(e.currentTarget.value)
+          }}
+        />
+        <LengthSelect label="For" value={secs} onChange={setSecs} />
+        <DialogButtons>
+          <Button variant="default" onClick={onClose}>
+            Cancel
+          </Button>
+          <Button type="submit" loading={save.isPending}>
+            {allow ? 'Allow' : 'Deny'}
+          </Button>
+        </DialogButtons>
+      </Stack>
+    </form>
+  )
+}
+
+/** A dialog's buttons: in one row at the right, the main one last. */
+function DialogButtons({ children }: { children: ReactNode }) {
+  return (
+    <Group justify="flex-end" gap="xs" wrap="nowrap" mt="xs">
+      {children}
+    </Group>
+  )
+}
+
+function EntriesPage() {
+  const entries = useEntries()
+  const now = useNow(60_000)
+  const phone = useTier() === 'phone'
+  const [adding, setAdding] = useState<boolean | null>(null)
+  const remove = useAction('entry.delete')
+  const restore = useAction('entry.save')
+  const list = entries.data ?? []
+  const section = (allow: boolean) => {
+    const of = list.filter((e) => e.allow === allow)
+    const rows = (e: Entry) => (
+      <Row
+        key={e.id}
+        title={
+          <span className="mono" style={{ fontWeight: 500 }}>
+            {e.net}
+          </span>
+        }
+        sub={[e.note, e.until === null ? 'no end' : remaining(e.until, now)]
+          .filter((x) => x !== '')
+          .join(' · ')}
+        action={
+          <RemoveButton
+            label={`Remove ${e.net}`}
+            onClick={() => {
+              remove.mutate(
+                { id: e.id },
                 {
                   onSuccess: () => {
-                    setNet('')
-                    setNote('')
+                    savedWithUndo(`${e.net} removed`, () => {
+                      restore.mutate({
+                        net: e.net,
+                        allow: e.allow,
+                        note: e.note,
+                        secs: e.until === null ? null : Math.max(60, e.until - Date.now() / 1000),
+                      })
+                    })
                   },
                 },
               )
             }}
-          >
-            <Group gap={8} align="flex-start" wrap="wrap">
-              <TextInput
-                placeholder="198.51.100.0/24"
-                aria-label="Address or prefix"
-                value={net}
-                onChange={(e) => {
-                  setNet(e.currentTarget.value)
-                }}
-                required
-                classNames={{ input: 'mono' }}
-                flex={{ base: '1 1 100%', sm: '2 1 180px' }}
-              />
-              <Select
-                aria-label="List"
-                data={[
-                  { value: 'allow', label: 'Allow' },
-                  { value: 'deny', label: 'Deny' },
-                ]}
-                value={allow ? 'allow' : 'deny'}
-                onChange={(v) => {
-                  setAllow(v !== 'deny')
-                }}
-                allowDeselect={false}
-                flex={{ base: '1 1 100%', sm: '0 0 100px' }}
-              />
-              <TextInput
-                placeholder="Note"
-                aria-label="Note"
-                value={note}
-                onChange={(e) => {
-                  setNote(e.currentTarget.value)
-                }}
-                flex={{ base: '1 1 100%', sm: '2 1 140px' }}
-              />
-              <Box flex={{ base: '1 1 100%', sm: '1 1 130px' }}>
-                <LengthSelect label="For" hideLabel value={secs} onChange={setSecs} />
-              </Box>
-              <Button
-                type="submit"
-                variant="default"
-                loading={save.isPending}
-                leftSection={<IconPlus size={16} />}
-              >
-                Add
-              </Button>
-            </Group>
-          </form>
+          />
         }
       />
+    )
+    return (
+      <Section
+        title={
+          <span style={{ color: allow ? 'var(--status-good)' : 'var(--status-bad)' }}>
+            {allow ? 'Allowed' : 'Denied'}
+          </span>
+        }
+        description={
+          allow
+            ? 'Never banned or blocked, whatever the rules or the blocked countries say.'
+            : 'Always blocked, whatever the rules say.'
+        }
+      >
+        {of.length === 0 && (
+          <Empty>
+            {entries.isPending ? 'Loading…' : `Nothing ${allow ? 'allowed' : 'denied'} by hand.`}
+          </Empty>
+        )}
+        {of.map(rows)}
+        <AddRow
+          label={allow ? 'Allow an address' : 'Deny an address'}
+          onClick={() => {
+            setAdding(allow)
+          }}
+        />
+      </Section>
+    )
+  }
+  return (
+    <Stack gap="md">
+      {entries.error && <Alert color="red">{entries.error.message}</Alert>}
+      {section(true)}
+      {section(false)}
+      <Text fz={12.5} c="var(--ink-dim)" mx={4}>
+        Private networks are always allowed.
+      </Text>
+      <Modal
+        opened={adding !== null}
+        onClose={() => {
+          setAdding(null)
+        }}
+        title={adding === false ? 'Deny an address' : 'Allow an address'}
+        fullScreen={phone}
+      >
+        {adding !== null && (
+          <EntryDialog
+            allow={adding}
+            onClose={() => {
+              setAdding(null)
+            }}
+          />
+        )}
+      </Modal>
     </Stack>
   )
 }
@@ -944,7 +873,7 @@ function AboutPage() {
 
 const PAGES = [
   { tab: 'durations', label: 'Ban durations', icon: IconHourglass },
-  { tab: 'places', label: 'Countries and networks', icon: IconWorld },
+  { tab: 'blocked', label: 'Blocked countries', icon: IconWorldOff },
   { tab: 'feeds', label: 'Feeds', icon: IconCloudDownload },
   { tab: 'lists', label: 'Allow and deny', icon: IconShieldCheck },
   { tab: 'geoip', label: 'Geolocation', icon: IconMapPin },
@@ -959,16 +888,19 @@ type Tab = Page['tab']
 /** The pages before this one are about what is banned and blocked; the rest about the hub itself. */
 const FIRST_OF_HUB: Tab = 'geoip'
 
-function PageContent({ tab }: { tab: Tab }) {
+/** Tabs of earlier versions, as links and bookmarks may still have them. */
+const RENAMED: Record<string, Tab> = { policy: 'durations', places: 'blocked' }
+
+function PageContent({ tab, feed }: { tab: Tab; feed: number | null }) {
   switch (tab) {
     case 'durations':
       return <DurationsPage />
-    case 'places':
-      return <PlacesPage />
+    case 'blocked':
+      return <BlockedPage />
     case 'feeds':
-      return <FeedsTab />
+      return <FeedsTab feed={feed} />
     case 'lists':
-      return <EntriesTab />
+      return <EntriesPage />
     case 'geoip':
       return <GeoDatabases />
     case 'edges':
@@ -990,21 +922,17 @@ function useSummaries(edgeApi: boolean): Partial<Record<Tab, ReactNode>> {
   const meta = useMeta().data
   const s: Partial<Record<Tab, ReactNode>> = {}
   if (policy !== undefined) {
-    s.durations =
+    const caps = policy.countryLengths.length + policy.asnLengths.length + policy.listLengths.length
+    s.durations = [
       policy.repeatMultiplier > 1 && policy.maxBanSecs > policy.banSecs
         ? `${lengthInWords(policy.banSecs)}, ×${String(policy.repeatMultiplier)} up to ${lengthInWords(policy.maxBanSecs)}`
-        : lengthInWords(policy.banSecs)
+        : lengthInWords(policy.banSecs),
+      caps > 0 && `${String(caps)} shared`,
+    ]
+      .filter(Boolean)
+      .join(' · ')
     const blocked = policy.blockedCountries.length + policy.blockedContinents.length
-    const own = policy.countryLengths.length + policy.asnLengths.length
-    s.places =
-      blocked + own === 0
-        ? 'None blocked'
-        : [
-            blocked > 0 && `${String(blocked)} blocked`,
-            own > 0 && `${String(own)} with a ban duration`,
-          ]
-            .filter(Boolean)
-            .join(' · ')
+    s.blocked = blocked === 0 ? 'None blocked' : `${String(blocked)} blocked`
     s.events = `Kept for ${count(policy.retentionDays)} days`
   }
   if (feeds !== undefined) {
@@ -1071,8 +999,8 @@ function SettingsMenu({ pages, edgeApi }: { pages: Page[]; edgeApi: boolean }) {
   )
 }
 
-/** Scrolls to the top when it mounts: a page opened from the phone's menu, or the menu again, starts at the top
- * as another screen would. */
+/** Scrolls to the top when mounted: a page opened from the phone's menu starts at its top, as another screen
+ * would. Keyed by the page, so it mounts again with each. */
 function ToTop() {
   useEffect(() => {
     window.scrollTo({ top: 0 })
@@ -1080,36 +1008,27 @@ function ToTop() {
   return null
 }
 
-export function SettingsScreen({ tab }: { tab: string | null }) {
+export function SettingsScreen({ tab, feed }: { tab: string | null; feed: string | null }) {
   const meta = useMeta()
   const phone = useTier() === 'phone'
   const edgeApi = meta.data?.edgeApi === true
   const pages: Page[] = PAGES.filter((pg) => pg.tab !== 'edges' || edgeApi)
-  // The tab of the lengths and countries before they were pages of their own.
-  const wanted = tab === 'policy' ? 'durations' : tab
+  const wanted = tab === null ? null : (RENAMED[tab] ?? tab)
   const page = pages.find((pg) => pg.tab === wanted)
+  const feedId = page?.tab === 'feeds' && feed !== null ? Number(feed) : null
+  // A feed's page names itself in the top bar.
+  usePageHeader(
+    phone && page !== undefined && feedId === null ? page.label : null,
+    href('settings'),
+  )
 
   if (phone) {
-    if (page === undefined)
-      return (
-        <>
-          <ToTop key="menu" />
-          <SettingsMenu pages={pages} edgeApi={edgeApi} />
-        </>
-      )
+    if (page === undefined) return <SettingsMenu pages={pages} edgeApi={edgeApi} />
     return (
-      <Stack gap="md">
-        <ToTop key={page.tab} />
-        <Group gap={4} wrap="nowrap" className={classes.pageHeader}>
-          <ActionIcon component="a" href={href('settings')} size={36} aria-label="Settings">
-            <IconChevronLeft size={20} />
-          </ActionIcon>
-          <Text fz={17} fw={650}>
-            {page.label}
-          </Text>
-        </Group>
-        <PageContent tab={page.tab} />
-      </Stack>
+      <>
+        <ToTop key={`${page.tab}:${String(feedId)}`} />
+        <PageContent tab={page.tab} feed={feedId} />
+      </>
     )
   }
 
@@ -1131,9 +1050,28 @@ export function SettingsScreen({ tab }: { tab: string | null }) {
       </Tabs.List>
       {pages.map((pg) => (
         <Tabs.Panel key={pg.tab} value={pg.tab}>
-          <PageContent tab={pg.tab} />
+          {pg.tab === 'feeds' && feedId !== null && <FeedBack />}
+          <PageContent tab={pg.tab} feed={pg.tab === 'feeds' ? feedId : null} />
         </Tabs.Panel>
       ))}
     </Tabs>
+  )
+}
+
+/** Above a feed's page, wider than a phone: the way back to the feeds. */
+function FeedBack() {
+  return (
+    <Anchor
+      component="button"
+      fz={13}
+      mb="sm"
+      onClick={() => {
+        goBack(href('settings', { tab: 'feeds' }))
+      }}
+    >
+      <Group gap={4}>
+        <IconArrowLeft size={14} /> Feeds
+      </Group>
+    </Anchor>
   )
 }

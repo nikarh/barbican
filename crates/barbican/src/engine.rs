@@ -368,7 +368,7 @@ impl Engine {
         };
         let previous = u32::try_from(db::bans_of(tx, ip_id).await?).unwrap_or(u32::MAX);
         let Some(length) = self.app.state.read().ok().map(|state| {
-            let listed = state.listed(hit.ip);
+            let listed = state.listed_data(hit.ip);
             let who = Who {
                 country: info.country.as_deref(),
                 asn: info.asn,

@@ -131,7 +131,9 @@ export function App() {
       {kept('bans', <BansScreen />)}
       <Suspense>
         {route.screen === 'rules' && <RulesScreen />}
-        {route.screen === 'settings' && <SettingsScreen tab={route.params.get('tab')} />}
+        {route.screen === 'settings' && (
+          <SettingsScreen tab={route.params.get('tab')} feed={route.params.get('feed')} />
+        )}
       </Suspense>
     </Shell>
   )

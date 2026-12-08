@@ -1,15 +1,4 @@
-import {
-  ActionIcon,
-  Alert,
-  Anchor,
-  Badge,
-  Button,
-  Group,
-  Stack,
-  Tabs,
-  Text,
-  Title,
-} from '@mantine/core'
+import { Alert, Anchor, Badge, Button, Group, Stack, Tabs, Text, Title } from '@mantine/core'
 import { IconArrowLeft } from '@tabler/icons-react'
 import { useCallback, useMemo, useState } from 'react'
 
@@ -20,6 +9,7 @@ import { rpc } from '../api/rpc'
 import { InfiniteGrid, type Sort } from '../components/Grid'
 import { Kept } from '../components/Kept'
 import { BanDialog, Country } from '../components/ui'
+import { goBack, usePageHeader } from '../lib/back'
 import { columnsFor, useTier, type Column } from '../lib/columns'
 import { ago, count, dateTime, hourRange, kindLabel, remaining, WIDEST } from '../lib/format'
 import { href, navigate } from '../lib/router'
@@ -188,8 +178,17 @@ export function IpScreen({ ip, tab }: { ip: string; tab: string | null }) {
   const allow = useAction('entry.save', 'Saved')
   const untrust = useAction('trust.remove', 'No longer trusted')
   const phone = useTier() === 'phone'
+  // On a phone the top bar has the address and the way back.
+  usePageHeader(phone ? ip : null, href('addresses'))
   const back = (
-    <Anchor href={href('addresses')} fz={13}>
+    <Anchor
+      href={href('addresses')}
+      fz={13}
+      onClick={(e) => {
+        e.preventDefault()
+        goBack(href('addresses'))
+      }}
+    >
       <Group gap={4}>
         <IconArrowLeft size={14} /> Addresses
       </Group>
@@ -310,21 +309,6 @@ export function IpScreen({ ip, tab }: { ip: string; tab: string | null }) {
         // On a phone, the grid gets the height: the address in a line with the way back, the facts in small
         // lines, and the states and actions in one that wraps.
         <div className={classes.head}>
-          <Group gap={4} wrap="nowrap" align="center">
-            <ActionIcon
-              component="a"
-              href={href('addresses')}
-              aria-label="Addresses"
-              variant="subtle"
-              color="gray"
-              ml={-6}
-            >
-              <IconArrowLeft size={18} />
-            </ActionIcon>
-            <Title order={2} className={['mono', classes.address].join(' ')} fz={18}>
-              {d.ip}
-            </Title>
-          </Group>
           <Text c="var(--ink-dim)" fz={13} truncate>
             {where}
           </Text>

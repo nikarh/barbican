@@ -76,7 +76,7 @@ export const USE_EFFECTS: Record<Use, string> = {
     'Every address it lists is dropped, here and on the edges, like a blocked country. Bans and the allow list come first.',
   allow:
     'Every address it lists is never banned and is let through before any block, here and on the edges, like the allow list.',
-  data: 'Nothing by itself: rules can ask whether an address (or a user agent) is in it, address pages show it, and its addresses can have a ban duration of their own.',
+  data: 'Nothing by itself: rules can ask whether an address (or a user agent) is in it, and address pages show it.',
 }
 
 /** "3 blocked · 1 off": the networks of a list that do otherwise than the list. */

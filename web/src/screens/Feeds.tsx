@@ -13,22 +13,26 @@ import {
   Stack,
   Text,
   TextInput,
+  Title,
 } from '@mantine/core'
-import { useMediaQuery } from '@mantine/hooks'
-import {
-  IconChevronDown,
-  IconExternalLink,
-  IconInfoCircle,
-  IconPencil,
-  IconPlus,
-  IconRefresh,
-  IconTrash,
-} from '@tabler/icons-react'
-import { useState, type ReactNode } from 'react'
+import { IconExternalLink, IconInfoCircle, IconRefresh, IconTrash } from '@tabler/icons-react'
+import { useState } from 'react'
 
-import { useAction, useFeedCatalog, useFeeds, usePolicy, useRules } from '../api/hooks'
-import type { Category, Content, Feed, FeedDef, Item, Source, Use } from '../api/generated/model'
+import { useAction, useFeedCatalog, useFeedEdit, useFeeds, usePolicy, useRules } from '../api/hooks'
+import type {
+  Category,
+  Content,
+  Feed,
+  FeedDef,
+  Item,
+  Rule,
+  Source,
+  Use,
+} from '../api/generated/model'
+import { AddRow, DurationPicker, Empty, Row, Section } from '../components/List'
 import { Explain, LengthInput } from '../components/ui'
+import { goBack, usePageHeader } from '../lib/back'
+import { useTier } from '../lib/columns'
 import {
   addresses,
   catalogOf,
@@ -40,7 +44,8 @@ import {
   health,
   withUse,
 } from '../lib/feeds'
-import { ago, count, DURATIONS, fromNow, lengthInWords } from '../lib/format'
+import { ago, count, fromNow, lengthInWords } from '../lib/format'
+import { href } from '../lib/router'
 import { useNow } from '../lib/useNow'
 import classes from './Feeds.module.css'
 import { NetworksDialog, Overlap } from './FeedDetails'
@@ -50,6 +55,48 @@ const USE_COLORS: Record<Use, string> = {
   block: 'brass',
   allow: 'green',
   data: 'blue',
+}
+
+/** What a list does, as the first word of its row's line, in its colour. */
+function UseWord({ use: u, content }: { use: Use; content: Content }) {
+  const word = {
+    off: 'Off',
+    block: 'Blocks',
+    allow: 'Allows',
+    data: content === 'agents' ? 'For rules' : 'Data',
+  }[u]
+  const color = {
+    off: 'var(--ink-faint)',
+    block: 'var(--accent)',
+    allow: 'var(--status-good)',
+    data: 'var(--mantine-color-blue-4)',
+  }[u]
+  return <span style={{ color, fontWeight: 600 }}>{word}</span>
+}
+
+/** The uses a list can have: a list of user agents is for rules only. */
+function usesFor(content: Content): Use[] {
+  return content === 'agents' ? ['off', 'data'] : ['off', 'block', 'allow', 'data']
+}
+
+function labelOf(u: Use, content: Content): string {
+  return u === 'data' && content === 'agents' ? 'For rules' : USE_LABELS[u]
+}
+
+const NEW_FEED: FeedDef = {
+  id: 0,
+  name: '',
+  url: '',
+  enabled: true,
+  block: false,
+  allow: false,
+  refreshSecs: 6 * 3_600,
+  username: null,
+  password: null,
+  content: 'addresses',
+  select: null,
+  catalog: null,
+  networks: [],
 }
 
 const CATEGORIES: { value: Category; title: string; description: string }[] = [
@@ -72,37 +119,6 @@ const CATEGORIES: { value: Category; title: string; description: string }[] = [
       'Proxies, anonymizers and hosting networks: shared by many, for allowing or for shorter bans.',
   },
 ]
-
-function UseBadge({ use: u, content }: { use: Use; content: Content }) {
-  const label = {
-    off: 'Off',
-    block: 'Blocks',
-    allow: 'Allows',
-    data: content === 'agents' ? 'For rules' : 'Data',
-  }[u]
-  return <Badge color={USE_COLORS[u]}>{label}</Badge>
-}
-
-/** The uses a list can have: a list of user agents is for rules only. */
-function usesFor(content: Content): Use[] {
-  return content === 'agents' ? ['off', 'data'] : ['off', 'block', 'allow', 'data']
-}
-
-const NEW_FEED: FeedDef = {
-  id: 0,
-  name: '',
-  url: '',
-  enabled: true,
-  block: false,
-  allow: false,
-  refreshSecs: 6 * 3_600,
-  username: null,
-  password: null,
-  content: 'addresses',
-  select: null,
-  catalog: null,
-  networks: [],
-}
 
 function FeedEditor({ feed, onClose }: { feed: FeedDef; onClose: () => void }) {
   const [f, setF] = useState(feed)
@@ -173,28 +189,30 @@ function FeedEditor({ feed, onClose }: { feed: FeedDef; onClose: () => void }) {
             classNames={{ input: 'mono' }}
           />
         )}
-        <Stack gap={4}>
-          <Text fz={14} fw={500}>
-            What it does
-          </Text>
-          <SegmentedControl
-            fullWidth
-            value={u}
-            onChange={(v) => {
-              set({ block: v === 'block', allow: v === 'allow' })
-            }}
-            data={usesFor(f.content)
-              .filter((x) => x !== 'off')
-              .map((x) => ({
-                value: x,
-                label: x === 'data' && f.content === 'agents' ? 'For rules' : USE_LABELS[x],
-              }))}
-          />
-          <Text fz={12} c="var(--ink-dim)">
-            {USE_EFFECTS[u]}
-          </Text>
-        </Stack>
-        <Group align="flex-end" wrap="wrap">
+        {feed.id === 0 && (
+          <Stack gap={4}>
+            <Text fz={14} fw={500}>
+              What it does
+            </Text>
+            <SegmentedControl
+              fullWidth
+              value={u}
+              onChange={(v) => {
+                set({ block: v === 'block', allow: v === 'allow' })
+              }}
+              data={usesFor(f.content)
+                .filter((x) => x !== 'off')
+                .map((x) => ({
+                  value: x,
+                  label: x === 'data' && f.content === 'agents' ? 'For rules' : USE_LABELS[x],
+                }))}
+            />
+            <Text fz={12} c="var(--ink-dim)">
+              {USE_EFFECTS[u]}
+            </Text>
+          </Stack>
+        )}
+        {feed.id === 0 && (
           <LengthInput
             label="Fetch every"
             value={f.refreshSecs}
@@ -202,17 +220,7 @@ function FeedEditor({ feed, onClose }: { feed: FeedDef; onClose: () => void }) {
               set({ refreshSecs })
             }}
           />
-          <SegmentedControl
-            value={f.enabled ? 'on' : 'off'}
-            onChange={(v) => {
-              set({ enabled: v === 'on' })
-            }}
-            data={[
-              { value: 'on', label: 'On' },
-              { value: 'off', label: 'Off' },
-            ]}
-          />
-        </Group>
+        )}
         <SimpleGrid cols={{ base: 1, sm: 2 }} style={{ alignItems: 'end' }}>
           <TextInput
             label="User"
@@ -232,12 +240,12 @@ function FeedEditor({ feed, onClose }: { feed: FeedDef; onClose: () => void }) {
             }}
           />
         </SimpleGrid>
-        <Group justify="flex-end">
+        <Group justify="flex-end" gap="xs" wrap="nowrap">
           <Button variant="default" onClick={onClose}>
             Cancel
           </Button>
           <Button type="submit" loading={save.isPending}>
-            Save
+            {feed.id === 0 ? 'Add' : 'Save'}
           </Button>
         </Group>
       </Stack>
@@ -299,250 +307,48 @@ function FeedState({ feed: f, now }: { feed: Feed; now: number }) {
 }
 
 /** The rules that use a feed (besides its own effect). */
-function useUsedBy(): (name: string) => string[] {
+function useUsedBy(): (name: string) => Rule[] {
   const rules = useRules()
   return (name) =>
-    (rules.data ?? [])
-      .filter((r) => r.conditions.listed.includes(name) || r.conditions.agents.includes(name))
-      .map((r) => `rule “${r.name}”${r.enabled ? '' : ' (off)'}`)
+    (rules.data ?? []).filter(
+      (r) => r.conditions.listed.includes(name) || r.conditions.agents.includes(name),
+    )
 }
 
-/** The ban duration a feed gives the addresses it lists, instead of the rule's; saved as it is picked. */
-function FeedDuration({ name }: { name: string }) {
-  const policy = usePolicy()
-  const save = useAction('policy.update', 'Saved')
-  const p = policy.data
-  if (p === undefined) return null
-  const own = p.listLengths.find((l) => l.list === name)
-  const secs = [...DURATIONS]
-  if (own !== undefined && !secs.includes(own.secs)) secs.push(own.secs)
-  return (
-    <Select
-      label="Ban its addresses for"
-      description="Instead of the rule’s duration; of a country’s, a network’s and the feeds’, the shortest counts"
-      data={[
-        { value: 'rule', label: 'The rule’s duration' },
-        ...secs
-          .toSorted((a, b) => a - b)
-          .map((s) => ({ value: String(s), label: lengthInWords(s) })),
-      ]}
-      value={own === undefined ? 'rule' : String(own.secs)}
-      onChange={(v) => {
-        const others = p.listLengths.filter((l) => l.list !== name)
-        save.mutate({
-          ...p,
-          listLengths:
-            v === null || v === 'rule' ? others : [...others, { list: name, secs: Number(v) }],
-        })
-      }}
-      allowDeselect={false}
-      disabled={save.isPending}
-      w={{ base: '100%', sm: 260 }}
-      mt={4}
-    />
-  )
+function feedHref(f: Feed): string {
+  return href('settings', { tab: 'feeds', feed: String(f.def.id) })
 }
 
-/** A list in one line (its state, name, use, size and age), opened with a tap: then what it holds, its fetches,
- * what uses it, and its buttons. An error shows in the closed row too. */
-function FeedRow({
-  feed: f,
-  now,
-  usedBy,
-  duration,
-  onEdit,
-  onNetworks,
-}: {
-  feed: Feed
-  now: number
-  usedBy: string[]
-  /** The ban duration it gives the addresses it lists, if it gives one. */
-  duration: number | undefined
-  onEdit: () => void
-  onNetworks: () => void
-}) {
-  const [open, setOpen] = useState(false)
-  const remove = useAction('feed.delete', 'Removed')
-  const refresh = useAction('feed.refresh')
-  const u = feedUse(f.def)
+/** A list in a row: its state, its name, and a line of what it does, its size and age (or its failure). Opens its
+ * page. */
+function FeedRow({ feed: f, now }: { feed: Feed; now: number }) {
   const state = health(f)
-  const meta =
-    state === 'off'
-      ? 'off'
-      : f.changed === null
-        ? 'not fetched yet'
-        : `${entries(f)}${f.def.networks.length > 0 ? ` (${networksSummary(f.def.networks)})` : ''} · ${ago(f.changed, now)}${duration === undefined ? '' : ` · bans ${lengthInWords(duration)}`}`
+  const facts =
+    state === 'off' ? (
+      'not fetched'
+    ) : state === 'failing' ? (
+      <span style={{ color: 'var(--status-bad)' }}>fetch failed {ago(f.fetched ?? 0, now)}</span>
+    ) : f.changed === null ? (
+      'not fetched yet'
+    ) : (
+      `${entries(f)} · ${ago(f.changed, now)}`
+    )
   return (
-    <div className={classes.row}>
-      <button
-        type="button"
-        className={classes.rowHead}
-        aria-expanded={open}
-        onClick={() => {
-          setOpen((o) => !o)
-        }}
-      >
-        <span className={classes.dot} data-state={state} />
-        <span className={classes.rowName}>{f.def.name}</span>
-        <UseBadge use={u} content={f.def.content} />
-        <span className={classes.rowMeta}>{meta}</span>
-        <IconChevronDown size={16} className={classes.chevron} data-open={open} />
-      </button>
-      {state === 'failing' && !open && (
-        <Text fz={12} c="var(--status-bad)" truncate className={classes.rowError}>
-          {f.error}
-        </Text>
-      )}
-      {f.coveredBy !== null && !open && (
-        <Text fz={12} c="var(--status-warn)" truncate className={classes.rowError}>
-          Almost all of it is in “{f.coveredBy}” too
-        </Text>
-      )}
-      {open && (
-        <div className={classes.rowBody}>
-          <FeedState feed={f} now={now} />
-          {f.def.enabled && (u === 'data' || usedBy.length > 0) && (
-            <Text fz={12} c="var(--ink-faint)">
-              {usedBy.length > 0
-                ? `Used by ${usedBy.join(', ')}`
-                : f.def.content === 'agents'
-                  ? 'No rule asks for it yet (Rules: “User agent in list”)'
-                  : u === 'data'
-                    ? 'No rule asks for it yet (Rules: “Listed in”); address pages show it'
-                    : null}
-            </Text>
+    <Row
+      lead={<span className={classes.dot} data-state={state} />}
+      title={f.def.name}
+      sub={
+        <>
+          <UseWord use={feedUse(f.def)} content={f.def.content} /> · {facts}
+          {f.coveredBy !== null && (
+            <span style={{ display: 'block', color: 'var(--status-warn)' }}>
+              {f.coveredAll ? 'All' : 'Almost all'} of it is in “{f.coveredBy}” too
+            </span>
           )}
-          {f.def.content === 'networks' && (
-            <Text fz={12} c="var(--ink-dim)" mt={4}>
-              {f.def.networks.length === 0
-                ? 'Every network does what the list does.'
-                : `${networksSummary(f.def.networks)}; the other networks do what the list does.`}{' '}
-              <Anchor component="button" fz={12} onClick={onNetworks}>
-                Choose networks
-              </Anchor>
-            </Text>
-          )}
-          {f.def.content !== 'agents' && (u === 'data' || duration !== undefined) && (
-            <FeedDuration name={f.def.name} />
-          )}
-          <Overlap feed={f} />
-          <Group gap={6} mt={8}>
-            <Button
-              size="xs"
-              variant="default"
-              leftSection={<IconRefresh size={14} />}
-              loading={refresh.isPending}
-              onClick={() => {
-                refresh.mutate({ id: f.def.id })
-              }}
-            >
-              Fetch now
-            </Button>
-            <Button
-              size="xs"
-              variant="default"
-              leftSection={<IconPencil size={14} />}
-              onClick={onEdit}
-            >
-              Edit
-            </Button>
-            <Button
-              size="xs"
-              variant="subtle"
-              color="red"
-              leftSection={<IconTrash size={14} />}
-              onClick={() => {
-                const warn =
-                  (usedBy.length > 0
-                    ? `\nIt is used by ${usedBy.join(', ')}: they will find nothing in it.`
-                    : '') +
-                  (duration === undefined
-                    ? ''
-                    : `\nIts ban duration stays in Ban durations until removed there.`)
-                if (window.confirm(`Remove the list “${f.def.name}”?${warn}`))
-                  remove.mutate({ id: f.def.id })
-              }}
-            >
-              Remove
-            </Button>
-          </Group>
-        </div>
-      )}
-    </div>
-  )
-}
-
-/** "3 allow · 1 data · 1 failing": a group of lists in a line. */
-function groupSummary(feeds: Feed[]): { text: string; failing: number } {
-  const n = { block: 0, allow: 0, data: 0, off: 0 }
-  let failing = 0
-  for (const f of feeds) {
-    n[feedUse(f.def)] += 1
-    if (health(f) === 'failing') failing += 1
-  }
-  const parts = (['block', 'allow', 'data', 'off'] as const)
-    .filter((u) => n[u] > 0)
-    .map((u) => `${String(n[u])} ${u === 'data' ? 'data' : u}`)
-  return { text: parts.join(' · '), failing }
-}
-
-/** The lists of one source (or the ones added by hand), under a header that folds them away. A group of many
- * lists starts folded, unless one of them fails. */
-function FeedGroup({
-  title,
-  homepage,
-  feeds,
-  forceOpen,
-  action,
-  children,
-}: {
-  title: string
-  homepage: string | null
-  feeds: Feed[]
-  forceOpen: boolean
-  action: ReactNode
-  children: ReactNode
-}) {
-  const summary = groupSummary(feeds)
-  const [open, setOpen] = useState(feeds.length <= 4 || summary.failing > 0)
-  const shown = open || forceOpen
-  return (
-    <div className={['panel', classes.group].join(' ')}>
-      <div className={classes.groupHead}>
-        <button
-          type="button"
-          className={classes.groupToggle}
-          aria-expanded={shown}
-          onClick={() => {
-            setOpen((o) => !o)
-          }}
-        >
-          <IconChevronDown size={16} className={classes.chevron} data-open={shown} />
-          <span className={classes.groupTitle}>{title}</span>
-          <span className={classes.groupSummary}>
-            {summary.text}
-            {summary.failing > 0 && (
-              <span style={{ color: 'var(--status-bad)' }}> · {summary.failing} failing</span>
-            )}
-          </span>
-        </button>
-        <Group gap={4} wrap="nowrap" className={classes.groupActions}>
-          {homepage !== null && (
-            <ActionIcon
-              component="a"
-              href={homepage}
-              target="_blank"
-              rel="noreferrer"
-              aria-label={`About ${title}`}
-            >
-              <IconExternalLink size={15} />
-            </ActionIcon>
-          )}
-          {action}
-        </Group>
-      </div>
-      {shown && children}
-    </div>
+        </>
+      }
+      href={feedHref(f)}
+    />
   )
 }
 
@@ -556,7 +362,12 @@ function current(source: Source, feeds: Feed[], catalog: Source[]): Map<string, 
   return found
 }
 
-/** The lists of one source, each with its use, and how often they are fetched. */
+/** Whether a source has lists that can still be added: a source of one list at a time has none once it is used. */
+function canAdd(source: Source, used: Map<string, Feed>): boolean {
+  return source.pick === 'one' ? used.size === 0 : source.items.some((i) => !used.has(i.key))
+}
+
+/** Adds lists of a source: each one not used yet, on its suggested use. The ones in use are changed on their pages. */
 function SourceDialog({
   source,
   feeds,
@@ -569,72 +380,56 @@ function SourceDialog({
   onClose: () => void
 }) {
   const now = current(source, feeds, catalog)
-  const added = now.size > 0
-  const suggested = () => new Map(source.items.map((i) => [i.key, i.suggested]))
-  const [uses, setUses] = useState<Map<string, Use>>(() =>
-    added
-      ? new Map(
-          source.items.map((i): [string, Use] => {
-            const f = now.get(i.key)
-            return [i.key, f === undefined ? 'off' : feedUse(f.def)]
-          }),
-        )
-      : suggested(),
-  )
-  const [refresh, setRefresh] = useState(
-    [...now.values()][0]?.def.refreshSecs ?? source.refreshSecs,
-  )
-  const apply = useAction('feeds.apply', 'Saved; fetching what is new')
-  const setUse = (key: string, u: Use) => {
-    setUses((m) => new Map(m).set(key, u))
-  }
-
-  const save = () => {
-    const del: number[] = []
-    const out: FeedDef[] = []
-    const make = (item: Item, u: Use, existing: Feed | undefined): FeedDef =>
-      withUse(
-        {
-          ...(existing?.def ?? NEW_FEED),
-          // A list added before the catalog keeps its name: rules and the policy refer to it.
-          name: existing?.def.name ?? item.name,
-          url: item.url,
-          select: item.select,
-          content: item.content,
-          refreshSecs: refresh,
-          catalog: { source: source.id, item: item.key },
-        },
-        u,
-      )
-    if (source.pick === 'one') {
-      // One feed for the source, whichever period.
-      const chosen = source.items.find((i) => (uses.get(i.key) ?? 'off') !== 'off')
-      const existing = [...now.values()]
-      const keep = existing[0]
-      for (const extra of existing.slice(1)) del.push(extra.def.id)
-      if (chosen === undefined) {
-        if (keep !== undefined) del.push(keep.def.id)
-      } else {
-        out.push(make(chosen, uses.get(chosen.key) ?? 'off', keep))
-      }
-    } else {
-      for (const item of source.items) {
-        const u = uses.get(item.key) ?? 'off'
-        const existing = now.get(item.key)
-        if (u === 'off') {
-          if (existing !== undefined) del.push(existing.def.id)
-        } else {
-          out.push(make(item, u, existing))
-        }
-      }
-    }
-    apply.mutate({ delete: del, save: out }, { onSuccess: onClose })
-  }
-
   const one = source.pick === 'one'
-  const chosen = one ? source.items.find((i) => (uses.get(i.key) ?? 'off') !== 'off') : undefined
+  const [uses, setUses] = useState<Map<string, Use>>(
+    () =>
+      new Map(
+        source.items.map((i): [string, Use] => [i.key, now.has(i.key) ? 'off' : i.suggested]),
+      ),
+  )
+  // A source of one list at a time: the period, the suggested one first.
+  const [period, setPeriod] = useState(
+    () => (source.items.find((i) => i.suggested !== 'off') ?? source.items[0])?.key ?? '',
+  )
+  const [periodUse, setPeriodUse] = useState<Use>(
+    () => source.items.find((i) => i.suggested !== 'off')?.suggested ?? 'block',
+  )
+  const [refresh, setRefresh] = useState(source.refreshSecs)
+  const apply = useAction('feeds.apply', 'Added; fetching them now')
+  const make = (item: Item, u: Use): FeedDef =>
+    withUse(
+      {
+        ...NEW_FEED,
+        name: item.name,
+        url: item.url,
+        select: item.select,
+        content: item.content,
+        refreshSecs: refresh,
+        catalog: { source: source.id, item: item.key },
+      },
+      u,
+    )
+  const added: FeedDef[] = one
+    ? (() => {
+        const item = source.items.find((i) => i.key === period)
+        return now.size === 0 && item !== undefined ? [make(item, periodUse)] : []
+      })()
+    : source.items
+        .filter((i) => !now.has(i.key) && (uses.get(i.key) ?? 'off') !== 'off')
+        .map((i) => make(i, uses.get(i.key) ?? 'off'))
+  const inUse = (f: Feed) => (
+    <Anchor
+      href={feedHref(f)}
+      onClick={onClose}
+      fz={13}
+      c="var(--ink-dim)"
+      style={{ whiteSpace: 'nowrap' }}
+    >
+      In use · <UseWord use={feedUse(f.def)} content={f.def.content} /> ›
+    </Anchor>
+  )
   return (
-    <Stack gap="sm">
+    <Stack gap="md">
       <Text fz={13} c="var(--ink-dim)">
         {source.description}{' '}
         <Anchor href={source.homepage} target="_blank" rel="noreferrer" fz={13}>
@@ -647,86 +442,103 @@ function SourceDialog({
         </Alert>
       )}
       {one ? (
-        <SimpleGrid cols={{ base: 1, sm: 2 }}>
-          <Select
-            label="Period"
-            data={[
-              { value: '', label: 'Not used' },
-              ...source.items.map((i) => ({
-                value: i.key,
-                label: `${i.label}${i.suggested === 'off' ? '' : ' (suggested)'}`,
-              })),
-            ]}
-            value={chosen?.key ?? ''}
-            onChange={(v) => {
-              const u = chosen === undefined ? 'block' : (uses.get(chosen.key) ?? 'block')
-              setUses(new Map(source.items.map((i) => [i.key, i.key === v ? u : 'off'])))
-            }}
-            allowDeselect={false}
-          />
-          <Stack gap={4}>
-            <Text fz={14} fw={500}>
-              What it does
-            </Text>
-            <SegmentedControl
-              fullWidth
-              disabled={chosen === undefined}
-              {...(chosen === undefined
-                ? {}
-                : { color: USE_COLORS[uses.get(chosen.key) ?? 'block'] })}
-              value={chosen === undefined ? 'block' : (uses.get(chosen.key) ?? 'block')}
-              onChange={(v) => {
-                if (chosen !== undefined) setUse(chosen.key, v)
-              }}
-              data={(['block', 'allow', 'data'] as Use[]).map((u) => ({
-                value: u,
-                label: USE_LABELS[u],
-              }))}
-            />
-          </Stack>
-        </SimpleGrid>
+        <Section
+          title="List"
+          footer="One period at a time: a list in use changes its period on its page."
+        >
+          {now.size > 0 ? (
+            [...now.values()].map((f) => (
+              <Row key={f.def.id} title={f.def.name} sub="The period in use" value={inUse(f)} />
+            ))
+          ) : (
+            <>
+              <Row
+                title="Period"
+                value={
+                  <Select
+                    aria-label="Period"
+                    data={source.items.map((i) => ({
+                      value: i.key,
+                      label: `${i.label}${i.suggested === 'off' ? '' : ' (suggested)'}`,
+                    }))}
+                    value={period}
+                    onChange={(v) => {
+                      if (v !== null) setPeriod(v)
+                    }}
+                    allowDeselect={false}
+                    w={170}
+                  />
+                }
+              />
+              <Row
+                title="What it does"
+                value={
+                  <Select
+                    aria-label="What it does"
+                    data={(['block', 'allow', 'data'] as Use[]).map((u) => ({
+                      value: u,
+                      label: USE_LABELS[u],
+                    }))}
+                    value={periodUse}
+                    onChange={(v) => {
+                      if (v !== null) setPeriodUse(v)
+                    }}
+                    allowDeselect={false}
+                    w={110}
+                  />
+                }
+              />
+            </>
+          )}
+        </Section>
       ) : (
-        <Stack gap={0} className={classes.items}>
-          {source.items.map((item) => {
-            const u = uses.get(item.key) ?? 'off'
-            const f = now.get(item.key)
-            return (
-              <div key={item.key} className={classes.item}>
-                <div className={classes.itemText}>
-                  <Text fz={13.5} fw={600}>
-                    {f?.def.name ?? item.name}
-                    {item.suggested !== 'off' && (
-                      <Text span fz={11.5} fw={400} c="var(--ink-faint)">
-                        {' '}
-                        · suggested:{' '}
-                        {item.content === 'agents' && item.suggested === 'data'
-                          ? 'for rules'
-                          : USE_LABELS[item.suggested].toLowerCase()}
-                      </Text>
-                    )}
-                  </Text>
-                  <Text fz={12} c="var(--ink-dim)">
-                    {item.description}
-                    {f !== undefined && f.changed !== null && ` · now ${entries(f)}`}
-                  </Text>
-                </div>
-                <SegmentedControl
-                  size="xs"
-                  className={classes.itemUse}
-                  {...(u === 'off' ? {} : { color: USE_COLORS[u] })}
-                  value={u}
-                  onChange={(v) => {
-                    setUse(item.key, v)
-                  }}
-                  data={usesFor(item.content).map((x) => ({
-                    value: x,
-                    label: x === 'data' && item.content === 'agents' ? 'For rules' : USE_LABELS[x],
-                  }))}
-                />
-              </div>
+        <Section
+          title="Lists to add"
+          footer={
+            now.size === 0 ? undefined : (
+              <>
+                Already added:{' '}
+                {[...now.values()].map((f, i) => (
+                  <span key={f.def.id}>
+                    {i > 0 && ', '}
+                    <Anchor href={feedHref(f)} onClick={onClose} fz="inherit">
+                      {f.def.name}
+                    </Anchor>
+                  </span>
+                ))}
+                . What a list does is changed on its page.
+              </>
             )
-          })}
-        </Stack>
+          }
+        >
+          {source.items
+            .filter((item) => !now.has(item.key))
+            .map((item) => {
+              const u = uses.get(item.key) ?? 'off'
+              return (
+                <Row
+                  key={item.key}
+                  title={item.name}
+                  sub={`${item.description}${item.suggested === 'off' ? '' : ' · suggested'}`}
+                  value={
+                    <Select
+                      aria-label={`What ${item.name} does`}
+                      data={usesFor(item.content).map((x) => ({
+                        value: x,
+                        label: labelOf(x, item.content),
+                      }))}
+                      value={u}
+                      onChange={(v) => {
+                        if (v !== null) setUses((m) => new Map(m).set(item.key, v))
+                      }}
+                      allowDeselect={false}
+                      w={110}
+                    />
+                  }
+                />
+              )
+            })}
+        </Section>
       )}
       <Text fz={12} c="var(--ink-dim)">
         {source.items.every((i) => i.content === 'agents') ? (
@@ -741,38 +553,39 @@ function SourceDialog({
           </>
         )}
       </Text>
-      <Group align="flex-end" wrap="wrap" gap="sm">
-        <LengthInput label="Fetch every" value={refresh} onChange={setRefresh} />
-        <Text fz={12} c="var(--ink-faint)" pb={8} style={{ flex: '1 1 200px' }}>
-          {source.updates !== null && `Updated upstream: ${source.updates.toLowerCase()}. `}
-          Suggested: every {lengthInWords(source.refreshSecs)}. An unchanged list costs one small
-          request.
-        </Text>
-      </Group>
-      <Group justify="space-between" wrap="wrap" className={classes.footer}>
+      {added.length > 0 && (
+        <Section
+          title="Fetch"
+          footer={`${source.updates === null ? '' : `Updated upstream: ${source.updates.toLowerCase()}. `}An unchanged list costs one small request.`}
+        >
+          <Row
+            title="Fetch every"
+            sub={`Suggested: every ${lengthInWords(source.refreshSecs)}`}
+            value={
+              <DurationPicker aria-label="Fetch every" value={refresh} onChange={setRefresh} />
+            }
+          />
+        </Section>
+      )}
+      <Group justify="flex-end" gap="xs" wrap="nowrap" className={classes.footer}>
+        <Button variant="default" onClick={onClose}>
+          Cancel
+        </Button>
         <Button
-          variant="subtle"
+          disabled={added.length === 0}
+          loading={apply.isPending}
           onClick={() => {
-            setUses(suggested())
-            setRefresh(source.refreshSecs)
+            apply.mutate({ delete: [], save: added }, { onSuccess: onClose })
           }}
         >
-          Use the suggestions
+          {added.length === 1 ? 'Add 1 list' : `Add ${String(added.length)} lists`}
         </Button>
-        <Group gap="xs">
-          <Button variant="default" onClick={onClose}>
-            Cancel
-          </Button>
-          <Button onClick={save} loading={apply.isPending}>
-            Save
-          </Button>
-        </Group>
       </Group>
     </Stack>
   )
 }
 
-/** A source of the catalog: what it is, how many of its lists are used, and the button to pick them. */
+/** A source of the catalog: what it is, how many of its lists are used, and the button to add them. */
 function SourceCard({
   source,
   inUse,
@@ -780,7 +593,7 @@ function SourceCard({
   onOpen,
 }: {
   source: Source
-  inUse: Feed[]
+  inUse: Map<string, Feed>
   phone: boolean
   onOpen: () => void
 }) {
@@ -790,15 +603,16 @@ function SourceCard({
       : source.items.length === 1
         ? '1 list'
         : `${String(source.items.length)} lists`
+  const more = canAdd(source, inUse)
   return (
     <div className={['panel', classes.source].join(' ')}>
       <Group justify="space-between" wrap="nowrap" align="flex-start" gap="xs">
         <Text fw={650} fz={14}>
           {source.name}
         </Text>
-        {inUse.length > 0 && (
+        {inUse.size > 0 && (
           <Badge color="brass" variant="light" style={{ flexShrink: 0 }}>
-            {inUse.length} in use
+            {inUse.size} in use
           </Badge>
         )}
       </Group>
@@ -812,11 +626,12 @@ function SourceCard({
         </Text>
         <Button
           size="xs"
-          variant={inUse.length > 0 ? 'default' : 'light'}
+          variant={inUse.size > 0 ? 'default' : 'light'}
           onClick={onOpen}
+          disabled={!more}
           style={{ flexShrink: 0 }}
         >
-          {inUse.length > 0 ? 'Change' : 'Set up'}
+          {more ? (inUse.size > 0 ? 'Add more' : 'Add') : 'All in use'}
         </Button>
       </Group>
     </div>
@@ -834,16 +649,18 @@ const FILTER_LABELS: Record<Filter, string> = {
   redundant: 'Redundant',
 }
 
-export function FeedsTab() {
+/** The feeds, or one feed's page (`feed`, its id). */
+export function FeedsTab({ feed }: { feed: number | null }) {
+  return feed === null ? <FeedList /> : <FeedPage id={feed} />
+}
+
+function FeedList() {
   const feeds = useFeeds()
   const catalogQuery = useFeedCatalog()
   const now = useNow(30_000)
-  const usedBy = useUsedBy()
-  const policy = usePolicy()
-  const phone = !useMediaQuery('(min-width: 48em)', true, { getInitialValueInEffect: false })
-  const [editing, setEditing] = useState<FeedDef | null>(null)
+  const phone = useTier() === 'phone'
+  const [adding, setAdding] = useState(false)
   const [opened, setOpened] = useState<Source | null>(null)
-  const [networksOf, setNetworksOf] = useState<number | null>(null)
   const [chosenView, setView] = useState<'used' | 'catalog' | null>(null)
   const [filter, setFilter] = useState<Filter>('all')
   const list = feeds.data ?? []
@@ -885,38 +702,23 @@ export function FeedsTab() {
   }
   const used = catalog.filter((s) => bySource.has(s.id))
 
-  const row = (f: Feed) => (
-    <FeedRow
-      key={f.def.id}
-      feed={f}
-      now={now}
-      usedBy={usedBy(f.def.name)}
-      duration={policy.data?.listLengths.find((l) => l.list === f.def.name)?.secs}
-      onEdit={() => {
-        setEditing(f.def)
-      }}
-      onNetworks={() => {
-        setNetworksOf(f.def.id)
-      }}
-    />
-  )
-
   return (
     <Stack gap="md">
       <Explain label="How feeds work">
         Lists fetched from the internet and kept up to date: each one blocks, allows, or is data for
-        rules and ban durations. <b>Block</b>: {USE_EFFECTS.block} <b>Allow</b>: {USE_EFFECTS.allow}{' '}
-        <b>Data</b>: {USE_EFFECTS.data} Lists are fetched on their schedule; an unchanged list costs
-        one small request, and lists of one URL are fetched together. A failed fetch keeps the list
-        from before and is tried again after 5 minutes, then 10, 20, and so on up to the list’s
-        schedule.
+        rules. <b>Block</b>: {USE_EFFECTS.block} <b>Allow</b>: {USE_EFFECTS.allow} <b>Data</b>:{' '}
+        {USE_EFFECTS.data} Lists are fetched on their schedule; an unchanged list costs one small
+        request, and lists of one URL are fetched together. A failed fetch keeps the list from
+        before and is tried again after 5 minutes, then 10, 20, and so on up to the list’s schedule.
       </Explain>
 
       <SegmentedControl
         fullWidth={phone}
         style={{ alignSelf: phone ? 'stretch' : 'flex-start' }}
         value={view}
-        onChange={setView}
+        onChange={(v) => {
+          setView(v)
+        }}
         data={[
           { value: 'used', label: `In use (${String(list.length)})` },
           { value: 'catalog', label: `Catalog (${String(catalog.length)})` },
@@ -959,58 +761,61 @@ export function FeedsTab() {
             const shown = (bySource.get(source.id) ?? []).filter(matches)
             if (shown.length === 0) return null
             return (
-              <FeedGroup
+              <Section
                 key={source.id}
-                title={source.name}
-                homepage={source.homepage}
-                feeds={bySource.get(source.id) ?? []}
-                forceOpen={filter !== 'all'}
-                action={
-                  <Button
-                    size="xs"
-                    variant="default"
+                title={
+                  <Group gap={4} wrap="nowrap" component="span">
+                    {source.name}
+                    <ActionIcon
+                      component="a"
+                      href={source.homepage}
+                      target="_blank"
+                      rel="noreferrer"
+                      size="sm"
+                      color="gray"
+                      aria-label={`About ${source.name}`}
+                    >
+                      <IconExternalLink size={13} />
+                    </ActionIcon>
+                  </Group>
+                }
+              >
+                {shown.map((f) => (
+                  <FeedRow key={f.def.id} feed={f} now={now} />
+                ))}
+                {filter === 'all' && canAdd(source, current(source, list, catalog)) && (
+                  <AddRow
+                    label="Add more from this source"
                     onClick={() => {
                       setOpened(source)
                     }}
-                  >
-                    Change
-                  </Button>
-                }
-              >
-                {shown.map(row)}
-              </FeedGroup>
+                  />
+                )}
+              </Section>
             )
           })}
 
           {(filter === 'all' || own.some(matches)) && (
-            <FeedGroup
-              title="Your own lists"
-              homepage={null}
-              feeds={own}
-              forceOpen={filter !== 'all'}
-              action={
-                <Button
-                  size="xs"
-                  variant="default"
-                  leftSection={<IconPlus size={14} />}
-                  onClick={() => {
-                    setEditing(NEW_FEED)
-                  }}
-                >
-                  Add
-                </Button>
-              }
-            >
-              {own.length === 0 ? (
-                <Text fz={12.5} c="var(--ink-faint)" px={12} pb={10}>
+            <Section title="Your own lists">
+              {own.length === 0 && (
+                <Empty>
                   Any URL of addresses, networks or user agents, with HTTP basic authentication if
                   it needs it: CrowdSec’s blocklists, for one, through a “blocklist integration” of
                   a CrowdSec console account (its URL, user and password).
-                </Text>
-              ) : (
-                own.filter(matches).map(row)
+                </Empty>
               )}
-            </FeedGroup>
+              {own.filter(matches).map((f) => (
+                <FeedRow key={f.def.id} feed={f} now={now} />
+              ))}
+              {filter === 'all' && (
+                <AddRow
+                  label="Add a list by URL"
+                  onClick={() => {
+                    setAdding(true)
+                  }}
+                />
+              )}
+            </Section>
           )}
 
           {list.length === 0 && feeds.data !== undefined && (
@@ -1050,7 +855,7 @@ export function FeedsTab() {
                   <SourceCard
                     key={s.id}
                     source={s}
-                    inUse={bySource.get(s.id) ?? []}
+                    inUse={current(s, list, catalog)}
                     phone={phone}
                     onOpen={() => {
                       setOpened(s)
@@ -1063,40 +868,18 @@ export function FeedsTab() {
         })}
 
       <Modal
-        opened={networksOf !== null}
+        opened={adding}
         onClose={() => {
-          setNetworksOf(null)
+          setAdding(false)
         }}
-        title={`Networks of “${list.find((f) => f.def.id === networksOf)?.def.name ?? ''}”`}
-        size="lg"
+        title="Add a list"
         fullScreen={phone}
       >
-        {(() => {
-          const f = list.find((x) => x.def.id === networksOf)
-          return f === undefined ? null : (
-            <NetworksDialog
-              feed={f}
-              onClose={() => {
-                setNetworksOf(null)
-              }}
-            />
-          )
-        })()}
-      </Modal>
-      <Modal
-        opened={editing !== null}
-        onClose={() => {
-          setEditing(null)
-        }}
-        title={editing?.id === 0 ? 'Add a list' : 'Edit list'}
-        fullScreen={phone}
-      >
-        {editing !== null && (
+        {adding && (
           <FeedEditor
-            key={editing.id}
-            feed={editing}
+            feed={NEW_FEED}
             onClose={() => {
-              setEditing(null)
+              setAdding(false)
             }}
           />
         )}
@@ -1118,6 +901,299 @@ export function FeedsTab() {
             catalog={catalog}
             onClose={() => {
               setOpened(null)
+            }}
+          />
+        )}
+      </Modal>
+    </Stack>
+  )
+}
+
+/** Everything about one list, and the one place to change it: what it does, how often it is fetched, its networks
+ * (a list of networks), its address (one added by hand), what uses it, and removing it. */
+function FeedPage({ id }: { id: number }) {
+  const feeds = useFeeds()
+  const catalog = useFeedCatalog()
+  const policy = usePolicy()
+  const usedBy = useUsedBy()
+  const now = useNow(30_000)
+  const phone = useTier() === 'phone'
+  const edit = useFeedEdit()
+  const refresh = useAction('feed.refresh')
+  const remove = useAction('feed.delete', 'Removed')
+  const [dialog, setDialog] = useState<'networks' | 'edit' | null>(null)
+  const f = feeds.data?.find((x) => x.def.id === id)
+  const back = href('settings', { tab: 'feeds' })
+  usePageHeader(phone ? (f?.def.name ?? 'List') : null, back)
+  if (feeds.error) return <Alert color="red">{feeds.error.message}</Alert>
+  if (feeds.data === undefined) return null
+  if (f === undefined)
+    return (
+      <Text fz={13} c="var(--ink-dim)">
+        There is no such list any more.{' '}
+        <Anchor href={back} fz={13}>
+          The lists
+        </Anchor>
+      </Text>
+    )
+  const def = f.def
+  const u = feedUse(def)
+  const state = health(f)
+  const m = catalogOf(def, catalog.data ?? [])
+  const rules = usedBy(def.name)
+  const cap = policy.data?.listLengths.find((l) => l.list === def.name)
+  const stateWord = {
+    off: 'Off',
+    failing: 'Fetching fails',
+    waiting: 'Not fetched yet',
+    ok: 'Up to date',
+  }[state]
+  return (
+    <Stack gap="md">
+      {!phone && (
+        <Title order={2} fz={22}>
+          {def.name}
+        </Title>
+      )}
+      <div className="panel" style={{ padding: 12 }}>
+        <Group gap={8} wrap="nowrap" align="center">
+          <span className={classes.dot} data-state={state} />
+          <Text fw={600} fz={14.5} style={{ flex: 1 }}>
+            {stateWord}
+          </Text>
+          {def.enabled && (
+            <Button
+              size="xs"
+              variant="default"
+              leftSection={<IconRefresh size={14} />}
+              loading={refresh.isPending}
+              onClick={() => {
+                refresh.mutate({ id: def.id })
+              }}
+            >
+              Fetch now
+            </Button>
+          )}
+        </Group>
+        <FeedState feed={f} now={now} />
+        {f.coveredBy !== null && (
+          <Text fz={12.5} c="var(--status-warn)" mt={4}>
+            {f.coveredAll ? 'All' : 'Almost all'} of it is in “{f.coveredBy}” too, which is used the
+            same way: with that list on, this one adds little.
+          </Text>
+        )}
+      </div>
+
+      <Section
+        title="What it does"
+        footer={
+          <Explain label="What these mean">
+            <Stack gap={4}>
+              {usesFor(def.content)
+                .filter((x) => x !== 'off')
+                .map((x) => (
+                  <div key={x}>
+                    <b>{labelOf(x, def.content)}</b>: {USE_EFFECTS[x]}
+                    {x === 'data' && def.content !== 'agents' && (
+                      <>
+                        {' '}
+                        {cap === undefined
+                          ? 'To keep bans of its addresses short, add it to '
+                          : `Bans of its addresses last at most ${lengthInWords(cap.secs)}: `}
+                        <Anchor href={href('settings', { tab: 'durations' })} fz="inherit">
+                          Ban durations › Shared addresses
+                        </Anchor>
+                        .
+                      </>
+                    )}
+                  </div>
+                ))}
+            </Stack>
+          </Explain>
+        }
+      >
+        <div style={{ padding: 6 }}>
+          <SegmentedControl
+            fullWidth
+            value={u}
+            color={USE_COLORS[u]}
+            onChange={(v) => {
+              const next = withUse(def, v)
+              edit(next, def, `${def.name}: ${labelOf(v, def.content).toLowerCase()}`)
+            }}
+            data={usesFor(def.content).map((x) => ({ value: x, label: labelOf(x, def.content) }))}
+          />
+        </div>
+      </Section>
+
+      <Section title="Settings">
+        <Row
+          title="Fetch every"
+          value={
+            <DurationPicker
+              aria-label="Fetch every"
+              value={def.refreshSecs}
+              durations={[900, 3_600, 6 * 3_600, 12 * 3_600, 86_400, 7 * 86_400]}
+              onChange={(refreshSecs) => {
+                edit(
+                  { ...def, refreshSecs },
+                  def,
+                  `${def.name}: fetched every ${lengthInWords(refreshSecs)}`,
+                )
+              }}
+            />
+          }
+        />
+        {m !== null && m.source.pick === 'one' && (
+          <Row
+            title="Period"
+            value={
+              <Select
+                aria-label="Period"
+                data={m.source.items.map((i) => ({ value: i.key, label: i.label }))}
+                value={m.item.key}
+                onChange={(v) => {
+                  const item = m.source.items.find((i) => i.key === v)
+                  if (item === undefined) return
+                  edit(
+                    {
+                      ...def,
+                      url: item.url,
+                      select: item.select,
+                      catalog: { source: m.source.id, item: item.key },
+                    },
+                    def,
+                    `${def.name}: ${item.label}`,
+                  )
+                }}
+                allowDeselect={false}
+                w={150}
+              />
+            }
+          />
+        )}
+        {def.content === 'networks' && (
+          <Row
+            title="Networks"
+            sub={
+              def.networks.length === 0
+                ? 'Every network does what the list does'
+                : `${networksSummary(def.networks)}; the others do what the list does`
+            }
+            onClick={() => {
+              setDialog('networks')
+            }}
+          />
+        )}
+        {m === null ? (
+          <Row
+            title="Address and login"
+            sub={
+              <span className="mono" style={{ fontSize: 12 }}>
+                {def.url}
+              </span>
+            }
+            onClick={() => {
+              setDialog('edit')
+            }}
+          />
+        ) : (
+          <Row
+            title="From"
+            sub={m.source.name}
+            value={
+              <Anchor href={m.source.homepage} target="_blank" rel="noreferrer" fz={13}>
+                About <IconExternalLink size={12} style={{ verticalAlign: -1 }} />
+              </Anchor>
+            }
+          />
+        )}
+      </Section>
+
+      <Overlap
+        feed={f}
+        feeds={feeds.data}
+        href={(other) => href('settings', { tab: 'feeds', feed: String(other) })}
+      />
+
+      {(rules.length > 0 || u === 'data') && (
+        <Section title="Used by">
+          {rules.length === 0 && (
+            <Empty>
+              No rule asks for it yet (Rules: “
+              {def.content === 'agents' ? 'User agent in list' : 'Listed in'}”)
+              {def.content === 'agents' ? '.' : '; address pages show it.'}
+            </Empty>
+          )}
+          {rules.map((r) => (
+            <Row
+              key={r.id}
+              title={`Rule “${r.name}”`}
+              sub={r.enabled ? undefined : 'Off'}
+              href={href('rules')}
+            />
+          ))}
+        </Section>
+      )}
+
+      <Group>
+        <Button
+          variant="subtle"
+          color="red"
+          leftSection={<IconTrash size={16} />}
+          loading={remove.isPending}
+          onClick={() => {
+            const warn =
+              rules.length > 0
+                ? `\nIt is used by ${rules.map((r) => `rule “${r.name}”`).join(', ')}: they will find nothing in it.`
+                : ''
+            if (window.confirm(`Remove the list “${def.name}”?${warn}`))
+              remove.mutate(
+                { id: def.id },
+                {
+                  onSuccess: () => {
+                    goBack(back)
+                  },
+                },
+              )
+          }}
+        >
+          Remove this list
+        </Button>
+      </Group>
+
+      <Modal
+        opened={dialog === 'networks'}
+        onClose={() => {
+          setDialog(null)
+        }}
+        title={`Networks of “${def.name}”`}
+        size="lg"
+        fullScreen={phone}
+      >
+        {dialog === 'networks' && (
+          <NetworksDialog
+            feed={f}
+            onClose={() => {
+              setDialog(null)
+            }}
+          />
+        )}
+      </Modal>
+      <Modal
+        opened={dialog === 'edit'}
+        onClose={() => {
+          setDialog(null)
+        }}
+        title="Address and login"
+        fullScreen={phone}
+      >
+        {dialog === 'edit' && (
+          <FeedEditor
+            key={def.id}
+            feed={def}
+            onClose={() => {
+              setDialog(null)
             }}
           />
         )}

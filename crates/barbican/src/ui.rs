@@ -1002,6 +1002,14 @@ async fn policy_update(app: &Arc<App>, mut policy: Policy) -> Result<Policy, Rpc
     {
         return Err(bad("lengths must be positive"));
     }
+    // Only data lists in use cap bans: a cap on another list wouldn't do anything.
+    if let Ok(s) = app.state.read() {
+        policy.list_lengths.retain(|l| {
+            s.feeds
+                .iter()
+                .any(|f| f.def.name == l.list && f.def.enabled && !f.def.block && !f.def.allow)
+        });
+    }
     let json = serde_json::to_string(&policy).map_err(internal)?;
     db::set_setting(&app.db.pool, crate::run::POLICY, &json)
         .await
@@ -1125,12 +1133,15 @@ fn feed(f: &StateFeed) -> Feed {
         error: f.error.clone(),
         failures: f.failures,
         covered_by: None,
+        covered_all: false,
     }
 }
 
 /// For each feed, another feed of the same use that holds 95% or more of its addresses (by IPv4 addresses, or IPv6
 /// space for a list without IPv4).
-fn covered_by(feeds: &[(i64, crate::feeds::Use, Arc<NetSet>, String)]) -> Vec<Option<String>> {
+fn covered_by(
+    feeds: &[(i64, crate::feeds::Use, Arc<NetSet>, String)],
+) -> Vec<Option<(String, bool)>> {
     let sizes: Vec<(u64, u128)> = feeds.iter().map(|(_, _, set, _)| set.size()).collect();
     feeds
         .iter()
@@ -1152,7 +1163,8 @@ fn covered_by(feeds: &[(i64, crate::feeds::Use, Arc<NetSet>, String)]) -> Vec<Op
                     covered.then_some((s4, s6, name))
                 })
                 .max_by_key(|(s4, s6, _)| (*s4, *s6))
-                .map(|(_, _, name)| name.clone())
+                // Measured as the overlap is shown: by IPv4 addresses when the list has some.
+                .map(|(s4, s6, name)| (name.clone(), if v4 > 0 { s4 == v4 } else { s6 == v6 }))
         })
         .collect()
 }
@@ -1182,13 +1194,17 @@ fn feeds(app: &App) -> Vec<Feed> {
         return Vec::new();
     };
     for (f, covered) in shown.iter_mut().zip(covered_by(&sets)) {
-        f.covered_by = covered;
+        if let Some((name, all)) = covered {
+            f.covered_by = Some(name);
+            f.covered_all = all;
+        }
     }
     shown
 }
 
 async fn feed_save(app: &Arc<App>, def: FeedDef) -> Result<Feed, RpcError> {
     let saved = save_feed(app, def).await?;
+    prune_list_caps(app).await?;
     rebuild_rules(app);
     refresh_lists(app);
     app.feeds_wake.notify_one();
@@ -1212,10 +1228,30 @@ async fn feeds_apply(app: &Arc<App>, p: FeedsApplyParams) -> Result<Vec<Feed>, R
             }
         }
     }
+    prune_list_caps(app).await?;
     rebuild_rules(app);
     refresh_lists(app);
     app.feeds_wake.notify_one();
     result.map(|()| feeds(app))
+}
+
+/// Drops the caps of lists that are no longer data lists in use ([`crate::state::State::prune_list_caps`]),
+/// and saves the policy if any was. Also saves a cap a renamed list took along.
+async fn prune_list_caps(app: &Arc<App>) -> Result<(), RpcError> {
+    let json = {
+        let mut state = app.state.write().map_err(internal)?;
+        state.prune_list_caps();
+        serde_json::to_string(&state.policy).map_err(internal)?
+    };
+    let stored = db::setting(&app.db.pool, crate::run::POLICY)
+        .await
+        .map_err(internal)?;
+    if stored.as_deref() != Some(json.as_str()) {
+        db::set_setting(&app.db.pool, crate::run::POLICY, &json)
+            .await
+            .map_err(internal)?;
+    }
+    Ok(())
 }
 
 /// Saves a feed, without rebuilding the rules and lists.
@@ -1296,6 +1332,14 @@ async fn save_feed(app: &Arc<App>, mut def: FeedDef) -> Result<Feed, RpcError> {
         def.id = id;
     }
     let mut state = app.state.write().map_err(internal)?;
+    // A cap on the list's bans goes with its name.
+    if let Some(old) = previous.as_ref().filter(|p| p.name != def.name) {
+        for l in &mut state.policy.list_lengths {
+            if l.list == old.name {
+                l.list.clone_from(&def.name);
+            }
+        }
+    }
     if let Some(existing) = state.feeds.iter_mut().find(|f| f.def.id == def.id) {
         if same_source {
             existing.def = def;
@@ -1402,6 +1446,7 @@ fn feed_overlap(app: &App, id: i64) -> Result<FeedOverlap, RpcError> {
 
 async fn feed_delete(app: &Arc<App>, id: i64) -> Result<(), RpcError> {
     delete_feed(app, id).await?;
+    prune_list_caps(app).await?;
     rebuild_rules(app);
     refresh_lists(app);
     Ok(())
@@ -1420,6 +1465,46 @@ async fn delete_feed(app: &Arc<App>, id: i64) -> Result<(), RpcError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A list 95% or more in another used the same way is covered by it; wholly, or almost.
+    #[test]
+    fn covered_wholly_or_almost() {
+        use crate::feeds::Use;
+        use barbican_common::net::{Net, NetSet};
+        let set = |nets: &[&str]| {
+            let nets: Vec<Net> = nets.iter().map(|n| n.parse().unwrap()).collect();
+            Arc::new(NetSet::new(&nets))
+        };
+        let wide = set(&["198.51.100.0/24"]);
+        let part = set(&["198.51.100.128/25"]);
+        // 100 of 102 addresses (98%) in the wide one.
+        let almost = set(&[
+            "198.51.100.0/26",
+            "198.51.100.64/27",
+            "198.51.100.96/30",
+            "203.0.113.0/31",
+        ]);
+        let feeds = [
+            (1, Use::Block, wide, "wide".to_owned()),
+            (2, Use::Block, part, "part".to_owned()),
+            (3, Use::Block, almost, "almost".to_owned()),
+            (4, Use::Data, set(&["198.51.100.0/28"]), "data".to_owned()),
+            // All its IPv4 addresses in the wide one, its IPv6 networks in none: compared by IPv4, all of it.
+            (
+                5,
+                Use::Block,
+                set(&["198.51.100.104/29", "2001:db8::/48"]),
+                "mixed".to_owned(),
+            ),
+        ];
+        let covered = covered_by(&feeds);
+        assert_eq!(covered[0], None);
+        assert_eq!(covered[1], Some(("wide".to_owned(), true)));
+        assert_eq!(covered[2], Some(("wide".to_owned(), false)));
+        // Used differently: not compared.
+        assert_eq!(covered[3], None);
+        assert_eq!(covered[4], Some(("wide".to_owned(), true)));
+    }
 
     #[test]
     fn event_sums() {

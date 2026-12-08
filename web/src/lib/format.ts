@@ -237,7 +237,10 @@ export function compact(n: number): string {
 /** "8.0%", "0.04%", "<0.01%": a share, with as many digits as it takes to not round to nothing. */
 export function share(part: number, whole: number): string {
   if (whole <= 0 || part <= 0) return '0%'
+  if (part >= whole) return '100%'
   const pct = (part / whole) * 100
+  // Never rounded up to all of it: "100%" is said only of all of it.
+  if (pct >= 99.5) return '>99%'
   if (pct < 0.01) return '<0.01%'
   if (pct < 1) return `${pct.toFixed(2)}%`
   if (pct < 10) return `${pct.toFixed(1)}%`

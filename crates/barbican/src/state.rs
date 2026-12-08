@@ -234,6 +234,30 @@ impl State {
             .collect()
     }
 
+    /// The names of the enabled data lists (feeds that neither block nor allow) that list the address: the ones
+    /// whose ban length counts.
+    #[must_use]
+    pub fn listed_data(&self, ip: IpAddr) -> Vec<&str> {
+        self.feeds
+            .iter()
+            .filter(|f| !f.def.block && !f.def.allow && f.effect.listed.contains(ip))
+            .map(|f| f.def.name.as_str())
+            .collect()
+    }
+
+    /// Drops the caps on bans of lists that aren't data lists in use (any more): only those cap bans, and a cap
+    /// that does nothing isn't kept. Whether any was dropped.
+    pub fn prune_list_caps(&mut self) -> bool {
+        let before = self.policy.list_lengths.len();
+        let feeds = &self.feeds;
+        self.policy.list_lengths.retain(|l| {
+            feeds
+                .iter()
+                .any(|f| f.def.name == l.list && f.def.enabled && !f.def.block && !f.def.allow)
+        });
+        self.policy.list_lengths.len() != before
+    }
+
     /// Forgets bans that ran out (the edges' kernels lifted them already), and trust that expired.
     pub fn expire_bans(&mut self, now: i64) {
         self.bans.retain(|b| b.until.is_none_or(|u| u > now));
@@ -471,10 +495,26 @@ mod tests {
         assert_ne!(a.version, b.version);
         assert_eq!(b.nets.len(), 2);
         assert_eq!(state.listed(ip("203.0.113.5")), vec!["x"]);
+        // A blocking list's ban length doesn't count; a data list's does.
+        assert_eq!(state.listed_data(ip("203.0.113.5")), Vec::<&str>::new());
         state.feeds[0].def.block = false;
         state.feeds[0].refresh();
         assert_eq!(state.lists().version, a.version);
         assert_eq!(state.listed(ip("203.0.113.5")), vec!["x"]);
+        assert_eq!(state.listed_data(ip("203.0.113.5")), vec!["x"]);
+
+        // A cap stays while its list is a data list in use, and goes once it isn't, or if no list has its name.
+        let cap = |list: &str| crate::rules::ListLength {
+            list: list.into(),
+            secs: 3_600,
+        };
+        state.policy.list_lengths = vec![cap("x"), cap("gone")];
+        assert!(state.prune_list_caps());
+        assert_eq!(state.policy.list_lengths, vec![cap("x")]);
+        assert!(!state.prune_list_caps());
+        state.feeds[0].def.allow = true;
+        assert!(state.prune_list_caps());
+        assert_eq!(state.policy.list_lengths, Vec::new());
     }
 
     /// IPv6 is in the lists only when something loads it; the IPv4 version doesn't change with it.

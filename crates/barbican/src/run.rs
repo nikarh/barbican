@@ -163,6 +163,7 @@ pub async fn load(app: &Arc<App>) -> Result<(), String> {
         .await
         .map_err(|e| e.to_string())?;
     let feeds = load_feeds(db, app.geo()).await.map_err(|e| e.to_string())?;
+    let mut pruned = None;
     if let Ok(mut state) = app.state.write() {
         state.rules = rules;
         state.policy = policy;
@@ -182,6 +183,15 @@ pub async fn load(app: &Arc<App>) -> Result<(), String> {
             .collect();
         state.feeds = feeds;
         state.exempt.clone_from(&app.config.exempt.nets);
+        // Caps kept from before only data lists counted, or of lists changed while the hub was older.
+        if state.prune_list_caps() {
+            pruned = Some(serde_json::to_string(&state.policy).map_err(|e| e.to_string())?);
+        }
+    }
+    if let Some(json) = pruned {
+        db::set_setting(&db.pool, POLICY, &json)
+            .await
+            .map_err(|e| e.to_string())?;
     }
     Ok(())
 }

@@ -11,7 +11,7 @@ Besides what rules ban one address at a time, Barbican blocks and allows whole r
 
 ## Countries and continents
 
-**Settings → Countries and networks** blocks every address the country database places in a country, a continent (`AF`, `AN`, `AS`, `EU`, `NA`, `OC`, `SA`) or a region. Geolocation databases place Central America and the Caribbean on North America, so they are regions, defined by their countries: **Central America** (`CAM`) is the seven countries of the isthmus (BZ, CR, GT, HN, NI, PA, SV; Mexico isn't in it), the **Caribbean** (`CAR`) the UN's Caribbean region (Cuba, the Dominican Republic, Haiti, Jamaica, Puerto Rico, the Lesser Antilles and the other islands). As you add them, the UI shows how much that takes: how many prefixes and addresses, IPv4 and IPv6, and which share of the address space they are. IPv6 is counted only when it is blocked somewhere: with `firewall.ipv6 = false` and no edge that loads IPv6 connected, the counts are of IPv4 only, and say so.
+**Settings → Blocked countries** blocks every address the country database places in a country, a continent (`AF`, `AN`, `AS`, `EU`, `NA`, `OC`, `SA`) or a region. Geolocation databases place Central America and the Caribbean on North America, so they are regions, defined by their countries: **Central America** (`CAM`) is the seven countries of the isthmus (BZ, CR, GT, HN, NI, PA, SV; Mexico isn't in it), the **Caribbean** (`CAR`) the UN's Caribbean region (Cuba, the Dominican Republic, Haiti, Jamaica, Puerto Rico, the Lesser Antilles and the other islands). As you add them, the UI shows how much that takes: how many prefixes and addresses, IPv4 and IPv6, and which share of the address space they are. IPv6 is counted only when it is blocked somewhere: with `firewall.ipv6 = false` and no edge that loads IPv6 connected, the counts are of IPv4 only, and say so.
 
 Blocking a country drops what its addresses send to the host, its containers and, on an edge, the network behind the router. Replies to connections the host (or a client behind the router) opened are never dropped: blocking a country doesn't stop the host downloading from it.
 
@@ -25,7 +25,7 @@ A feed is a list fetched from a URL and refreshed on a schedule (**Settings → 
 | --- | --- |
 | **Blocks** | every address it lists is dropped, as a whole, like a blocked country |
 | **Allows** | every address it lists is never banned and is let through before any drop rule, here and on the edges, like the allow list |
-| **Data** | nothing by itself: rules can ask whether an address is **listed in** it, address pages show it, and its addresses can have [a ban duration of their own](/guides/rules/#the-policy) |
+| **Data** | nothing by itself: rules can ask whether an address is **listed in** it, address pages show it, and its addresses can have [a shorter longest ban](/guides/rules/#shared-addresses) |
 
 A feed can also list:
 
@@ -34,21 +34,23 @@ A feed can also list:
 
 <Screenshot name="settings-feeds" alt="Settings, Feeds: the lists in use, grouped by where they come from, one line each with its state, whether it blocks, allows or is data, how many entries it has and how old its copy is, with filters by use above them." />
 
-The tab has two views: **In use** and **Catalog**. In use, the lists are grouped by where they come from, one line each: a dot for its state (green: fine, yellow: not fetched yet, red: the last fetch failed, grey: off), its use, how many entries it has, how old its copy is and the ban duration it gives its addresses, if any; a failing list shows its error under it. A group's header sums it up (`3 allow · 1 data · 1 failing`) and folds it away; a group of more than four lists starts folded unless one fails. The chips above filter by use, or to the failing or [redundant](#overlap) lists. A list opens with a tap: what it holds (prefixes, networks and the prefixes they stand for, or user agents, and how many addresses), when it was fetched and is fetched next, its last error, the rules that ask for it, the ban duration it gives its addresses (a data list, or one that has a duration already), its [overlap](#overlap) with the other lists, and **Fetch now**, **Edit** and **Remove**.
+The tab has two views: **In use** and **Catalog**. In use, the lists are grouped by where they come from, one line each: a dot for its state (green: fine, yellow: not fetched yet, red: the last fetch failed, grey: off), what it does, how many entries it has and how old its copy is, or when its fetch failed. The chips above filter by use, or to the failing or [redundant](#overlap) lists. A source with lists not in use yet ends with **Add more from this source**, and **Your own lists** with **Add a list by URL**.
+
+A list opens its page, the one place it is changed: its state (what it holds, when it was fetched and is fetched next, its last error) with **Fetch now**, what it does (off, block, allow or data; **What these mean** says), how often it is fetched, the period (a source of periods), the networks (a list of networks), its address and login (a list added by hand), its [overlap](#overlap) with the other lists, the rules that ask for it, and **Remove this list**. A change is saved at once, with **Undo**. A data list's page also says how long bans of its addresses last at most, which is set in [Shared addresses](/guides/rules/#shared-addresses).
 
 ### Overlap
 
-Lists overlap: FireHOL's level 1 includes Spamhaus DROP, level 2 includes blocklist.de, and every blocklist shares addresses with the others. A list whose addresses are 95% or more in another list used the same way (both blocking, both allowing or both data) says so under its line, **Almost all of it is in "…" too**, and the **Redundant** filter shows those: with the other list on, it adds little. Lists used differently are not compared that way: Googlebot's addresses being among the hosting networks doesn't make an allowing list redundant.
+Lists overlap: FireHOL's level 1 includes Spamhaus DROP, level 2 includes blocklist.de, and every blocklist shares addresses with the others. A list whose addresses are 95% or more in another list used the same way (both blocking, both allowing or both data) says so under its line, **Almost all of it is in "…" too** (**All of it**, when that list holds every one of its addresses), and the **Redundant** filter shows those: with the other list on, it adds little. Lists used differently are not compared that way: Googlebot's addresses being among the hosting networks doesn't make an allowing list redundant.
 
-An opened list shows its **Overlap**: how much of it no other list (that is on) holds, and for each list that shares addresses with it, how many, and which share of each list that is. IPv4 lists are compared by addresses, IPv6 ones by /48 networks.
+A list's page shows its **Overlap**: how much of it no other list (that is on) holds, and for each list that shares addresses with it, which share of each of the two is in the other and how many addresses that is; the closest first. A share is never rounded up to 100%: just short of all of it reads >99%. When one of two lists used the same way is 95% or more in the other, its row says which one is redundant. IPv4 lists are compared by addresses, IPv6 ones by /48 networks.
 
 ### Choosing networks
 
-A list of networks can do something else with some of its networks than with the rest (**Choose networks**, on an opened list of networks). Each network, largest first and searchable by number or name, does what the list does, or is blocked, allowed, data, or left out. For example, the hosting networks as data, with a few networks you never want to hear from blocked; or blocked, with the cloud you run your own monitoring from allowed. A network left out is not listed either: rules and ban durations don't see it. Allowing the rest of a list of hosting networks lets most scanners through, never banned: the dialog warns about it.
+A list of networks can do something else with some of its networks than with the rest (**Networks**, on its page). Each network, largest first and searchable by number or name, does what the list does, or is blocked, allowed, data, or left out. For example, the hosting networks as data, with a few networks you never want to hear from blocked; or blocked, with the cloud you run your own monitoring from allowed. A network left out is not listed either: rules and ban durations don't see it. Allowing the rest of a list of hosting networks lets most scanners through, never banned: the dialog warns about it.
 
 ### The catalog
 
-The **Catalog** offers public lists, grouped by where they come from. **Set up** (or **Change**) on a source shows its lists, each with a suggested use, and sets them all at once: a list set to **Off** is removed. **Use the suggestions** goes back to the suggested uses and refresh. Some sources are the same list over different periods (the addresses of the last day, week or month): one of them is used at a time, and the feed keeps its name when the period changes.
+The **Catalog** offers public lists, grouped by where they come from, and adds them: **Add** on a source shows its lists, each not in use yet on its suggested use (off, block, allow or data, to change before adding), and how often to fetch them. It lists only the lists not added yet; the ones added are named under them, with links to their pages, where they are changed or removed. Some sources are the same list over different periods (the addresses of the last day, week or month): one of them is used at a time; its page changes the period, and the feed keeps its name.
 
 <Screenshot name="feeds-source" alt="A source of the catalog, Search engines and SEO crawlers: what it is, its lists (Googlebot, Bingbot, Applebot and others), each with its suggested use and a choice of off, block, allow or data, and how often they are fetched." />
 
@@ -92,10 +94,10 @@ A site behind Cloudflare's proxy is reached from Cloudflare's addresses, not its
 
 VPN and relay services (Cloudflare WARP, iCloud Private Relay, Tor) hand the same addresses to many people, scanners among them. Allowing them would let anyone through; banning them for a year shuts out everyone else using them. Give them short bans instead:
 
-- a duration for their network, such as AS13335 (Cloudflare, WARP's egress), under **Settings → Countries and networks**;
-- a duration for a data feed that lists them, on the feed itself (**Ban its addresses for**, on the opened feed): for example a data feed of Apple's published iCloud Private Relay egress ranges (a CSV, which feeds understand), or the Tor exit list.
+- their network, such as AS13335 (Cloudflare, WARP's egress), under **Settings → Ban durations → Shared addresses**;
+- a data feed that lists them, there too: for example a data feed of Apple's published iCloud Private Relay egress ranges (a CSV, which feeds understand), or the Tor exit list.
 
-The shortest of the durations for the address's country, network and lists counts, and repeat offenders still get longer bans.
+A ban of such an address then lasts at most that long, whatever the rule and however often the address was banned before; if several apply, the shortest counts (see [Shared addresses](/guides/rules/#shared-addresses)).
 
 ## Allow and deny lists
 

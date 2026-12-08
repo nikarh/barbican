@@ -8,7 +8,9 @@ import {
 } from '@tanstack/react-query'
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
 
-import type { EdgeStatus, Live } from './generated/model'
+import type { EdgeStatus, FeedDef, Live, Policy } from './generated/model'
+import { savedWithUndo } from '../lib/saved'
+import { lengthInWords } from '../lib/format'
 import { rpc, type Connection, type Params, type Result } from './rpc'
 
 export function useConnection(): Connection {
@@ -149,7 +151,7 @@ export function useFeedCatalog() {
   return useQuery(queries.feedCatalog)
 }
 
-type Mutating =
+export type Mutating =
   | 'ban.create'
   | 'ban.lift'
   | 'entry.save'
@@ -218,4 +220,63 @@ export function useEdges(enabled = true) {
     )
   }, [client, enabled])
   return useQuery({ ...queries.edges, enabled })
+}
+
+/** Changes the policy at once (what is shown changes before the hub answers), saying so with a way to undo it. */
+export function usePolicyEdit(): (patch: Partial<Policy>, message: string) => void {
+  const client = useQueryClient()
+  const save = useAction('policy.update')
+  const put = (next: Policy, onSuccess?: () => void) => {
+    client.setQueryData(queries.policy.queryKey, next)
+    save.mutate(next, {
+      ...(onSuccess === undefined ? {} : { onSuccess }),
+      onError: () => {
+        void client.invalidateQueries({ queryKey: queries.policy.queryKey })
+      },
+    })
+  }
+  return (patch, message) => {
+    const before = client.getQueryData(queries.policy.queryKey)
+    if (before === undefined) return
+    put({ ...before, ...patch }, () => {
+      savedWithUndo(message, () => {
+        put(before)
+      })
+    })
+  }
+}
+
+/** Saves a feed at once, saying so with a way to undo it. */
+export function useFeedEdit(): (next: FeedDef, before: FeedDef, message: string) => void {
+  const client = useQueryClient()
+  const save = useAction('feed.save')
+  const policy = useAction('policy.update')
+  const isData = (d: FeedDef) => d.enabled && !d.block && !d.allow
+  return (next, before, message) => {
+    // Only a data list in use caps bans: the hub drops the cap of one that stops being one, and undoing puts it back.
+    const cap = client
+      .getQueryData(queries.policy.queryKey)
+      ?.listLengths.find((l) => l.list === before.name)
+    const dropped = cap !== undefined && isData(before) && !isData(next) ? cap : undefined
+    save.mutate(next, {
+      onSuccess: () => {
+        savedWithUndo(
+          dropped === undefined
+            ? message
+            : `${message}. Its cap on bans (${lengthInWords(dropped.secs)}) is removed.`,
+          () => {
+            save.mutate(before, {
+              onSuccess: () => {
+                if (dropped === undefined) return
+                void client.query(queries.policy).then((p) => {
+                  if (!p.listLengths.some((l) => l.list === dropped.list))
+                    policy.mutate({ ...p, listLengths: [...p.listLengths, dropped] })
+                })
+              },
+            })
+          },
+        )
+      },
+    })
+  }
 }

@@ -55,7 +55,8 @@ export function ipHref(ip: string): string {
 export function navigate(screen: Screen, params?: Record<string, string>, replace = false): void {
   const target = href(screen, params)
   if (replace) {
-    window.history.replaceState(null, '', target)
+    // The entry keeps its number (see back.ts).
+    window.history.replaceState(window.history.state, '', target)
     window.dispatchEvent(new HashChangeEvent('hashchange'))
   } else {
     window.location.hash = target
