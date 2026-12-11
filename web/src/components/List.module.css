@@ -408,6 +408,7 @@
 }
 
 .box {
+  container-type: inline-size;
   background: var(--surface);
   border: 1px solid var(--hairline);
   border-radius: 6px;
@@ -495,4 +496,62 @@
 
 .fields + .note {
   margin-top: 20px;
+}
+
+/* A phone: a field's control is as wide as the page; a box's rows are as on a phone's card, a value under what the
+ * row is, the full width; the header and the rows pad by 12px, as the page's edges are close. */
+@media (max-width: 48em) {
+  .fieldControl > * {
+    flex: 1;
+  }
+
+  .fieldControl .duration {
+    width: auto;
+  }
+
+  .boxHeader {
+    min-height: 48px;
+    padding: 8px 12px;
+  }
+
+  .box .row {
+    padding: 10px 12px;
+  }
+
+  .box > .empty {
+    padding: 12px;
+  }
+
+  /* What adds is as wide as its button; the header's name keeps the rest, on one line. */
+  .boxAdd {
+    flex: none;
+  }
+
+  .boxTitle {
+    white-space: nowrap;
+  }
+}
+
+@container (max-width: 520px) {
+  .box .row[data-value] {
+    flex-wrap: wrap;
+    row-gap: 8px;
+  }
+
+  .box .row[data-value] .text {
+    flex: 0 0 100%;
+  }
+
+  .box .row[data-value] .value {
+    flex: 1;
+    min-width: 0;
+  }
+
+  .box .row[data-value] .value > * {
+    flex: 1;
+  }
+
+  .box .row[data-value] .duration {
+    width: auto;
+  }
 }

@@ -42,7 +42,7 @@ import { EdgeCard } from '../components/Edges'
 import { GeoDatabases } from '../components/Geo'
 import {
   AddPicker,
-  AddRow,
+  AddButton,
   DurationPicker,
   Empty,
   Facts,
@@ -799,7 +799,7 @@ function EntriesPage() {
         header={`${String(of.length)} ${allow ? 'allowed' : 'denied'}`}
         add={
           phone ? (
-            <AddRow
+            <AddButton
               label={allow ? 'Allow an address' : 'Deny an address'}
               onClick={() => {
                 setAdding(allow)

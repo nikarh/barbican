@@ -1,4 +1,4 @@
-import { ActionIcon, Modal, Select, TextInput, Tooltip } from '@mantine/core'
+import { ActionIcon, Button, Modal, Select, TextInput, Tooltip } from '@mantine/core'
 import { IconChevronRight, IconPlus, IconSearch, IconWorld, IconX } from '@tabler/icons-react'
 import { useState, type ReactNode } from 'react'
 
@@ -34,19 +34,6 @@ export function Section({
   lone?: boolean
   children?: ReactNode
 }) {
-  const phone = useTier() === 'phone'
-  if (phone)
-    return (
-      <section className={classes.section}>
-        <h2 className={classes.title}>{title}</h2>
-        {description !== undefined && <div className={classes.description}>{description}</div>}
-        <div className={classes.card}>
-          {children}
-          {add}
-        </div>
-        {footer !== undefined && <div className={classes.footer}>{footer}</div>}
-      </section>
-    )
   return (
     <section className={classes.wide} data-lone={lone || undefined}>
       {!lone && <h2 className={classes.subhead}>{title}</h2>}
@@ -80,8 +67,6 @@ export function Field({
   help?: ReactNode
   children: ReactNode
 }) {
-  const phone = useTier() === 'phone'
-  if (phone) return <Row title={label} sub={help} value={children} />
   return (
     <div className={classes.field}>
       <div className={classes.fieldLabel}>{label}</div>
@@ -215,6 +200,21 @@ export function AddRow({
   )
 }
 
+/** What adds to a list, in its box's header on a phone: a small button that opens a dialog or a picker. */
+export function AddButton({ label, onClick }: { label: string; onClick: () => void }) {
+  return (
+    <Button
+      size="xs"
+      variant="default"
+      leftSection={<IconPlus size={14} />}
+      onClick={onClick}
+      aria-label={label}
+    >
+      Add
+    </Button>
+  )
+}
+
 /** What an empty list means, in its card. */
 export function Empty({ children }: { children: ReactNode }) {
   return <div className={classes.empty}>{children}</div>
@@ -296,7 +296,7 @@ export function AddPicker({
     )
   return (
     <>
-      <AddRow
+      <AddButton
         label={label}
         onClick={() => {
           setOpen(true)

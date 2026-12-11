@@ -35,7 +35,7 @@ import type {
   Source,
   Use,
 } from '../api/generated/model'
-import { AddRow, DurationPicker, Empty, Row, Section } from '../components/List'
+import { DurationPicker, Empty, Row, Section } from '../components/List'
 import { valueControl } from '../components/listColumns'
 import { Explain, LengthInput } from '../components/ui'
 import { goBack, usePageHeader } from '../lib/back'
@@ -837,16 +837,14 @@ function FeedList() {
                   </>
                 }
                 add={
-                  g.add === null ? undefined : phone ? (
-                    <AddRow label={g.add.label} onClick={g.add.onClick} />
-                  ) : (
+                  g.add === null ? undefined : (
                     <Button
                       size="xs"
                       variant="default"
                       leftSection={<IconPlus size={14} />}
                       onClick={g.add.onClick}
                     >
-                      {g.key === 'own' ? 'Add a list by URL' : 'Add more'}
+                      {g.key === 'own' ? (phone ? 'Add by URL' : 'Add a list by URL') : 'Add more'}
                     </Button>
                   )
                 }
