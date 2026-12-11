@@ -15,7 +15,13 @@ import {
   TextInput,
   Title,
 } from '@mantine/core'
-import { IconExternalLink, IconInfoCircle, IconRefresh, IconTrash } from '@tabler/icons-react'
+import {
+  IconExternalLink,
+  IconInfoCircle,
+  IconPlus,
+  IconRefresh,
+  IconTrash,
+} from '@tabler/icons-react'
 import { useState } from 'react'
 
 import { useAction, useFeedCatalog, useFeedEdit, useFeeds, usePolicy, useRules } from '../api/hooks'
@@ -29,7 +35,7 @@ import type {
   Source,
   Use,
 } from '../api/generated/model'
-import { AddRow, DurationPicker, Empty, Row, Section } from '../components/List'
+import { DurationPicker, Empty, Row, Section } from '../components/List'
 import { valueControl } from '../components/listColumns'
 import { Explain, LengthInput } from '../components/ui'
 import { goBack, usePageHeader } from '../lib/back'
@@ -766,7 +772,7 @@ function FeedList() {
 
           {(() => {
             // Each source's lists, then the ones added by hand: on a phone a section each, with the button that
-            // adds more as its last row; wider, groups of one table, the button in each group's head.
+            // adds more as its last row; wider, a box each, named in its header, with the button at its right.
             const groups = used.flatMap((source) => {
               const shown = (bySource.get(source.id) ?? []).filter(matches)
               if (shown.length === 0) return []
@@ -820,12 +826,33 @@ function FeedList() {
                 empty: own.length === 0 ? OWN_EMPTY : null,
               })
             return groups.map((g) => (
-              <Section key={g.key} title={g.title}>
+              <Section
+                key={g.key}
+                title={g.title}
+                lone
+                header={
+                  <>
+                    {g.title}
+                    {g.shown.length > 0 && <span className={classes.count}>{g.shown.length}</span>}
+                  </>
+                }
+                add={
+                  g.add === null ? undefined : (
+                    <Button
+                      size="xs"
+                      variant="default"
+                      leftSection={<IconPlus size={14} />}
+                      onClick={g.add.onClick}
+                    >
+                      {g.key === 'own' ? (phone ? 'Add by URL' : 'Add a list by URL') : 'Add more'}
+                    </Button>
+                  )
+                }
+              >
                 {g.empty !== null && <Empty>{g.empty}</Empty>}
                 {g.shown.map((f) => (
                   <FeedRow key={f.def.id} feed={f} now={now} />
                 ))}
-                {g.add !== null && <AddRow label={g.add.label} onClick={g.add.onClick} />}
               </Section>
             ))
           })()}
@@ -1022,7 +1049,7 @@ function FeedPage({ id }: { id: number }) {
         style={
           phone
             ? { padding: 6 }
-            : { padding: '6px 14px 6px 6px', display: 'flex', alignItems: 'center', gap: 16 }
+            : { padding: '8px 16px', display: 'flex', alignItems: 'center', gap: 16 }
         }
       >
         <SegmentedControl
@@ -1049,7 +1076,7 @@ function FeedPage({ id }: { id: number }) {
       {!phone && (
         // Wider than a phone, where it is from is beside its name, as a link to the source's page, and removing it
         // is at the right of them; on a phone, at the end of the page.
-        <Group justify="space-between" align="center" wrap="nowrap">
+        <Group justify="space-between" align="center" wrap="nowrap" className={classes.head}>
           <Group gap={10} align="baseline" wrap="wrap">
             <Title order={2} fz={22}>
               {def.name}
