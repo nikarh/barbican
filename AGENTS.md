@@ -43,8 +43,9 @@ development machine. `mise run e2e` boots throwaway VMs and runs everything ther
 - A change to the configuration updates `site/src/content/docs/reference/configuration.md` and `dist/config.toml` in
   the same commit.
 - Never ban what can't be unbanned from the UI, and never let a rule ban an allow-listed address.
-- `web/package.json` `overrides` force fixed versions of vulnerable transitive dev dependencies whose dependents
-  haven't caught up yet. Drop an override once the dependent requires a fixed version itself.
+- `web/package.json` and `site/package.json` `overrides` force fixed versions of vulnerable transitive dev
+  dependencies whose dependents haven't caught up yet (in `site/`: css-select and css-what under svgo). Drop an
+  override once the dependent requires a fixed version itself.
 
 ## Documentation
 
