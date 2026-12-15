@@ -66,7 +66,7 @@ jobs:
       - uses: ./.github/actions/rust
         with:
           build: hub-${{ env.TARGET }}
-      - uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0
+      - uses: jdx/mise-action@138657d3802327733c2c415677eb495ff96a46ca # v5.6.0
         with:
           install_args: node zig github:rust-cross/cargo-zigbuild github:rust-secure-code/cargo-auditable syft nfpm
           cache_save: ${{ github.ref == 'refs/heads/main' }}
@@ -140,7 +140,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ env.TAG }}
-      - uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0
+      - uses: jdx/mise-action@138657d3802327733c2c415677eb495ff96a46ca # v5.6.0
         with:
           install_args: syft
           cache_save: ${{ github.ref == 'refs/heads/main' }}
@@ -298,7 +298,7 @@ jobs:
         with:
           build: edge-${{ matrix.builds }}
           script: scripts/build-edge.sh
-      - uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0
+      - uses: jdx/mise-action@138657d3802327733c2c415677eb495ff96a46ca # v5.6.0
         with:
           install_args: zig github:rust-cross/cargo-zigbuild github:rust-secure-code/cargo-auditable syft nfpm
           cache_save: ${{ github.ref == 'refs/heads/main' }}
@@ -342,7 +342,7 @@ jobs:
           merge-multiple: true
           path: release
       - name: Import the signing key
-        uses: crazy-max/ghaction-import-gpg@2dc316deee8e90f13e1a351ab510b4d5bc0c82cd # v7.0.0
+        uses: crazy-max/ghaction-import-gpg@a5df6135843fedd691afbe38f541d68ee155b7fb # v7.1.0
         with:
           gpg_private_key: ${{ secrets.GPG_PRIVATE_KEY }}
           passphrase: ${{ secrets.GPG_PASSPHRASE }}
