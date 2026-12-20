@@ -19,7 +19,6 @@ if [[ $# -ne 3 ]]; then
 fi
 name=$1 binary=$2 out=$3
 cd "$(dirname "$0")/.."
-root=$(pwd)
 mkdir -p "${out}"
 out=$(cd "${out}" && pwd)
 
@@ -54,9 +53,9 @@ install -D -m 0644 LICENSE-MIT "${edge}/usr/share/licenses/barbican-edge/LICENSE
 install -D -m 0644 LICENSE-APACHE "${edge}/usr/share/licenses/barbican-edge/LICENSE-APACHE"
 luci="${stage}/luci-app-barbican"
 mkdir -p "${luci}"
-cp -r luci/luci-app-barbican/root/. "${luci}/"
+cp -R luci/luci-app-barbican/root/. "${luci}/"
 mkdir -p "${luci}/www"
-cp -r luci/luci-app-barbican/htdocs/. "${luci}/www/"
+cp -R luci/luci-app-barbican/htdocs/. "${luci}/www/"
 
 # .apk, with apk mkpkg (here, or in a container).
 mkpkg() { # <package> <version> <description> <depends> <output>

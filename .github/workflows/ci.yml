@@ -101,7 +101,7 @@ jobs:
           dpkg-deb --info out/barbican_amd64.deb
           sudo apt-get install -y --no-install-recommends ./out/barbican_amd64.deb
           barbican --version
-          ldd /usr/bin/barbican | grep -q 'libc.so.6 =>'
+          grep -q 'libc.so.6 =>' < <(ldd /usr/bin/barbican)
           systemd-analyze verify /usr/lib/systemd/system/barbican.service
           sudo apt-get remove -y barbican
       - name: The edge's package installs
@@ -110,7 +110,7 @@ jobs:
           dpkg-deb --info out/barbican-edge_amd64.deb
           sudo apt-get install -y --no-install-recommends ./out/barbican-edge_amd64.deb
           barbican-edge --version
-          ldd /usr/bin/barbican-edge | grep -q 'libc.so.6 =>'
+          grep -q 'libc.so.6 =>' < <(ldd /usr/bin/barbican-edge)
           test "$(sudo stat -c %a /etc/barbican/edge.conf)" = 600
           systemd-analyze verify /usr/lib/systemd/system/barbican-edge.service
           sudo apt-get remove -y barbican-edge
