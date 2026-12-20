@@ -184,6 +184,9 @@ jobs:
     outputs:
       gnu-digest: ${{ steps.build.outputs.gnu-digest }}
       musl-digest: ${{ steps.build.outputs.musl-digest }}
+    env:
+      # ghcr.io/nikarh/barbican
+      IMAGE: ghcr.io/${{ github.repository }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -244,6 +247,8 @@ jobs:
           docker buildx create --use --driver docker-container > /dev/null
           labels=(--label "org.opencontainers.image.version=$version" --label "org.opencontainers.image.revision=$COMMIT")
           for variant in gnu musl; do
+            suffix=
+            [[ $variant == gnu ]] || suffix=-$variant
             # With BuildKit's attestations of each platform: an SBOM (its Syft scan of the image, which reads the
             # crates in the binary and, in the glibc one, the libc6 package) and SLSA provenance. Its max mode records
             # the build's arguments and the Dockerfile: VARIANT and the labels above, nothing secret. They show as
@@ -260,6 +265,7 @@ jobs:
               skopeo copy -q --override-os linux --override-arch $platform "oci-archive:barbican-$variant.tar" \
                 "docker-archive:$RUNNER_TEMP/$variant-$platform.tar"
               SYFT_CHECK_FOR_APP_UPDATE=false syft scan -q "docker-archive:$RUNNER_TEMP/$variant-$platform.tar" \
+                --source-name "$IMAGE" --source-version "${tags[0]}${suffix}-$platform" \
                 -o "spdx-json=sbom-$variant-$platform.spdx.json"
               rm "$RUNNER_TEMP/$variant-$platform.tar"
             done
