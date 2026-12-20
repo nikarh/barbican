@@ -85,6 +85,11 @@ jobs:
         run: |
           set -euo pipefail
           [[ $VERSION =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          # A run started before the last release was merged would propose it again.
+          if gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/v$VERSION" > /dev/null 2>&1; then
+            echo "::error::v$VERSION is released already: run this again from the current main"
+            exit 1
+          fi
           cp "$RUNNER_TEMP"/release/{Cargo.toml,Cargo.lock,CHANGELOG.md} .
           git config user.name 'github-actions[bot]'
           git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
