@@ -14,8 +14,8 @@ name: Publish
 # Each job holds one thing at most, so that the tools a build runs (cargo and its build scripts, npm, zig, syft,
 # pacman's packages) never meet a credential, and the credentials never meet each other:
 #
-# - gate: the tag's commit must be on main, so that only what went through main's checks is ever signed. Every other
-#   job checks out that commit, whatever the tag points at by then.
+# - gate: the tag's commit must be on main, so that only what went through main's checks is ever signed. The builds
+#   check out the tag and stop if it has moved since.
 # - hub, edge, image-build, pacman-prepare, apt-prepare: build and prepare, with a read-only token and no secrets.
 # - attest-hub, attest-edge, attest-image: GitHub's OIDC token for the attestations, running only actions/attest.
 # - image-push: packages: write, running only skopeo (the runner's) on the images image-build made.
@@ -94,8 +94,12 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ needs.gate.outputs.commit }}
+          ref: ${{ env.TAG }}
           persist-credentials: false
+      - name: The tag is still at the commit the gate checked
+        env:
+          COMMIT: ${{ needs.gate.outputs.commit }}
+        run: test "$(git rev-parse HEAD)" = "$COMMIT"
       - uses: ./.github/actions/rust
         with:
           build: hub-${{ env.TARGET }}
@@ -190,8 +194,12 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ needs.gate.outputs.commit }}
+          ref: ${{ env.TAG }}
           persist-credentials: false
+      - name: The tag is still at the commit the gate checked
+        env:
+          COMMIT: ${{ needs.gate.outputs.commit }}
+        run: test "$(git rev-parse HEAD)" = "$COMMIT"
       - uses: jdx/mise-action@138657d3802327733c2c415677eb495ff96a46ca # v5.6.0
         with:
           install_args: syft
@@ -412,8 +420,12 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ needs.gate.outputs.commit }}
+          ref: ${{ env.TAG }}
           persist-credentials: false
+      - name: The tag is still at the commit the gate checked
+        env:
+          COMMIT: ${{ needs.gate.outputs.commit }}
+        run: test "$(git rev-parse HEAD)" = "$COMMIT"
       - uses: ./.github/actions/rust
         with:
           build: edge-${{ matrix.builds }}
