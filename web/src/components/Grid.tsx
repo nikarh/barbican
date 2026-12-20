@@ -48,6 +48,8 @@ const gridTheme = themeQuartz.withParams({
   wrapperBorderRadius: 'var(--mantine-radius-md)',
   oddRowBackgroundColor: 'var(--surface)',
   spacing: gridSpacing('desktop'),
+  // A tooltip is a plain box under the pointer, without an arrow pointing at the cell.
+  tooltipArrowSize: 0,
 })
 /** On a phone, cells are padded less: the columns' widths (`columnsFor`) count on it. */
 const phoneGridTheme = gridTheme.withParams({ spacing: gridSpacing('phone') })
@@ -214,6 +216,11 @@ export function InfiniteGrid<T>({
         {...(onRowClick ? { rowStyle: { cursor: 'pointer' } } : {})}
         suppressCellFocus
         suppressNoRowsOverlay
+        // A tooltip shows under the pointer and goes after 10 seconds.
+        tooltipAnchor="pointer"
+        tooltipPosition="bottom-start"
+        tooltipOffset={{ vertical: 18, horizontal: 0 }}
+        tooltipHideDelay={10_000}
       />
       {state?.state === 'empty' && (
         <div className={classes.overlay}>
