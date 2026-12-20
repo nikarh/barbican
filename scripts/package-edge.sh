@@ -28,7 +28,7 @@ case "${flavor}" in
     install -m 0755 dist/openwrt/barbican-edge.init "${stage}/barbican-edge.init"
     install -m 0644 dist/openwrt/barbican.config "${stage}/barbican.config"
     install -m 0755 dist/openwrt/install.sh "${stage}/install.sh"
-    cp -r luci/luci-app-barbican/htdocs luci/luci-app-barbican/root "${stage}/luci/"
+    cp -R luci/luci-app-barbican/htdocs luci/luci-app-barbican/root "${stage}/luci/"
     archive="${out}/barbican-edge-${name}.tar.gz"
     ;;
   ipset)

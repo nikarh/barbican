@@ -25,14 +25,14 @@ fail() {
 needed() { readelf -dW "$1" | sed -n 's/.*(NEEDED).*\[\(.*\)\]$/\1/p'; }
 
 for binary in "$@"; do
-  readelf -SW "${binary}" | grep -q ' \.dep-v0 ' || fail "${binary}" "has no dependency list (not built with cargo auditable)"
+  grep -q ' \.dep-v0 ' < <(readelf -SW "${binary}") || fail "${binary}" "has no dependency list (not built with cargo auditable)"
   if [[ ${libc} == musl ]]; then
-    if [[ -n $(needed "${binary}") ]] || readelf -lW "${binary}" | grep -q 'program interpreter'; then
+    if [[ -n $(needed "${binary}") ]] || grep -q 'program interpreter' < <(readelf -lW "${binary}"); then
       fail "${binary}" "not static"
     fi
     continue
   fi
-  needed "${binary}" | grep -qx 'libc.so.6' || fail "${binary}" "not linked against glibc"
+  grep -qx 'libc.so.6' < <(needed "${binary}") || fail "${binary}" "not linked against glibc"
   while IFS= read -r library; do
     case "${library}" in
       libc.so.6 | libm.so.6 | libpthread.so.0 | libdl.so.2 | librt.so.1 | ld-linux-*) ;;

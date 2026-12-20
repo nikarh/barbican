@@ -597,7 +597,7 @@ jobs:
 
   upload:
     name: Upload
-    needs: [gate, sign]
+    needs: [gate, sign, attest-hub, attest-edge] # nothing goes out unattested
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     permissions:
@@ -641,6 +641,8 @@ jobs:
       - name: Add the packages to the repositories
         run: |
           set -euo pipefail
+          # No repo-* directories when every package is in the repositories already (a re-run).
+          shopt -s nullglob
           for dir in signatures/repo-*/; do
             cp -R "$dir". "repos/$(basename "$dir")/"
           done

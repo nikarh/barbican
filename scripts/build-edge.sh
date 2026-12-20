@@ -39,7 +39,7 @@ for name in "${names[@]}"; do
   target=${TARGETS[${name}]}
   binary="target/${target}/release-small/barbican-edge"
   [[ ${name} != ipset-* ]] || binary+=-ipset
-  readelf -S -W "${binary}" | grep -q ' \.dep-v0 ' || { echo "${binary} has no dependency list" >&2; exit 1; }
+  grep -q ' \.dep-v0 ' < <(readelf -S -W "${binary}") || { echo "${binary} has no dependency list" >&2; exit 1; }
   case "${name}" in
     ipset-*) scripts/package-edge.sh ipset "${name#ipset-}" "${binary}" out ;;
     *)
