@@ -18,9 +18,9 @@ The hub's container image, `ghcr.io/nikarh/barbican` (linux/amd64 and linux/arm6
 
 Dependabot proposes an update only once it is a week old, and its pull requests are merged by the **Auto-merge** workflow once every required check is green, except updates of GitHub Actions, which are merged by hand.
 
-### No release bot
+### Credentials
 
-Everything is done with the workflows' own `GITHUB_TOKEN`, which is good for one repository and one run: no credential exists that outlives a run or reaches another repository. Its events start no workflows, so each workflow starts the next itself: Release calls Publish and starts Docs, Latest calls Publish, and Create a release PR approves the checks of the pull request it opens (GitHub holds them for approval, as an outside contributor's).
+The workflows act with their own `GITHUB_TOKEN`, which is good for one repository and one run: no credential outlives a run or reaches another repository. Its events start no workflows, so each workflow starts the next itself: Release calls Publish and starts Docs, Latest calls Publish, and Create a release PR approves the checks of the pull request it opens (GitHub holds them for approval, as an outside contributor's).
 
 Publish keeps the tools apart from the credentials, one per job: the builds (cargo, npm, zig, syft, pacman's packages) run with a read-only token and no secrets; the attestations, the image push (skopeo), the signing (gpg, with no token at all) and the upload (gh) each get only what they need, and run nothing else. It publishes only a tag whose commit is on `main`.
 
