@@ -2,7 +2,7 @@
 [tools]
 node = "26.13.0"
 git-cliff = "2.14.2"
-cargo-deny = "0.20.2"
+cargo-deny = "0.22.3"
 # Static (musl) builds for any Linux and for routers, C code (the bundled SQLite) included.
 zig = "0.17.1"
 # Packages (.deb, Arch Linux) of the hub and the edge.
